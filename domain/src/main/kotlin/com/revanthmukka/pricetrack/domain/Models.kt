@@ -39,6 +39,8 @@ object DealSources {
   const val HOT_BUYS = "hot_buys"
   const val WEEKLY = "weekly"
   const val MANUAL = "manual"
+  const val PRICE_CHECK = "price_check"
+  const val IMPORTED = "imported"
 
   fun label(source: String): String =
     when (source) {
@@ -46,6 +48,8 @@ object DealSources {
       HOT_BUYS -> "Hot buys"
       WEEKLY -> "Weekly"
       MANUAL -> "Manual"
+      PRICE_CHECK -> "Price check"
+      IMPORTED -> "Imported"
       else -> source.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 }

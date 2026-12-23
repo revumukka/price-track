@@ -19,7 +19,7 @@ interface ReceiptDao {
            r.totalCents, r.subtotalCents,
            COUNT(ri.id) AS itemCount,
            SUM(ri.netUnitCents * ri.qty) AS itemsTotalCents,
-           MIN(ri.expiresOn) AS expiresOn, r.accountId, r.alsoSeenIn
+           MIN(ri.expiresOn) AS expiresOn, r.accountId, r.alsoSeenIn, r.store
     FROM receipts r
     LEFT JOIN receipt_items ri ON ri.receiptId = r.id
     GROUP BY r.id
@@ -53,7 +53,7 @@ interface ReceiptDao {
   @Query(
     """
     SELECT ri.id, ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents,
-           r.purchaseDate, ri.expiresOn
+           r.purchaseDate, ri.expiresOn, r.store
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
     """,
   )
@@ -93,6 +93,82 @@ interface ReceiptDao {
   @Transaction
   @Query("SELECT * FROM receipts ORDER BY purchaseDate, id")
   suspend fun allWithItems(): List<ReceiptWithItems>
+
+  @Query("SELECT ri.id, r.purchaseDate, ri.expiresOn FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId WHERE r.store = :store")
+  suspend fun itemDates(store: String): List<ItemDateRow>
+
+  @Query("UPDATE receipt_items SET expiresOn = :expiresOn WHERE id = :id")
+  suspend fun setExpiresOn(
+    id: Long,
+    expiresOn: java.time.LocalDate,
+  )
+
+  @Query(
+    """
+    SELECT ri.id, r.store, ri.itemNumber, ri.idType, ri.upc, ri.productUrl, ri.description, ri.netUnitCents,
+           ri.qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
+           ri.remindedAtDaysLeft, r.purchaseDate
+    FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
+    WHERE ri.expiresOn >= :today
+    ORDER BY ri.expiresOn
+    """,
+  )
+  suspend fun openItems(today: java.time.LocalDate): List<OpenItemRow>
+
+  @Query(
+    """
+    SELECT ri.id, r.store, ri.itemNumber, ri.idType, ri.upc, ri.productUrl, ri.description, ri.netUnitCents,
+           ri.qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
+           ri.remindedAtDaysLeft, r.purchaseDate
+    FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
+    WHERE ri.expiresOn >= :today AND ri.needsTapCheck = 1
+    ORDER BY ri.expiresOn
+    """,
+  )
+  fun observeNeedsCheck(today: java.time.LocalDate): Flow<List<OpenItemRow>>
+
+  @Query(
+    """
+    SELECT ri.id, r.store, ri.itemNumber, ri.idType, ri.upc, ri.productUrl, ri.description, ri.netUnitCents,
+           ri.qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
+           ri.remindedAtDaysLeft, r.purchaseDate
+    FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
+    WHERE ri.id = :id
+    """,
+  )
+  suspend fun openItem(id: Long): OpenItemRow?
+
+  @Query("UPDATE receipt_items SET priceStatus = :status, needsTapCheck = :needsTapCheck WHERE id = :id")
+  suspend fun setPriceStatus(
+    id: Long,
+    status: String,
+    needsTapCheck: Boolean,
+  )
+
+  @Query("UPDATE receipt_items SET lastPriceCents = :cents, lastPriceAt = :at, priceStatus = 'OK', needsTapCheck = 0 WHERE id = :id")
+  suspend fun setPrice(
+    id: Long,
+    cents: Long,
+    at: Instant,
+  )
+
+  @Query("UPDATE receipt_items SET remindedAtDaysLeft = :days WHERE id = :id")
+  suspend fun setReminded(
+    id: Long,
+    days: Int,
+  )
+
+  @Query("UPDATE receipt_items SET productUrl = :url WHERE id = :id")
+  suspend fun setProductUrl(
+    id: Long,
+    url: String,
+  )
+
+  @Query("SELECT store FROM receipts WHERE id = :receiptId")
+  suspend fun storeOf(receiptId: Long): String?
+
+  @Query("SELECT * FROM receipt_items WHERE receiptId = :receiptId")
+  suspend fun itemsFor(receiptId: Long): List<ReceiptItemEntity>
 }
 
 @Dao
@@ -164,7 +240,8 @@ interface AdjustmentDao {
            ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents, ri.netUnitCents,
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
-           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId
+           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
+           r.store, ri.productUrl, ri.idType
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
@@ -181,7 +258,8 @@ interface AdjustmentDao {
            ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents, ri.netUnitCents,
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
-           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId
+           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
+           r.store, ri.productUrl, ri.idType
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId

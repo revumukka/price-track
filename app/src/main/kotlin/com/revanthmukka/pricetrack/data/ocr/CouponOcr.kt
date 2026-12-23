@@ -72,6 +72,25 @@ class CouponOcr
       }
     }
 
+    /** Plain text of [bitmap] in reading order (lines joined with newlines), for receipts and screenshots. */
+    suspend fun recognizeText(bitmap: Bitmap): String {
+      val text = process(bitmap)
+      return text.textBlocks
+        .sortedWith(compareBy({ it.boundingBox?.top ?: 0 }, { it.boundingBox?.left ?: 0 }))
+        .flatMap { b -> b.lines.map { it.text } }
+        .joinToString("\n")
+    }
+
+    /** OCR text of an encoded image (PNG/JPEG screenshot), or null when it can't be decoded. */
+    suspend fun recognizeText(imageBytes: ByteArray): String? {
+      val bitmap = withContext(Dispatchers.Default) { decode(imageBytes) } ?: return null
+      return try {
+        recognizeText(bitmap)
+      } finally {
+        bitmap.recycle()
+      }
+    }
+
     private suspend fun process(bitmap: Bitmap): Text =
       suspendCancellableCoroutine { cont ->
         recognizer

@@ -1,6 +1,13 @@
 package com.revanthmukka.pricetrack
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.IntentCompat
+import com.revanthmukka.pricetrack.data.intake.IntakeInbox
+import com.revanthmukka.pricetrack.data.intake.SharedPayload
+import com.revanthmukka.pricetrack.notifications.Notifier
+import javax.inject.Inject
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
@@ -29,11 +36,14 @@ class MainActivity : ComponentActivity() {
   private val appViewModel: AppViewModel by viewModels()
   private val shortcuts = KeyboardShortcuts()
 
+  @Inject lateinit var inbox: IntakeInbox
+
   override fun onCreate(savedInstanceState: Bundle?) {
     val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
     splash.setKeepOnScreenCondition { appViewModel.state.value.loading }
     enableEdgeToEdge()
+    if (savedInstanceState == null) handleIntent(intent)
     setContent {
       val state by appViewModel.state.collectAsStateWithLifecycle()
       CompositionLocalProvider(LocalShortcuts provides shortcuts) {
@@ -52,6 +62,28 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    handleIntent(intent)
+  }
+
+  /** Content shared from another app (order email, PDF, screenshot, product link) or a notification tap. */
+  private fun handleIntent(intent: Intent?) {
+    if (intent == null) return
+    intent.getStringExtra(Notifier.EXTRA_OPEN)?.let { inbox.requestOpen(it) }
+    if (intent.action != Intent.ACTION_SEND) return
+    val type = intent.type ?: "text/plain"
+    inbox.offer(
+      SharedPayload(
+        mimeType = type,
+        text = intent.getStringExtra(Intent.EXTRA_TEXT),
+        html = intent.getStringExtra(Intent.EXTRA_HTML_TEXT),
+        subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+        streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java),
+      ),
+    )
   }
 
   /** Ctrl+key shortcuts from a hardware keyboard (Fold with a Bluetooth keyboard, DeX, desktop windows). */

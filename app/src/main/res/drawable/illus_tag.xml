@@ -8,8 +8,8 @@
     <path android:fillColor="#4D5B8FD6" android:pathData="M100,100m-62,0a62,62 0,1 1,124 0a62,62 0,1 1,-124 0" />
     <group android:rotation="-30" android:pivotX="100" android:pivotY="100">
         <path
-            android:fillColor="#E31837"
-            android:strokeColor="#E31837"
+            android:fillColor="#F2A93B"
+            android:strokeColor="#F2A93B"
             android:strokeWidth="8"
             android:strokeLineJoin="round"
             android:pathData="M52,100L76,74L150,74L150,126L76,126Z" />

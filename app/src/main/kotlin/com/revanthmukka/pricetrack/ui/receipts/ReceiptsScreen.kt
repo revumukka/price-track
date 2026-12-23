@@ -82,6 +82,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import com.revanthmukka.pricetrack.R
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.revanthmukka.pricetrack.domain.store.Stores
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.TravelExplore
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.ReceiptItemEntity
 import com.revanthmukka.pricetrack.data.db.ReceiptSummary
@@ -111,8 +117,26 @@ fun ReceiptsScreen(
   snackbar: SnackbarHostState,
   onOpenSync: () -> Unit,
   onAddReceipt: () -> Unit,
+  onScanned: (String) -> Unit = {},
+  onCheckPrice: (Long) -> Unit = {},
   viewModel: ReceiptsViewModel = hiltViewModel(),
 ) {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  val scanFailed = stringResource(R.string.scan_unavailable)
+  // Google code scanner: no camera permission needed, the scan UI runs in Google Play services.
+  val scan: () -> Unit = {
+    val options =
+      GmsBarcodeScannerOptions
+        .Builder()
+        .setBarcodeFormats(Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E, Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8)
+        .enableAutoZoom()
+        .build()
+    GmsBarcodeScanning
+      .getClient(context, options)
+      .startScan()
+      .addOnSuccessListener { code -> code.rawValue?.filter(Char::isDigit)?.takeIf { it.length >= 8 }?.let(onScanned) }
+      .addOnFailureListener { viewModel.say(scanFailed) }
+  }
   val list by viewModel.list.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
   val importing by viewModel.importing.collectAsStateWithLifecycle()
@@ -210,6 +234,7 @@ fun ReceiptsScreen(
             onAccountFilter = viewModel::setAccountFilter,
             onOpenSync = onOpenSync,
             onImport = openPicker,
+            onScan = scan,
             dropHover = dropHover,
             modifier =
               Modifier.dragAndDropTarget(
@@ -250,6 +275,7 @@ fun ReceiptsScreen(
                 },
                 onDeleteItem = viewModel::deleteItem,
                 onAddItem = { viewModel.addItem(current, it) },
+                onCheckPrice = onCheckPrice,
                 sharedScope = if (singlePane) this@SharedTransitionLayout else null,
                 visibilityScope = this,
               )
@@ -287,6 +313,7 @@ private fun ReceiptListPane(
   onOpenSync: () -> Unit,
   onImport: () -> Unit,
   onAddReceipt: () -> Unit,
+  onScan: () -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
   modifier: Modifier = Modifier,
@@ -302,16 +329,17 @@ private fun ReceiptListPane(
       TopAppBar(
         title = { Text(stringResource(R.string.nav_receipts)) },
         actions = {
+          IconButton(onClick = onScan) { Icon(Icons.Outlined.QrCodeScanner, contentDescription = stringResource(R.string.action_scan_barcode)) }
           IconButton(onClick = onImport) { Icon(Icons.Outlined.FileOpen, contentDescription = stringResource(R.string.action_import_json)) }
-          IconButton(onClick = onAddReceipt) { Icon(Icons.Outlined.PostAdd, contentDescription = stringResource(R.string.action_add_receipt)) }
+          IconButton(onClick = onOpenSync) { Icon(Icons.Outlined.CloudSync, contentDescription = stringResource(R.string.action_sync_costco)) }
         },
       )
     },
     floatingActionButton = {
       ExtendedFloatingActionButton(
-        onClick = onOpenSync,
-        icon = { Icon(Icons.Outlined.CloudSync, contentDescription = null) },
-        text = { Text(stringResource(R.string.action_sync_costco)) },
+        onClick = onAddReceipt,
+        icon = { Icon(Icons.Outlined.PostAdd, contentDescription = null) },
+        text = { Text(stringResource(R.string.action_add_purchase)) },
       )
     },
   ) { padding ->
@@ -339,8 +367,8 @@ private fun ReceiptListPane(
             illustration = R.drawable.illus_receipt,
             title = stringResource(R.string.empty_receipts_title),
             body = stringResource(R.string.empty_receipts_body),
-            actionLabel = stringResource(R.string.action_import_json),
-            onAction = onImport,
+            actionLabel = stringResource(R.string.action_add_purchase),
+            onAction = onAddReceipt,
             modifier = Modifier.fillMaxSize(),
           )
         else ->
@@ -386,6 +414,11 @@ private fun ReceiptRow(
   ) {
     Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f)) {
+        Text(
+          Stores.displayName(r.store),
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
         Text(r.purchaseDate.pretty(), style = MaterialTheme.typography.titleMedium)
         Text(
           warehouseLabel(r.warehouseName, r.warehouseNumber),
@@ -435,6 +468,7 @@ private fun ReceiptDetailPane(
   onDelete: () -> Unit,
   onDeleteItem: (Long) -> Unit,
   onAddItem: (com.revanthmukka.pricetrack.domain.ParsedReceiptItem) -> Unit,
+  onCheckPrice: (Long) -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
 ) {
@@ -446,7 +480,7 @@ private fun ReceiptDetailPane(
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = {
       TopAppBar(
-        title = { Text(r.purchaseDate.pretty()) },
+        title = { Text(Stores.displayName(r.store) + " · " + r.purchaseDate.pretty()) },
         navigationIcon = {
           if (showBack) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back)) }
@@ -514,7 +548,7 @@ private fun ReceiptDetailPane(
         }
         HorizontalDivider()
       }
-      items(receipt.items, key = { it.id }) { item -> ItemRow(item, onDelete = { itemToDelete = item.id }) }
+      items(receipt.items, key = { it.id }) { item -> ItemRow(item, onDelete = { itemToDelete = item.id }, onCheckPrice = { onCheckPrice(item.id) }) }
     }
   }
 
@@ -557,19 +591,30 @@ private fun ReceiptDetailPane(
 private fun ItemRow(
   item: ReceiptItemEntity,
   onDelete: () -> Unit,
+  onCheckPrice: () -> Unit,
 ) {
   val savings =
     if (item.instantSavingsCents > 0) " · " + stringResource(R.string.instant_savings_short, Money.format(item.instantSavingsCents)) else ""
   ListItem(
     supportingContent = {
-      Text(
-        "#${item.itemNumber} · ${item.qty} × ${Money.format(item.unitPriceCents)}$savings",
-        style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
-      )
+      Column {
+        Text(
+          "#${item.itemNumber} · ${item.qty} × ${Money.format(item.unitPriceCents)}$savings",
+          style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
+        )
+        item.lastPriceCents?.let {
+          Text(stringResource(R.string.last_checked_price, Money.format(it)), style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle))
+        }
+      }
     },
     trailingContent = {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(Money.format(item.netUnitCents * item.qty), style = MaterialTheme.typography.bodyLarge.merge(MoneyTextStyle))
+        if (item.productUrl.isNotBlank()) {
+          IconButton(onClick = onCheckPrice) {
+            Icon(Icons.Outlined.TravelExplore, contentDescription = stringResource(R.string.cd_check_price, item.description))
+          }
+        }
         IconButton(onClick = onDelete) {
           Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.cd_delete_item, item.description))
         }

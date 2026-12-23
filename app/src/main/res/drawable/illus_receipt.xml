@@ -10,14 +10,14 @@
         android:strokeColor="#9AA6B8"
         android:strokeWidth="2"
         android:pathData="M60,36h80v124l-10,-8l-10,8l-10,-8l-10,8l-10,-8l-10,8l-10,-8l-10,8z" />
-    <path android:fillColor="#005BAC" android:pathData="M60,36h80v18h-80z" />
+    <path android:fillColor="#0E6B5C" android:pathData="M60,36h80v18h-80z" />
     <path android:fillColor="#C3CAD6" android:pathData="M72,66h40v6h-40z M72,80h50v6h-50z M72,94h34v6h-34z M72,108h46v6h-46z" />
     <path android:fillColor="#5B6575" android:pathData="M120,66h10v6h-10z M124,94h6v6h-6z M122,108h8v6h-8z" />
     <path android:fillColor="#1B6D3A" android:pathData="M72,126h58v8h-58z" />
     <group android:rotation="-35" android:pivotX="146" android:pivotY="128">
         <path
-            android:fillColor="#E31837"
-            android:strokeColor="#E31837"
+            android:fillColor="#F2A93B"
+            android:strokeColor="#F2A93B"
             android:strokeWidth="5"
             android:strokeLineJoin="round"
             android:pathData="M124,128L134,117L168,117L168,139L134,139Z" />

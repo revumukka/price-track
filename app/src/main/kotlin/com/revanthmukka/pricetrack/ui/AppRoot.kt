@@ -49,7 +49,9 @@ import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.deals.DealsScreen
 import com.revanthmukka.pricetrack.ui.history.HistoryScreen
-import com.revanthmukka.pricetrack.ui.receipts.AddReceiptScreen
+import com.revanthmukka.pricetrack.ui.intake.PurchaseEditorScreen
+import com.revanthmukka.pricetrack.ui.pricecheck.CheckQueueScreen
+import com.revanthmukka.pricetrack.ui.pricecheck.PriceCheckScreen
 import com.revanthmukka.pricetrack.ui.receipts.ReceiptsScreen
 import com.revanthmukka.pricetrack.ui.settings.SettingsScreen
 import com.revanthmukka.pricetrack.ui.sync.CostcoSyncScreen
@@ -73,7 +75,26 @@ import kotlin.reflect.KClass
   val all: Boolean = false,
 )
 
-@Serializable data object AddReceiptRoute
+/** Review or add a purchase: [mode] is manual, shared (from the share sheet), barcode or link. */
+@Serializable data class PurchaseEditorRoute(
+  val mode: String = MODE_MANUAL,
+  val upc: String = "",
+  val url: String = "",
+  val store: String = "",
+) {
+  companion object {
+    const val MODE_MANUAL = "manual"
+    const val MODE_SHARED = "shared"
+    const val MODE_BARCODE = "barcode"
+    const val MODE_LINK = "link"
+  }
+}
+
+@Serializable data object CheckQueueRoute
+
+@Serializable data class PriceCheckRoute(
+  val itemId: Long,
+)
 
 enum class TopLevel(
   val route: Any,
@@ -144,11 +165,25 @@ fun AppNavigationShell(
 fun AppRoot() {
   val navController = rememberNavController()
   val snackbar = remember { SnackbarHostState() }
+  val external: ExternalRequestsViewModel = hiltViewModel()
+  LaunchedEffect(external) { external.announcements.collect { snackbar.showSnackbar(it) } }
   val backStack by navController.currentBackStackEntryAsState()
   val destination = backStack?.destination
   val selected = TopLevel.entries.firstOrNull { tl -> destination?.hierarchy?.any { it.hasRoute(tl.routeClass) } == true }
   val shortcuts = LocalShortcuts.current
   val accountsViewModel: AccountsViewModel = hiltViewModel()
+  val shared by external.shared.collectAsStateWithLifecycle()
+  val openRequest by external.openRequest.collectAsStateWithLifecycle()
+  // Something was shared to Price Track (email, PDF, screenshot, link): open the purchase editor for it.
+  LaunchedEffect(shared) {
+    if (shared != null) navController.navigate(PurchaseEditorRoute(mode = PurchaseEditorRoute.MODE_SHARED))
+  }
+  LaunchedEffect(openRequest) {
+    if (openRequest == com.revanthmukka.pricetrack.notifications.Notifier.OPEN_CHECK_QUEUE) {
+      external.consumeOpenRequest()
+      navController.navigate(CheckQueueRoute)
+    }
+  }
   val accounts by accountsViewModel.accounts.collectAsStateWithLifecycle()
   var pickingSyncAccount by rememberSaveable { mutableStateOf(false) }
   // One account: go straight to its sign-in. Several: ask which one (or sync them all).
@@ -193,13 +228,17 @@ fun AppRoot() {
           snackbar = snackbar,
           onOpenSync = openSync,
           onOpenDeals = { navController.navigateTopLevel(DealsRoute) },
+          onOpenCheckQueue = { navController.navigate(CheckQueueRoute) },
+          onAddPurchase = { navController.navigate(PurchaseEditorRoute()) },
         )
       }
       composable<ReceiptsRoute> {
         ReceiptsScreen(
           snackbar = snackbar,
           onOpenSync = openSync,
-          onAddReceipt = { navController.navigate(AddReceiptRoute) },
+          onAddReceipt = { navController.navigate(PurchaseEditorRoute()) },
+          onScanned = { upc -> navController.navigate(PurchaseEditorRoute(mode = PurchaseEditorRoute.MODE_BARCODE, upc = upc)) },
+          onCheckPrice = { itemId -> navController.navigate(PriceCheckRoute(itemId)) },
         )
       }
       composable<DealsRoute> { DealsScreen(snackbar = snackbar) }
@@ -214,8 +253,21 @@ fun AppRoot() {
           },
         )
       }
-      composable<AddReceiptRoute> {
-        AddReceiptScreen(onBack = { navController.popBackStack() })
+      composable<PurchaseEditorRoute> {
+        PurchaseEditorScreen(
+          onBack = { navController.popBackStack() },
+          onSaved = { message ->
+            navController.popBackStack()
+            navController.navigateTopLevel(ReceiptsRoute)
+            external.announce(message)
+          },
+        )
+      }
+      composable<CheckQueueRoute> {
+        CheckQueueScreen(onBack = { navController.popBackStack() }, onOpen = { navController.navigate(PriceCheckRoute(it)) })
+      }
+      composable<PriceCheckRoute> {
+        PriceCheckScreen(onBack = { navController.popBackStack() })
       }
     }
   }

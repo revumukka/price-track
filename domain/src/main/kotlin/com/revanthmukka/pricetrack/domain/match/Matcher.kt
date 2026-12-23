@@ -19,6 +19,8 @@ data class MatchItem(
   val instantSavingsCents: Long,
   val purchaseDate: LocalDate,
   val expiresOn: LocalDate,
+  /** Deals only ever match purchases from the same store. */
+  val store: String = "costco",
 ) {
   val netUnitCents: Long get() = (unitPriceCents - instantSavingsCents).coerceAtLeast(0)
 }
@@ -35,6 +37,7 @@ data class MatchDeal(
   val quantityLimit: Int?,
   val matchMode: MatchMode,
   val keywords: Set<String>,
+  val store: String = "costco",
 )
 
 data class ExistingAdjustment(
@@ -176,7 +179,9 @@ object Matcher {
     today: LocalDate,
     minSavingsCents: Long,
   ): MatchPlan {
-    val index = DealIndex(deals)
+    // Deals only match purchases from the same store (a Target price drop never touches a Costco receipt).
+    val indexes = deals.groupBy { it.store }.mapValues { DealIndex(it.value) }
+    val empty = DealIndex(emptyList())
     val threshold = maxOf(1L, minSavingsCents)
     val existingByKey = existing.associateBy { it.itemId to it.dealId }
     val adjustedItems = existing.filter { it.status == AdjustmentStatus.ADJUSTED }.map { it.itemId }.toSet()
@@ -190,7 +195,7 @@ object Matcher {
         existing.filter { it.itemId == item.id }.forEach { touched += it.id }
         continue
       }
-      for ((deal, type) in candidates(item, index)) {
+      for ((deal, type) in candidates(item, indexes[item.store] ?: empty)) {
         if (!overlapsWindow(item, deal)) continue
         val savings = computeSavings(item, deal)
         if (savings.totalCents < threshold) continue

@@ -33,7 +33,7 @@ class ExportRepository
         db.adjustmentDao().observeHistory().first().mapNotNull { row ->
           val orderId = orderIdByReceipt[row.receiptId] ?: return@mapNotNull null
           ExportResolution(
-            store = STORE,
+            store = row.store,
             orderId = orderId,
             productId = row.itemNumber,
             status = if (row.status == AdjustmentStatus.ADJUSTED) "ADJUSTED" else "DISMISSED",
@@ -45,16 +45,16 @@ class ExportRepository
         }
       return ExportBundle(
         exportedAt = Instant.now(clock).toString(),
-        app = "Costco Price Watch ${BuildConfig.VERSION_NAME}",
+        app = "Price Track ${BuildConfig.VERSION_NAME}",
         accounts =
           db.accountDao().all().map { a ->
-            ExportAccount(a.id, STORE, a.label, a.role?.name, a.colorIndex, a.sortOrder, a.membershipNumber)
+            ExportAccount(a.id, a.store, a.label, a.role?.name, a.colorIndex, a.sortOrder, a.membershipNumber)
           },
         purchases =
           receipts.map { r ->
             val e = r.receipt
             ExportPurchase(
-              store = STORE,
+              store = e.store,
               accountId = e.accountId,
               orderId = e.orderId(),
               purchaseDate = e.purchaseDate.toString(),
@@ -65,7 +65,7 @@ class ExportRepository
               alsoSeenIn = ReceiptOwnership.decodeSeen(e.alsoSeenIn).sorted(),
               items =
                 r.items.map { i ->
-                  ExportItem(i.itemNumber, "costco_item", i.description, i.qty, i.unitPriceCents, i.instantSavingsCents, i.netUnitCents)
+                  ExportItem(i.itemNumber, i.idType, i.description, i.qty, i.unitPriceCents, i.instantSavingsCents, i.netUnitCents, i.productUrl, i.upc)
                 },
             )
           },
@@ -73,7 +73,7 @@ class ExportRepository
         manualDeals =
           db.dealDao().all().filter { it.source == DealSources.MANUAL }.map { d ->
             ExportDeal(
-              store = STORE,
+              store = d.store,
               productId = d.itemNumber,
               name = d.itemName,
               promoType = d.promoType.name,
@@ -91,8 +91,4 @@ class ExportRepository
     suspend fun exportJson(): String = ExportCodec.encode(buildBundle())
 
     private fun com.revanthmukka.pricetrack.data.db.ReceiptEntity.orderId(): String = barcode.ifBlank { dedupKey }
-
-    private companion object {
-      const val STORE = "costco"
-    }
   }

@@ -27,6 +27,10 @@ data class AppSettings(
   val dynamicColor: Boolean = false,
   val receiptLookbackMonths: Int = 6,
   val onboardingDone: Boolean = false,
+  /** The user's own Best Buy developer API key (optional); without it Best Buy uses tap to check. */
+  val bestBuyApiKey: String = "",
+  /** Background price checks of product pages (one polite request per item, low frequency). */
+  val priceChecks: Boolean = true,
 ) {
   companion object {
     const val DEFAULT_WINDOW_DAYS = 30
@@ -66,6 +70,9 @@ class SettingsRepository
       val dynamicColor = booleanPreferencesKey("dynamic_color")
       val lookbackMonths = intPreferencesKey("receipt_lookback_months")
       val onboardingDone = booleanPreferencesKey("onboarding_done")
+      val bestBuyApiKey = stringPreferencesKey("bestbuy_api_key")
+      val priceChecks = booleanPreferencesKey("price_checks")
+      val hostBackoff = stringPreferencesKey("price_host_backoff")
       val lastDealSyncAt = longPreferencesKey("last_deal_sync_at")
       val lastDealSyncOk = booleanPreferencesKey("last_deal_sync_ok")
       val lastDealSyncMessage = stringPreferencesKey("last_deal_sync_message")
@@ -89,6 +96,8 @@ class SettingsRepository
         dynamicColor = this[Keys.dynamicColor] ?: d.dynamicColor,
         receiptLookbackMonths = this[Keys.lookbackMonths] ?: d.receiptLookbackMonths,
         onboardingDone = this[Keys.onboardingDone] ?: d.onboardingDone,
+        bestBuyApiKey = this[Keys.bestBuyApiKey] ?: d.bestBuyApiKey,
+        priceChecks = this[Keys.priceChecks] ?: d.priceChecks,
       )
     }
 
@@ -125,6 +134,39 @@ class SettingsRepository
         p[Keys.dynamicColor] = next.dynamicColor
         p[Keys.lookbackMonths] = next.receiptLookbackMonths.coerceIn(1, 24)
         p[Keys.onboardingDone] = next.onboardingDone
+        p[Keys.bestBuyApiKey] = next.bestBuyApiKey.trim().take(64)
+        p[Keys.priceChecks] = next.priceChecks
+      }
+    }
+
+    /** Hosts that refused automatic price checks, with the time until which they are left alone. */
+    suspend fun hostBackoff(): Map<String, Instant> =
+      context.dataStore.data
+        .first()[Keys.hostBackoff]
+        .orEmpty()
+        .split(';')
+        .mapNotNull { part ->
+          val host = part.substringBefore('=', "")
+          val until = part.substringAfter('=', "").toLongOrNull()
+          if (host.isEmpty() || until == null) null else host to Instant.ofEpochMilli(until)
+        }.toMap()
+
+    suspend fun setHostBackoff(
+      host: String,
+      until: Instant,
+    ) {
+      context.dataStore.edit { p ->
+        val now = System.currentTimeMillis()
+        val map =
+          p[Keys.hostBackoff]
+            .orEmpty()
+            .split(';')
+            .mapNotNull { part -> part.substringAfter('=', "").toLongOrNull()?.let { part.substringBefore('=') to it } }
+            .filter { it.second > now }
+            .toMap()
+            .toMutableMap()
+        map[host] = until.toEpochMilli()
+        p[Keys.hostBackoff] = map.entries.joinToString(";") { "${it.key}=${it.value}" }
       }
     }
 

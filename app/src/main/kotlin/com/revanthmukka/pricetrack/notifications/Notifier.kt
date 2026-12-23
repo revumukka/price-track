@@ -16,6 +16,10 @@ import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.DealSyncResult
+import com.revanthmukka.pricetrack.data.repo.PriceCheckResult
+import com.revanthmukka.pricetrack.data.repo.ReminderSource
+import com.revanthmukka.pricetrack.domain.store.ClaimWindows
+import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.Money
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,6 +38,7 @@ class Notifier
     private val adjustments: AdjustmentRepository,
     private val settings: SettingsRepository,
     private val accounts: AccountRepository,
+    private val receipts: ReminderSource,
     private val clock: Clock,
   ) {
     fun createChannels() {
@@ -63,7 +68,10 @@ class Notifier
       return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    suspend fun afterSync(result: DealSyncResult) {
+    suspend fun afterSync(
+      result: DealSyncResult,
+      prices: PriceCheckResult? = null,
+    ) {
       val prefs = settings.current()
       if (!prefs.notifications) return
       val today = LocalDate.now(clock)
@@ -110,6 +118,45 @@ class Notifier
           accounts.markReminded(account.id)
         }
       }
+      deadlineReminders(today)
+      // One grouped "tap to check" notice per day when a store blocked automatic checks.
+      val needs = prices?.needsTapCheck ?: 0
+      if (needs > 0 && status.lastReceiptReminder != "tap:$today") {
+        post(
+          ID_TAP_CHECK,
+          CHANNEL_REMINDERS,
+          context.resources.getQuantityString(R.plurals.notif_tap_check_title, needs, needs),
+          context.getString(R.string.notif_tap_check_body),
+          open = OPEN_CHECK_QUEUE,
+        )
+        settings.markReceiptReminder("tap:$today")
+      }
+    }
+
+    /** "3 days left" and "last day tomorrow" reminders for every purchase, even without a price check. */
+    private suspend fun deadlineReminders(today: LocalDate) {
+      val due =
+        receipts.openItems(today).mapNotNull { item ->
+          val left = ClaimWindows.daysLeft(item.expiresOn, today)
+          ClaimWindows.reminderDue(left, item.remindedAtDaysLeft)?.let { threshold -> Triple(item, threshold, left) }
+        }
+      for ((threshold, group) in due.groupBy { it.second }) {
+        val lines =
+          group.take(MAX_REMINDER_LINES).map { (item, _, left) ->
+            val store = Stores.displayName(item.store)
+            val days = context.resources.getQuantityString(R.plurals.days_left_short, left.toInt(), left.toInt())
+            "$store: ${item.description.take(40)} ($days)"
+          }
+        val more = group.size - lines.size
+        val body = lines.joinToString("\n") + if (more > 0) "\n" + context.getString(R.string.notif_and_more, more) else ""
+        post(
+          ID_DEADLINE_BASE + threshold,
+          CHANNEL_REMINDERS,
+          context.resources.getQuantityString(R.plurals.notif_deadline_title, group.size, group.size),
+          body,
+        )
+        group.forEach { (item, t, _) -> receipts.setReminded(item.id, t) }
+      }
     }
 
     private fun post(
@@ -117,6 +164,7 @@ class Notifier
       channel: String,
       title: String,
       body: String,
+      open: String? = null,
     ) {
       if (!canNotify()) return
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -125,7 +173,10 @@ class Notifier
         return
       }
       val intent =
-        Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP }
+        Intent(context, MainActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+          if (open != null) putExtra(EXTRA_OPEN, open)
+        }
       val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val notification =
         NotificationCompat
@@ -147,6 +198,11 @@ class Notifier
       private const val ID_NEW = 1001
       private const val ID_EXPIRING = 1002
       private const val ID_RECEIPTS_BASE = 3000
+      private const val ID_TAP_CHECK = 1003
+      private const val ID_DEADLINE_BASE = 4000
+      private const val MAX_REMINDER_LINES = 5
+      const val EXTRA_OPEN = "open"
+      const val OPEN_CHECK_QUEUE = "check_queue"
       private const val RECEIPT_STALE_DAYS = 14L
       private const val REMINDER_EVERY_DAYS = 7L
     }

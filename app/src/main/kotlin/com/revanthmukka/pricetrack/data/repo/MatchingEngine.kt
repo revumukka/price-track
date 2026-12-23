@@ -49,6 +49,7 @@ class MatchingEngine
                   it.instantSavingsCents,
                   it.purchaseDate,
                   it.expiresOn,
+                  it.store,
                 )
               }
             val deals =
@@ -70,6 +71,7 @@ class MatchingEngine
                     } else {
                       emptySet()
                     },
+                  store = it.store,
                 )
               }
             val existing =

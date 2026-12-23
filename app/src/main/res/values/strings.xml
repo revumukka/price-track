@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Costco Price Watch</string>
+    <string name="app_name">Price Track</string>
 
     <string name="nav_adjustments">Adjustments</string>
-    <string name="nav_receipts">Receipts</string>
+    <string name="nav_receipts">Purchases</string>
     <string name="nav_deals">Deals</string>
     <string name="nav_history">History</string>
     <string name="nav_settings">Settings</string>
@@ -37,7 +37,7 @@
         <item quantity="other">%d upcoming</item>
     </plurals>
     <string name="empty_no_receipts_title">Bring in your receipts</string>
-    <string name="empty_no_receipts_body">Sign in to Costco to import your warehouse receipts. Price Watch then checks new coupons and tells you when something you bought goes on sale within the adjustment window.</string>
+    <string name="empty_no_receipts_body">Share an order email or a product link to Price Track, scan a barcode, add a purchase by hand, or sync your Costco receipts. Price Track then counts down each store\'s price adjustment window and tells you when the price drops.</string>
     <string name="action_sync_costco">Sync from Costco</string>
     <string name="empty_no_matches_title">No price drops yet</string>
     <string name="empty_no_matches_body">New coupon books and weekly deals are checked automatically. When an item you bought drops in price, it shows up here.</string>
@@ -78,7 +78,7 @@
     <string name="action_import_json">Import JSON file</string>
     <string name="action_add_receipt">Add receipt</string>
     <string name="empty_receipts_title">No receipts yet</string>
-    <string name="empty_receipts_body">Tap Sync from Costco to sign in and import your warehouse receipts, or import a receipts .json file.</string>
+    <string name="empty_receipts_body">Share an order confirmation email, PDF or screenshot to Price Track, add a purchase, or tap Sync from Costco.</string>
     <plurals name="n_items">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
@@ -108,7 +108,7 @@
     <string name="search_deals">Search by name or item #</string>
     <string name="show_expired">Show expired</string>
     <string name="empty_deals_title">No deals yet</string>
-    <string name="empty_deals_body">Deals come from the Costco coupon book and weekly coupons, read right on your phone. Sync now or add one by hand.</string>
+    <string name="empty_deals_body">Deals come from the Costco coupon book and weekly coupons (read on your phone) and from price checks of the things you bought.</string>
     <string name="empty_deals_filtered_title">Nothing matches</string>
     <string name="empty_deals_filtered_body">Try a different search or filter.</string>
     <string name="dialog_delete_deal_title">Delete this deal?</string>
@@ -141,7 +141,7 @@
     <!-- Settings -->
     <string name="settings_matching">Matching</string>
     <string name="setting_window">Adjustment window (days)</string>
-    <string name="setting_window_help">Costco adjusts prices within 30 days of purchase. Applies to newly imported receipts.</string>
+    <string name="setting_window_help">Days after purchase to claim a price adjustment.</string>
     <string name="setting_min_savings">Minimum savings ($)</string>
     <string name="setting_min_savings_help">Hide suggestions below this amount.</string>
     <string name="setting_expiring">Expiring soon (days)</string>
@@ -150,28 +150,28 @@
     <string name="setting_lookback_help">How far back Sync from Costco looks.</string>
     <string name="settings_sync">Sync and notifications</string>
     <string name="setting_background_sync">Background deal sync</string>
-    <string name="setting_background_sync_help">Checks Costco Insider for new coupons and re-matches your receipts.</string>
+    <string name="setting_background_sync_help">Checks coupon books and the prices of items still in their window, then re-matches your purchases.</string>
     <string name="setting_interval">Check every</string>
     <string name="every_hours">%1$d h</string>
     <string name="setting_notifications">Notifications</string>
     <string name="setting_notifications_help">New adjustments and items about to expire.</string>
     <string name="settings_appearance">Appearance</string>
     <string name="setting_dynamic_color">Use wallpaper colors</string>
-    <string name="setting_dynamic_color_help">Material You dynamic color instead of the Price Watch palette (Android 12+).</string>
+    <string name="setting_dynamic_color_help">Material You dynamic color instead of the Price Track palette (Android 12+).</string>
     <string name="costco_session_help">Your Costco password is never stored. You sign in on costco.com inside the app, and the session stays on this phone.</string>
     <string name="action_sign_out_costco">Sign out of Costco</string>
     <string name="settings_about">About</string>
-    <string name="about_version">Costco Price Watch %1$s (%2$d)</string>
-    <string name="about_privacy">All receipts, deals and history stay on this phone. Deals are read from public Costco Insider coupon pages using on-device text recognition.</string>
-    <string name="disclaimer">Unofficial personal tool, not affiliated with or endorsed by Costco Wholesale.</string>
+    <string name="about_version">Price Track %1$s (%2$d)</string>
+    <string name="about_privacy">Everything you save stays on this phone. Coupon books are read on the device, and prices are checked with one polite request per item, or by you on the store\'s own page.</string>
+    <string name="disclaimer">Not affiliated with any retailer. Store names are used only to show where you shopped.</string>
 
     <!-- Onboarding -->
     <string name="action_enable_notifications">Turn on notifications</string>
     <string name="page_of">Page %1$d of %2$d</string>
     <string name="onb1_title">Get money back on price drops</string>
-    <string name="onb1_body">Costco refunds the difference when something you bought goes on sale within 30 days. Price Watch spots those drops for you.</string>
-    <string name="onb2_title">Connect your Costco receipts</string>
-    <string name="onb2_body">Sign in to costco.com inside the app to import your warehouse receipts. Your password is never stored, and everything stays on your phone.</string>
+    <string name="onb1_body">Many stores refund the difference when something you bought drops in price within their window (Costco 30 days, Best Buy 15, Target 14, Home Depot 30). Price Track counts down each window and spots the drops for you.</string>
+    <string name="onb2_title">Bring in your purchases</string>
+    <string name="onb2_body">Share an order email, PDF, screenshot or product link to Price Track, scan a barcode, or sign in to costco.com inside the app to import warehouse receipts. Everything stays on your phone.</string>
     <string name="onb3_title">Never miss a refund</string>
     <string name="onb3_body">Get a heads-up when a new adjustment appears or one is about to expire.</string>
 
@@ -291,6 +291,84 @@
         <item quantity="other">Goes through all %1$d accounts, one after another</item>
     </plurals>
     <string name="settings_data">Your data</string>
-    <string name="export_help">Moving to Price Track, the multi-store version of this app? Export your receipts, accounts and claim history to a file, then import it in Price Track. The file stays wherever you save it.</string>
+    <string name="export_help">Back up everything to a file, or bring in data from another phone or from Costco Price Watch (Settings, Export data for Price Track). Files stay wherever you save them.</string>
     <string name="action_export_price_track">Export data for Price Track</string>
+    <plurals name="notif_tap_check_title">
+        <item quantity="one">%1$d price to check</item>
+        <item quantity="other">%1$d prices to check</item>
+    </plurals>
+    <string name="notif_tap_check_body">A store didn\'t allow automatic price checks. Tap to open the product pages and check them yourself.</string>
+    <plurals name="notif_deadline_title">
+        <item quantity="one">Claim window closing for %1$d item</item>
+        <item quantity="other">Claim windows closing for %1$d items</item>
+    </plurals>
+    <plurals name="days_left_short">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <string name="notif_and_more">and %1$d more</string>
+    <string name="editor_title">Purchase</string>
+    <string name="field_store">Store</string>
+    <string name="field_order_id">Order or receipt number (optional)</string>
+    <string name="field_location">Store location (optional)</string>
+    <string name="field_item_name">Item name</string>
+    <string name="field_product_id">Product ID, SKU or item number (optional)</string>
+    <string name="field_price_paid">Price paid each</string>
+    <string name="edit_item">Edit item</string>
+    <string name="cd_edit_item">Edit %1$s</string>
+    <string name="editor_unnamed_item">Name this item</string>
+    <string name="editor_claim_by">Claim a price adjustment by %1$s (%2$d days left)</string>
+    <string name="editor_return_by">No price adjustments here. Return and rebuy by %1$s (%2$d days left)</string>
+    <string name="editor_current_price">Price on the store page today: %1$s</string>
+    <string name="check_queue_title">Check prices</string>
+    <string name="check_queue_help">These stores didn\'t allow an automatic check. Open each page and Price Track reads the price you see. It never gets around a store\'s checks.</string>
+    <string name="check_queue_empty_title">Nothing to check</string>
+    <string name="check_queue_empty_body">Prices that a store wouldn\'t let Price Track check automatically show up here.</string>
+    <string name="check_title">Check the price</string>
+    <string name="check_paid">You paid %1$s</string>
+    <string name="check_found">On this page: %1$s</string>
+    <string name="check_save_price">Save this price</string>
+    <string name="check_not_found">Looking for the price on this page. If it doesn\'t show up, type the price you see.</string>
+    <string name="check_type_price">Price you see</string>
+    <string name="check_no_link_title">No product page for this item</string>
+    <string name="check_no_link_body">Share the product link from the store\'s app to Price Track to check its price here.</string>
+    <string name="share_target_label">Add to Price Track</string>
+    <string name="filter_all_stores">All stores</string>
+    <string name="action_add_purchase">Add a purchase</string>
+    <string name="rebuy_save_amount">Rebuy saves %1$s</string>
+    <string name="action_how_to_claim">How to claim</string>
+    <string name="action_how_to_rebuy">How to return and rebuy</string>
+    <string name="action_mark_rebought">Mark done</string>
+    <plurals name="needs_check_title">
+        <item quantity="one">%1$d price to check</item>
+        <item quantity="other">%1$d prices to check</item>
+    </plurals>
+    <string name="needs_check_body">Open the store pages and Price Track reads the price you see.</string>
+    <string name="how_to_claim_title">How to claim at %1$s</string>
+    <string name="window_explainer">You can ask for the difference when the price drops within %1$d days of purchase.</string>
+    <string name="rebuy_explainer">%1$s doesn\'t adjust prices after you buy. If the price drops, you can return the item within %2$d days and buy it again at the lower price.</string>
+    <string name="exclusions_label">Exclusions</string>
+    <string name="policy_checked">Policy last checked %1$s. Stores change their rules; check their page before you go.</string>
+    <string name="action_store_policy">Open the store\'s policy page</string>
+    <string name="action_scan_barcode">Scan a barcode</string>
+    <string name="scan_unavailable">The barcode scanner isn\'t available on this phone. Add the item by hand.</string>
+    <string name="last_checked_price">Last checked price %1$s</string>
+    <string name="cd_check_price">Check the price of %1$s</string>
+    <string name="settings_stores">Stores</string>
+    <string name="stores_help">Each store has its own rules. Change a window if your membership or store allows more time.</string>
+    <string name="store_window_days">Price adjustments for %1$d days</string>
+    <string name="store_rebuy_days">No adjustments; return and rebuy within %1$d days</string>
+    <string name="store_off">Not tracked</string>
+    <string name="store_track">Track purchases from this store</string>
+    <string name="store_tier">Membership</string>
+    <string name="store_window_override">Window in days (optional)</string>
+    <string name="store_window_override_help">Leave empty to use the store policy (%1$d days).</string>
+    <string name="settings_prices">Price checks</string>
+    <string name="setting_price_checks">Check prices automatically</string>
+    <string name="setting_price_checks_help">One polite request per item now and then. If a store doesn\'t allow it, you get a "tap to check" notice instead.</string>
+    <string name="bestbuy_key">Best Buy API key (optional)</string>
+    <string name="bestbuy_key_help">With your own free key, Best Buy prices come from Best Buy\'s official Products API. Data provided by Best Buy. The key stays on this phone.</string>
+    <string name="bestbuy_key_howto">How to get a key (developer.bestbuy.com)</string>
+    <string name="action_export_data">Export data</string>
+    <string name="action_import_data">Import data</string>
 </resources>

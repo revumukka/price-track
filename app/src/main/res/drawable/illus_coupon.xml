@@ -7,7 +7,7 @@
     <path android:fillColor="#335B8FD6" android:pathData="M100,100m-90,0a90,90 0,1 1,180 0a90,90 0,1 1,-180 0" />
     <group android:rotation="-12" android:pivotX="100" android:pivotY="100">
         <path
-            android:fillColor="#005BAC"
+            android:fillColor="#0E6B5C"
             android:pathData="M36,66h128v24a10,10 0,0 0,0 20v24h-128v-24a10,10 0,0 0,0 -20z" />
         <path
             android:strokeColor="#A7C8FF"
@@ -17,6 +17,6 @@
         <path android:fillColor="#FFDAD7" android:pathData="M137,88m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0 M151,112m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
         <path android:strokeColor="#FFDAD7" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M154,84L134,116" />
     </group>
-    <path android:fillColor="#E31837" android:pathData="M150,52m-16,0a16,16 0,1 1,32 0a16,16 0,1 1,-32 0" />
+    <path android:fillColor="#F2A93B" android:pathData="M150,52m-16,0a16,16 0,1 1,32 0a16,16 0,1 1,-32 0" />
     <path android:fillColor="#FFFFFF" android:pathData="M147.5,42h5v8h4l-6.5,8l-6.5,-8h4z" />
 </vector>

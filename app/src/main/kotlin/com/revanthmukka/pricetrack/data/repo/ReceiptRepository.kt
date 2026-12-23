@@ -7,7 +7,6 @@ import com.revanthmukka.pricetrack.data.db.ReceiptEntity
 import com.revanthmukka.pricetrack.data.db.ReceiptItemEntity
 import com.revanthmukka.pricetrack.data.db.ReceiptSummary
 import com.revanthmukka.pricetrack.data.db.ReceiptWithItems
-import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.ParsedReceipt
 import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
 import com.revanthmukka.pricetrack.domain.ReceiptParseResult
@@ -16,6 +15,11 @@ import com.revanthmukka.pricetrack.domain.account.OwnershipDecision
 import com.revanthmukka.pricetrack.domain.account.ReceiptOwnership
 import com.revanthmukka.pricetrack.domain.account.StoredReceiptOwner
 import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
+import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
+import com.revanthmukka.pricetrack.domain.purchase.PurchaseKeys
+import com.revanthmukka.pricetrack.domain.store.IdTypes
+import com.revanthmukka.pricetrack.domain.store.StoreIds
+import com.revanthmukka.pricetrack.domain.store.Stores
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -52,7 +56,7 @@ class ReceiptRepository
   @Inject
   constructor(
     private val db: AppDatabase,
-    private val settings: SettingsRepository,
+    private val stores: StoreRepository,
     private val matching: MatchingEngine,
     private val clock: Clock,
   ) {
@@ -83,7 +87,6 @@ class ReceiptRepository
       source: String,
       accountId: Long = AccountEntity.DEFAULT_ID,
     ): ImportSummary {
-      val window = settings.current().windowDays.toLong()
       val now = Instant.now(clock)
       var imported = 0
       var duplicates = 0
@@ -100,7 +103,7 @@ class ReceiptRepository
             }
           when (val decision = ReceiptOwnership.decide(stored, incoming, receipt.membershipNumber, accounts)) {
             is OwnershipDecision.Insert -> {
-              insert(receipt, source, window, now, decision.accountId)
+              insert(receipt, source, now, decision.accountId)
               imported++
               items += receipt.items.size
             }
@@ -121,7 +124,6 @@ class ReceiptRepository
     private suspend fun insert(
       receipt: ParsedReceipt,
       source: String,
-      windowDays: Long,
       now: Instant,
       accountId: Long = AccountEntity.DEFAULT_ID,
     ): Long {
@@ -142,7 +144,7 @@ class ReceiptRepository
             membershipNumber = receipt.membershipNumber.take(20),
           ),
         )
-      val expires = receipt.purchaseDate.plusDays(windowDays)
+      val expires = stores.deadline(StoreIds.COSTCO, receipt.purchaseDate)
       dao.insertItems(receipt.items.map { it.toEntity(id, expires) })
       return id
     }
@@ -168,10 +170,9 @@ class ReceiptRepository
           items = items,
           warnings = emptyList(),
         )
-      val window = settings.current().windowDays.toLong()
       val id =
         db.withTransaction {
-          if (dao.findIdByDedupKey(receipt.dedupKey) != null) null else insert(receipt, "manual", window, Instant.now(clock), accountId)
+          if (dao.findIdByDedupKey(receipt.dedupKey) != null) null else insert(receipt, "manual", Instant.now(clock), accountId)
         }
       if (id != null) matching.recompute()
       return id
@@ -182,9 +183,63 @@ class ReceiptRepository
       purchaseDate: LocalDate,
       item: ParsedReceiptItem,
     ) {
-      val window = settings.current().windowDays.toLong()
-      dao.insertItem(item.toEntity(receiptId, purchaseDate.plusDays(window)))
+      val store = db.receiptDao().storeOf(receiptId) ?: StoreIds.COSTCO
+      dao.insertItem(item.toEntity(receiptId, stores.deadline(store, purchaseDate)).copy(idType = Stores[store]?.primaryIdType ?: IdTypes.OTHER))
       matching.recompute()
+    }
+
+    /**
+     * Saves a purchase from any store (shared email, link, barcode or manual entry). Purchases are
+     * de-duplicated by store + order id + product id: an order that is already saved only gains the
+     * items it did not have. Returns the receipt id and how many items were added.
+     */
+    suspend fun addPurchase(draft: PurchaseDraft): Pair<Long, Int> {
+      val now = Instant.now(clock)
+      val deadline = stores.deadline(draft.store, draft.purchaseDate)
+      val key = PurchaseKeys.dedupKey(draft)
+      val result =
+        db.withTransaction {
+          val existing = dao.findIdByDedupKey(key)
+          val receiptId =
+            existing ?: dao.insertReceipt(
+              ReceiptEntity(
+                store = draft.store,
+                barcode = draft.orderId.trim(),
+                purchaseDate = draft.purchaseDate,
+                warehouseName = draft.location.trim(),
+                warehouseNumber = "",
+                channel = if (draft.online) "online" else "store",
+                source = draft.source,
+                subtotalCents = null,
+                totalCents = draft.totalCents ?: draft.items.sumOf { it.unitPriceCents * it.qty },
+                dedupKey = key,
+                createdAt = now,
+                accountId = draft.accountId,
+              ),
+            )
+          val have = if (existing != null) dao.itemsFor(receiptId).map { PurchaseKeys.itemKey(it.itemNumber, it.description) }.toSet() else emptySet()
+          val fresh = draft.items.filter { PurchaseKeys.itemKey(it.productId, it.name) !in have }
+          dao.insertItems(
+            fresh.map { i ->
+              ReceiptItemEntity(
+                receiptId = receiptId,
+                itemNumber = i.productId.ifBlank { i.upc },
+                description = i.name.ifBlank { "Item ${i.productId}" }.take(200),
+                qty = i.qty.coerceAtLeast(1),
+                unitPriceCents = i.unitPriceCents,
+                instantSavingsCents = 0,
+                netUnitCents = i.unitPriceCents,
+                expiresOn = deadline,
+                idType = if (i.productId.isBlank() && i.upc.isNotBlank()) IdTypes.UPC else i.idType,
+                upc = i.upc,
+                productUrl = i.url.ifBlank { Stores[draft.store]?.productUrl?.invoke(i.productId, i.idType).orEmpty() },
+              )
+            },
+          )
+          receiptId to fresh.size
+        }
+      if (result.second > 0) matching.recompute()
+      return result
     }
 
     suspend fun deleteReceipt(id: Long) {

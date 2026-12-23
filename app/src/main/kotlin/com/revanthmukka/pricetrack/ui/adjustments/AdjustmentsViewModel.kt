@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.AdjustmentRow
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
+import com.revanthmukka.pricetrack.data.repo.PriceCheckService
+import com.revanthmukka.pricetrack.data.repo.StoreRepository
+import com.revanthmukka.pricetrack.domain.store.StorePolicy
 import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.DashboardSummary
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
@@ -40,6 +43,14 @@ data class AdjustmentsUiState(
   val accountFilter: Long? = null,
   /** Ready-to-claim total per account (only shown when there is more than one account). */
   val perAccount: List<Pair<AccountEntity, Long>> = emptyList(),
+  /** Store policies (with the user's overrides) by store id. */
+  val stores: Map<String, StorePolicy> = emptyMap(),
+  /** Stores that have suggestions, for the store filter chips. */
+  val storesPresent: List<String> = emptyList(),
+  /** null = all stores. */
+  val storeFilter: String? = null,
+  /** Items a store wouldn't let Price Track check automatically ("tap to check" queue). */
+  val needsCheck: Int = 0,
 ) {
   val accountsById: Map<Long, AccountEntity> get() = accounts.associateBy { it.id }
   val multipleAccounts: Boolean get() = accounts.size > 1
@@ -60,6 +71,8 @@ class AdjustmentsViewModel
     receipts: ReceiptRepository,
     settings: SettingsRepository,
     accounts: AccountRepository,
+    stores: StoreRepository,
+    prices: PriceCheckService,
     private val scheduler: SyncScheduler,
     private val savedState: SavedStateHandle,
     private val clock: Clock,
@@ -70,6 +83,17 @@ class AdjustmentsViewModel
       savedState[KEY_ACCOUNT] = id ?: ALL
     }
 
+    private val storeFilter = savedState.getStateFlow(KEY_STORE, "")
+
+    fun setStoreFilter(store: String?) {
+      savedState[KEY_STORE] = store.orEmpty()
+    }
+
+    private val extras =
+      combine(stores.observeSetups(), storeFilter, prices.observeNeedsCheck(LocalDate.now(clock))) { setups, store, needs ->
+        Triple(setups.associate { it.id to it.policy }, store.ifEmpty { null }, needs.size)
+      }
+
     private val events = Channel<AdjustmentsEvent>(Channel.BUFFERED)
     val eventFlow: Flow<AdjustmentsEvent> = events.receiveAsFlow()
 
@@ -79,11 +103,18 @@ class AdjustmentsViewModel
         settings.settings,
         settings.syncStatus,
         scheduler.observeSyncRunning(),
-        receipts.observeCount(),
-      ) { (allRows, accountList, filterRaw), prefs, status, syncing, count ->
+        combine(receipts.observeCount(), extras) { count, ex -> count to ex },
+      ) { (allRows, accountList, filterRaw), prefs, status, syncing, countAndExtras ->
+        val (count, ex) = countAndExtras
+        val (policies, storeRaw, needs) = ex
         val today = LocalDate.now(clock)
         val filter = filterRaw.takeIf { it != ALL && accountList.any { a -> a.id == it } }
-        val rows = if (filter == null) allRows else allRows.filter { it.accountId == filter }
+        val present = allRows.map { it.store }.distinct().sortedBy { com.revanthmukka.pricetrack.domain.store.StoreIds.ALL.indexOf(it) }
+        val storeSel = storeRaw?.takeIf { it in present }
+        val rows =
+          allRows
+            .filter { filter == null || it.accountId == filter }
+            .filter { storeSel == null || it.store == storeSel }
         val eligible = allRows.filter { it.status == com.revanthmukka.pricetrack.domain.AdjustmentStatus.ELIGIBLE }
         AdjustmentsUiState(
           loading = false,
@@ -96,6 +127,10 @@ class AdjustmentsViewModel
           receiptCount = count,
           accounts = accountList,
           accountFilter = filter,
+          stores = policies,
+          storesPresent = present,
+          storeFilter = storeSel,
+          needsCheck = needs,
           perAccount =
             if (accountList.size > 1 && filter == null) {
               accountList.map { a -> a to eligible.filter { it.accountId == a.id }.sumOf { it.totalSavingsCents } }.filter { it.second > 0 }
@@ -130,6 +165,7 @@ class AdjustmentsViewModel
 
     private companion object {
       const val KEY_ACCOUNT = "account_filter"
+      const val KEY_STORE = "store_filter"
       const val ALL = -1L
     }
   }

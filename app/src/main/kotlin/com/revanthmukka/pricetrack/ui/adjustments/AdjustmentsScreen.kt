@@ -93,6 +93,15 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.pricetrack.R
+import com.revanthmukka.pricetrack.domain.store.AdjustmentKind
+import com.revanthmukka.pricetrack.domain.store.StorePolicy
+import com.revanthmukka.pricetrack.domain.store.Stores
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.AdjustmentRow
 import com.revanthmukka.pricetrack.data.repo.DashboardSummary
@@ -125,8 +134,11 @@ fun AdjustmentsScreen(
   snackbar: SnackbarHostState,
   onOpenSync: () -> Unit,
   onOpenDeals: () -> Unit,
+  onOpenCheckQueue: () -> Unit = {},
+  onAddPurchase: () -> Unit = {},
   viewModel: AdjustmentsViewModel = hiltViewModel(),
 ) {
+  var howToClaim by rememberSaveable { mutableStateOf<String?>(null) }
   val state by viewModel.state.collectAsStateWithLifecycle()
   val scope = rememberCoroutineScope()
   val haptics = LocalHapticFeedback.current
@@ -196,8 +208,15 @@ fun AdjustmentsScreen(
         onOpenSync = onOpenSync,
         onOpenDeals = onOpenDeals,
         onAccountFilter = viewModel::setAccountFilter,
+        onStoreFilter = viewModel::setStoreFilter,
+        onOpenCheckQueue = onOpenCheckQueue,
+        onHowToClaim = { howToClaim = it },
+        onAddPurchase = onAddPurchase,
       )
     }
+  }
+  howToClaim?.let { store ->
+    state.stores[store]?.let { policy -> HowToClaimSheet(policy, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onDismiss = { howToClaim = null }) }
   }
 
   val target = state.rows.firstOrNull { it.id == adjusting }
@@ -227,7 +246,12 @@ internal fun AdjustmentsBody(
   onOpenDeals: () -> Unit,
   modifier: Modifier = Modifier,
   onAccountFilter: (Long?) -> Unit = {},
+  onStoreFilter: (String?) -> Unit = {},
+  onOpenCheckQueue: () -> Unit = {},
+  onHowToClaim: (String) -> Unit = {},
+  onAddPurchase: () -> Unit = {},
 ) {
+  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase)
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     tabletop ->
@@ -235,9 +259,9 @@ internal fun AdjustmentsBody(
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
           SummaryCard(state.summary, Modifier.padding(Spacing.lg).widthIn(max = Spacing.contentMaxWidth), state.perAccount)
         }
-        AdjustmentGrid(state, Modifier.weight(1f), false, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals, onAccountFilter)
+        AdjustmentGrid(state, Modifier.weight(1f), false, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals, onAccountFilter, extra)
       }
-    else -> AdjustmentGrid(state, modifier.fillMaxSize(), true, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals, onAccountFilter)
+    else -> AdjustmentGrid(state, modifier.fillMaxSize(), true, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals, onAccountFilter, extra)
   }
 }
 
@@ -253,6 +277,7 @@ internal fun AdjustmentGrid(
   onOpenSync: () -> Unit,
   onOpenDeals: () -> Unit,
   onAccountFilter: (Long?) -> Unit = {},
+  extra: GridExtras = GridExtras(),
 ) {
   val grid = rememberHingeAwareGrid()
   LazyVerticalGrid(
@@ -264,6 +289,14 @@ internal fun AdjustmentGrid(
   ) {
     if (showSummary && (state.receiptCount > 0 || state.rows.isNotEmpty())) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "summary") { SummaryCard(state.summary, perAccount = state.perAccount) }
+    }
+    if (state.needsCheck > 0) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "needs-check") { NeedsCheckCard(state.needsCheck, extra.onOpenCheckQueue) }
+    }
+    if (state.storesPresent.size > 1) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "stores") {
+        StoreFilterRow(state.storesPresent, state.storeFilter, extra.onStoreFilter)
+      }
     }
     if (state.multipleAccounts) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
@@ -277,8 +310,8 @@ internal fun AdjustmentGrid(
             illustration = R.drawable.illus_receipt,
             title = stringResource(R.string.empty_no_receipts_title),
             body = stringResource(R.string.empty_no_receipts_body),
-            actionLabel = stringResource(R.string.action_sync_costco),
-            onAction = onOpenSync,
+            actionLabel = stringResource(R.string.action_add_purchase),
+            onAction = extra.onAddPurchase,
           )
         } else {
           EmptyState(
@@ -302,6 +335,9 @@ internal fun AdjustmentGrid(
           onDismiss = { onDismiss(row) },
           onOpenUrl = onOpenUrl,
           modifier = Modifier.animateItem(),
+          policy = state.stores[row.store],
+          showStore = state.storesPresent.size > 1 || row.store != com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO,
+          onHowToClaim = { extra.onHowToClaim(row.store) },
         )
       }
     }
@@ -388,7 +424,11 @@ fun AdjustmentCard(
   onOpenUrl: (String) -> Unit,
   modifier: Modifier = Modifier,
   account: AccountEntity? = null,
+  policy: StorePolicy? = null,
+  showStore: Boolean = false,
+  onHowToClaim: () -> Unit = {},
 ) {
+  val rebuy = policy?.kind == AdjustmentKind.RETURN_AND_REBUY
   val daysLeft = row.daysLeft(today)
   val urgent = row.status == AdjustmentStatus.ELIGIBLE && daysLeft <= expiringSoonDays
   val adjustLabel = stringResource(R.string.action_mark_adjusted)
@@ -445,6 +485,14 @@ fun AdjustmentCard(
         },
   ) {
     Column(Modifier.padding(Spacing.lg)) {
+      if (showStore) {
+        Text(
+          Stores.displayName(row.store),
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.padding(bottom = Spacing.xs),
+        )
+      }
       Box {
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
           DropdownMenuItem(
@@ -536,7 +584,7 @@ fun AdjustmentCard(
         Spacer(Modifier.weight(1f))
         Column(horizontalAlignment = Alignment.End) {
           Text(
-            stringResource(R.string.save_amount, Money.format(row.totalSavingsCents)),
+            stringResource(if (rebuy) R.string.rebuy_save_amount else R.string.save_amount, Money.format(row.totalSavingsCents)),
             style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle),
             color = AppTheme.extended.savings,
           )
@@ -581,7 +629,10 @@ fun AdjustmentCard(
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         itemVerticalAlignment = Alignment.CenterVertically,
       ) {
-        if (row.sourceUrl.isNotEmpty()) {
+        if (policy != null) {
+          TextButton(onClick = onHowToClaim) { Text(stringResource(if (rebuy) R.string.action_how_to_rebuy else R.string.action_how_to_claim), maxLines = 1) }
+        }
+        if (row.sourceUrl.isNotEmpty() && row.dealSource != DealSources.PRICE_CHECK) {
           TextButton(onClick = { showCoupon = true }) {
             Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(Spacing.xs))
@@ -589,7 +640,9 @@ fun AdjustmentCard(
           }
         }
         TextButton(onClick = onDismiss) { Text(dismissLabel, maxLines = 1) }
-        FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) { Text(adjustLabel, maxLines = 1) }
+        FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) {
+          Text(if (rebuy) stringResource(R.string.action_mark_rebought) else adjustLabel, maxLines = 1)
+        }
       }
     }
   }
@@ -603,7 +656,7 @@ fun warehouseLabel(
     name.isNotBlank() && number.isNotBlank() -> "$name #$number"
     name.isNotBlank() -> name
     number.isNotBlank() -> "Warehouse #$number"
-    else -> "Costco"
+    else -> ""
   }
 
 @Composable
@@ -639,4 +692,97 @@ private fun MarkAdjustedDialog(
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
   )
+}
+
+/** Callbacks added for multi-store support, grouped so the grid keeps a stable signature. */
+data class GridExtras(
+  val onStoreFilter: (String?) -> Unit = {},
+  val onOpenCheckQueue: () -> Unit = {},
+  val onHowToClaim: (String) -> Unit = {},
+  val onAddPurchase: () -> Unit = {},
+)
+
+/** "N prices to check": stores that blocked automatic checks, opened by the user instead. */
+@Composable
+private fun NeedsCheckCard(
+  count: Int,
+  onOpen: () -> Unit,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    shape = MaterialTheme.shapes.large,
+    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen),
+  ) {
+    Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+      Icon(Icons.Outlined.TouchApp, contentDescription = null)
+      Spacer(Modifier.width(Spacing.md))
+      Column(Modifier.weight(1f)) {
+        Text(pluralStringResource(R.plurals.needs_check_title, count, count), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.needs_check_body), style = MaterialTheme.typography.bodySmall)
+      }
+      Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null)
+    }
+  }
+}
+
+/** All stores / one chip per store that has suggestions. */
+@Composable
+private fun StoreFilterRow(
+  stores: List<String>,
+  selected: String?,
+  onSelect: (String?) -> Unit,
+) {
+  Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text(stringResource(R.string.filter_all_stores)) })
+    stores.forEach { id ->
+      FilterChip(selected = selected == id, onClick = { onSelect(id) }, label = { Text(Stores.displayName(id), maxLines = 1) })
+    }
+  }
+}
+
+/** How to claim at this store: instructions, exclusions, window and where the policy comes from. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HowToClaimSheet(
+  policy: StorePolicy,
+  onOpenUrl: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = Spacing.xl)
+        .padding(bottom = Spacing.xl),
+      verticalArrangement = Arrangement.spacedBy(Spacing.md),
+    ) {
+      Text(
+        stringResource(R.string.how_to_claim_title, policy.displayName),
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.semantics { heading() },
+      )
+      if (policy.kind == AdjustmentKind.RETURN_AND_REBUY) {
+        Text(stringResource(R.string.rebuy_explainer, policy.displayName, policy.windowDays), style = MaterialTheme.typography.bodyLarge)
+      } else {
+        Text(stringResource(R.string.window_explainer, policy.windowDays), style = MaterialTheme.typography.bodyLarge)
+      }
+      if (policy.windowNote.isNotBlank()) Text(policy.windowNote, style = MaterialTheme.typography.bodyMedium)
+      Text(policy.claimInstructions, style = MaterialTheme.typography.bodyMedium)
+      if (policy.exclusions.isNotBlank()) {
+        Text(stringResource(R.string.exclusions_label), style = MaterialTheme.typography.titleSmall)
+        Text(policy.exclusions, style = MaterialTheme.typography.bodyMedium)
+      }
+      if (policy.returnNotes.isNotBlank()) Text(policy.returnNotes, style = MaterialTheme.typography.bodySmall)
+      Text(
+        stringResource(R.string.policy_checked, policy.lastVerified),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (policy.sourceUrl.isNotBlank()) {
+        TextButton(onClick = { onOpenUrl(policy.sourceUrl) }) { Text(stringResource(R.string.action_store_policy)) }
+      }
+    }
+  }
 }

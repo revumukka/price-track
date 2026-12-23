@@ -43,6 +43,9 @@ data class AdjustmentRow(
   val promoPriceCents: Long?,
   val dealOcrText: String = "",
   val accountId: Long = AccountEntity.DEFAULT_ID,
+  val store: String = "costco",
+  val productUrl: String = "",
+  val idType: String = "costco_item",
 )
 
 data class ReceiptSummary(
@@ -59,6 +62,7 @@ data class ReceiptSummary(
   val expiresOn: LocalDate?,
   val accountId: Long = AccountEntity.DEFAULT_ID,
   val alsoSeenIn: String = "",
+  val store: String = "costco",
 )
 
 data class ReceiptOwnerRow(
@@ -83,6 +87,7 @@ data class MatchItemRow(
   val instantSavingsCents: Long,
   val purchaseDate: LocalDate,
   val expiresOn: LocalDate,
+  val store: String,
 )
 
 data class AdjustmentLite(
@@ -95,4 +100,30 @@ data class AdjustmentLite(
 data class PageRangeRow(
   val promoStart: LocalDate?,
   val promoEnd: LocalDate?,
+)
+
+data class ItemDateRow(
+  val id: Long,
+  val purchaseDate: LocalDate,
+  val expiresOn: LocalDate,
+)
+
+/** An item still inside its claim window, as needed by price checks, reminders and the check queue. */
+data class OpenItemRow(
+  val id: Long,
+  val store: String,
+  val itemNumber: String,
+  val idType: String,
+  val upc: String,
+  val productUrl: String,
+  val description: String,
+  val netUnitCents: Long,
+  val qty: Int,
+  val expiresOn: LocalDate,
+  val lastPriceCents: Long?,
+  val lastPriceAt: Instant?,
+  val priceStatus: String,
+  val needsTapCheck: Boolean,
+  val remindedAtDaysLeft: Int?,
+  val purchaseDate: LocalDate,
 )

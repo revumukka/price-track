@@ -51,6 +51,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.revanthmukka.pricetrack.BuildConfig
 import com.revanthmukka.pricetrack.R
+import com.revanthmukka.pricetrack.data.repo.ImportRepository
+import com.revanthmukka.pricetrack.data.repo.StoreRepository
+import com.revanthmukka.pricetrack.data.repo.StoreSetup
+import androidx.compose.foundation.layout.Arrangement
 import com.revanthmukka.pricetrack.data.repo.ExportRepository
 import com.revanthmukka.pricetrack.data.settings.AppSettings
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
@@ -76,8 +80,41 @@ class SettingsViewModel
     private val repo: SettingsRepository,
     private val scheduler: SyncScheduler,
     private val exporter: ExportRepository,
+    private val importer: ImportRepository,
+    private val stores: StoreRepository,
     private val documents: DocumentReader,
   ) : ViewModel() {
+    val setups: StateFlow<List<StoreSetup>> = stores.observeSetups().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun setWindow(
+      store: String,
+      days: Int?,
+    ) {
+      viewModelScope.launch { stores.setWindowDays(store, days) }
+    }
+
+    fun setTier(
+      store: String,
+      tier: String?,
+    ) {
+      viewModelScope.launch { stores.setTier(store, tier) }
+    }
+
+    fun setEnabled(
+      store: String,
+      enabled: Boolean,
+    ) {
+      viewModelScope.launch { stores.setEnabled(store, enabled) }
+    }
+
+    /** Imports a Price Track export file (also written by Costco Price Watch 1.2.0). */
+    fun importFrom(uri: Uri) {
+      viewModelScope.launch {
+        val result = runCatching { importer.importJson(documents.readText(uri)) }
+        messages.send(result.fold(onSuccess = { it.message }, onFailure = { "Import failed: ${it.message ?: it.javaClass.simpleName}" }))
+      }
+    }
+
     private val messages = Channel<String>(Channel.BUFFERED)
     val messageFlow = messages.receiveAsFlow()
 
@@ -92,7 +129,7 @@ class SettingsViewModel
           }
         messages.send(
           result.fold(
-            onSuccess = { "Exported ${it.purchases.size} receipts. Open Price Track and choose Import data." },
+            onSuccess = { "Exported ${it.purchases.size} purchases." },
             onFailure = { "Export failed: ${it.message ?: it.javaClass.simpleName}" },
           ),
         )
@@ -123,6 +160,13 @@ fun SettingsScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
       if (uri != null) viewModel.exportTo(uri)
     }
+  val importLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) viewModel.importFrom(uri)
+    }
+  val setups by viewModel.setups.collectAsStateWithLifecycle()
+  var editingStore by rememberSaveable { mutableStateOf<String?>(null) }
+  val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
   val permission =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       viewModel.update { it.copy(notifications = granted) }
@@ -141,13 +185,22 @@ fun SettingsScreen(
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Column(Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth()) {
-        Section(stringResource(R.string.settings_matching))
-        NumberSetting(
-          label = stringResource(R.string.setting_window),
-          help = stringResource(R.string.setting_window_help),
-          value = current.windowDays.toString(),
-          onCommit = { v -> v.toIntOrNull()?.let { n -> viewModel.update { it.copy(windowDays = n) } } },
+        Section(stringResource(R.string.settings_stores))
+        Text(stringResource(R.string.stores_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        setups.forEach { setup -> StoreRow(setup, onClick = { editingStore = setup.id }) }
+
+        Section(stringResource(R.string.settings_prices))
+        SwitchSetting(
+          title = stringResource(R.string.setting_price_checks),
+          summary = stringResource(R.string.setting_price_checks_help),
+          checked = current.priceChecks,
+          onChange = { v -> viewModel.update { it.copy(priceChecks = v) } },
         )
+        BestBuyKeySetting(current.bestBuyApiKey, onCommit = { key -> viewModel.update { it.copy(bestBuyApiKey = key) } }, onHowTo = {
+          runCatching { uriHandler.openUri("https://developer.bestbuy.com/") }
+        })
+
+        Section(stringResource(R.string.settings_matching))
         NumberSetting(
           label = stringResource(R.string.setting_min_savings),
           help = stringResource(R.string.setting_min_savings_help),
@@ -218,8 +271,13 @@ fun SettingsScreen(
         Section(stringResource(R.string.settings_data))
         Text(stringResource(R.string.export_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(Spacing.sm))
-        OutlinedButton(onClick = { exportLauncher.launch("price-track-export-${java.time.LocalDate.now()}.json") }) {
-          Text(stringResource(R.string.action_export_price_track))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+          OutlinedButton(onClick = { exportLauncher.launch("price-track-export-${java.time.LocalDate.now()}.json") }) {
+            Text(stringResource(R.string.action_export_data))
+          }
+          OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
+            Text(stringResource(R.string.action_import_data))
+          }
         }
 
         Section(stringResource(R.string.settings_about))
@@ -230,6 +288,21 @@ fun SettingsScreen(
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(Spacing.xxl))
       }
+    }
+  }
+  editingStore?.let { id ->
+    val setup = setups.firstOrNull { it.id == id }
+    if (setup == null) {
+      editingStore = null
+    } else {
+      StoreSettingsDialog(
+        setup = setup,
+        onDismiss = { editingStore = null },
+        onEnabled = { viewModel.setEnabled(id, it) },
+        onWindow = { viewModel.setWindow(id, it) },
+        onTier = { viewModel.setTier(id, it) },
+        onPolicyPage = { runCatching { uriHandler.openUri(setup.policy.sourceUrl) } },
+      )
     }
   }
 }

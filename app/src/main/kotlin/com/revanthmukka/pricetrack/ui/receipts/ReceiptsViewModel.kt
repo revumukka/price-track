@@ -169,6 +169,10 @@ class ReceiptsViewModel
       }
     }
 
+    fun say(message: String) {
+      viewModelScope.launch { messages.send(message) }
+    }
+
     fun deleteReceipt(id: Long) {
       viewModelScope.launch {
         repo.deleteReceipt(id)
