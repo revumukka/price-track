@@ -674,20 +674,13 @@
       },
       {
         "tableName": "accounts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `store` TEXT NOT NULL DEFAULT 'costco', `label` TEXT NOT NULL, `colorIndex` INTEGER NOT NULL, `role` TEXT, `sortOrder` INTEGER NOT NULL, `membershipNumber` TEXT NOT NULL, `lastSyncAt` INTEGER, `lastSyncOk` INTEGER NOT NULL, `lastSyncMessage` TEXT NOT NULL, `lastReminderAt` INTEGER, `createdAt` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `label` TEXT NOT NULL, `colorIndex` INTEGER NOT NULL, `role` TEXT, `sortOrder` INTEGER NOT NULL, `membershipNumber` TEXT NOT NULL, `lastSyncAt` INTEGER, `lastSyncOk` INTEGER NOT NULL, `lastSyncMessage` TEXT NOT NULL, `lastReminderAt` INTEGER, `createdAt` INTEGER NOT NULL, `store` TEXT NOT NULL DEFAULT 'costco')",
         "fields": [
           {
             "fieldPath": "id",
             "columnName": "id",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "store",
-            "columnName": "store",
-            "affinity": "TEXT",
-            "notNull": true,
-            "defaultValue": "'costco'"
           },
           {
             "fieldPath": "label",
@@ -745,6 +738,13 @@
             "columnName": "createdAt",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "store",
+            "columnName": "store",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'costco'"
           }
         ],
         "primaryKey": {

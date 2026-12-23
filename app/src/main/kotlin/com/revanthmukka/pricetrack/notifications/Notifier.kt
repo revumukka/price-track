@@ -18,10 +18,10 @@ import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.DealSyncResult
 import com.revanthmukka.pricetrack.data.repo.PriceCheckResult
 import com.revanthmukka.pricetrack.data.repo.ReminderSource
-import com.revanthmukka.pricetrack.domain.store.ClaimWindows
-import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.store.ClaimWindows
+import com.revanthmukka.pricetrack.domain.store.Stores
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Clock
 import java.time.Duration

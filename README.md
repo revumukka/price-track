@@ -1,274 +1,158 @@
-# Costco Price Watch (Android)
+# Price Track (Android)
 
-> Unofficial personal tool, not affiliated with or endorsed by Costco Wholesale.
+> Not affiliated with any retailer. Store names are used only to show where you shopped.
 
-Costco Price Watch is a native Android app, built for the Samsung Galaxy Z Fold (cover screen
-and large inner screen), that finds **Costco price adjustments** for you. Costco refunds the
-difference when something you bought goes on sale within 30 days. The app imports your
-warehouse receipts, reads the current coupon book and weekly coupons, and tells you exactly
-which items to take to the membership counter, how much you will get back, and how many days
-you have left.
+Price Track is a native Android app, built foldable-first for the Samsung Galaxy Z Fold (cover
+screen and large inner screen), that watches what you bought at several stores and tells you
+when you can get money back, how much, and how many days are left to claim it.
 
-It is the phone port of the self-hosted
-[Costco Adjust](../costco-adjust) web app.
+Many stores refund the difference when their own price drops soon after you buy (Costco 30 days,
+Best Buy 15 or 60, Target 14, Home Depot 30). Others, like Walmart and Amazon, never adjust prices,
+but you can still return the item and buy it again at the lower price inside the return window.
+Price Track keeps every purchase on a countdown, checks prices politely, and explains how to claim
+at each store.
 
-| Cover screen | Dark mode | Inner screen (Fold) |
+It grew out of [Costco Price Watch](https://github.com/revumukka/costco-price-watch), which stays
+available as a separate Costco-only app.
+
+| Home on the cover screen | Dark mode | Inner screen (Fold) |
 | --- | --- | --- |
-| ![Adjustments on the cover screen](docs/screenshots/adjustments-cover-light.png) | ![Dark mode](docs/screenshots/adjustments-cover-dark.png) | ![Inner screen](docs/screenshots/adjustments-inner-light.png) |
+| ![Home on the cover screen](docs/screenshots/adjustments-cover-light.png) | ![Dark mode](docs/screenshots/adjustments-cover-dark.png) | ![Inner screen](docs/screenshots/adjustments-inner-light.png) |
 
-| First run | Empty state |
+| Several stores | Stores in Settings |
 | --- | --- |
-| ![Onboarding](docs/screenshots/onboarding.png) | ![Empty state](docs/screenshots/empty-state.png) |
+| ![Multi-store home](docs/screenshots/multistore-compact.png) | ![Multi-store on the inner screen](docs/screenshots/multistore-expanded.png) |
 
-Screenshots are rendered on the JVM by Robolectric + Roborazzi from the real Compose UI
+Screenshots are rendered on the JVM by Robolectric and Roborazzi from the real Compose UI
 (`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`).
 
-## Features
+## Supported stores
 
-- **Sync from Costco**: sign in to costco.com yourself inside the app, then import the last
-  6 months of warehouse receipts with one tap. Your password is never stored.
-- **Import receipts JSON**: fallback for the Costco GraphQL receipts format (the same format the
-  Costco Adjust web app accepts), via the Android file picker.
-- **Manual receipts and deals** when you want full control.
-- **On-device deal sync**: reads the Costco Insider RSS feed, picks the current coupon book
-  posts and the latest weekly coupons, downloads each coupon page image and runs Google ML Kit
-  text recognition **on the phone** to extract "SAVE $X" cards, item numbers, "Item numbers vary"
-  cards, quantity limits and validity dates. Each page is OCR'd once. Noisy OCR titles are cleaned up for display, and the full coupon text plus the original scan are one tap away.
-- **Matching engine** with exact cents math: exact item numbers, name matching for
-  "Item numbers vary" cards, corroborated item-number prefix matches, quantity limits, instant
-  savings already taken, and promo/adjustment window overlap.
-- **Adjustments home**: total ready to claim (animated), expiring-soon highlights, copyable item
-  numbers, paid vs. sale price, "Save $X", days left, limit badges, "Auto-matched by name" pills
-  with a link to the coupon scan, Mark adjusted (with the actual refund) or Dismiss, with Undo.
-- **Multiple Costco accounts**: keep the primary and household (or business add-on) logins side
-  by side, each with its own costco.com sign-in, and see which member card to bring for every
-  adjustment.
-- **History** with lifetime savings and Reopen.
-- **Background sync** with WorkManager (default every 12 hours) and notifications for new
-  adjustments and items about to expire.
-- **Home-screen widget** showing $ ready to claim, item count and the soonest expiry.
-- **Made for the Fold**: bottom bar on the cover screen, navigation rail and list-detail layout
-  on the inner screen, tabletop posture support, state kept across fold/unfold and rotation.
-- Material 3 with a custom Price Watch palette (or wallpaper-based dynamic color), dark mode,
-  edge-to-edge, predictive back, TalkBack labels and large-font support.
+| Store | What the store does | How purchases get in | How today's price is checked |
+| --- | --- | --- | --- |
+| Costco | Price adjustment within 30 days | Sign in to costco.com in the app (warehouse receipts, several member accounts), share, manual | Coupon books and weekly coupons, read on the phone |
+| Best Buy | Price match within 15 days (60 with My Best Buy Plus or Total) | Share an order email or link, scan a barcode, manual | Best Buy's official Products API with your own free key; tap to check without one |
+| Target | Price match within 14 days; holiday rule (bought Nov 1 to Dec 24, claim until Dec 24) | Share, scan, manual | One polite page check, tap to check if blocked |
+| Home Depot | Price match within 30 days | Share, scan, manual | Tap to check (automatic checks are usually blocked) |
+| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Share, scan, manual | One polite page check, tap to check if blocked |
+| Walmart | No price adjustments; return and rebuy within 90 days (30 for most electronics) | Share, scan, manual | One polite page check, tap to check if blocked |
+| Amazon | No price adjustments; return and rebuy within about 30 days of delivery | Share, manual | Tap to check |
+
+Policies change, so they ship as an editable table (`domain/src/main/resources/policies.json`)
+with a "last checked" date and a link to each store's policy page. In Settings you can turn
+stores on or off, pick a membership tier (Best Buy, Walmart electronics), or set your own window.
+Every store card has a **How to claim** sheet with the store's instructions and exclusions.
+
+## How purchases get in
+
+1. **Share to Price Track** from Gmail, Samsung Email, a store app, Files or a browser: an order
+   confirmation email (text or HTML), a receipt PDF (for example Gmail, Print, Save as PDF), a
+   screenshot of an order, or a product link. Text in PDFs and screenshots is read on the phone with
+   ML Kit text recognition. Price Track detects the store, the items, prices, quantities, the date and
+   the order number, then shows a review screen before anything is saved.
+2. **Product links**: share a link from a store app. Price Track recognizes the product id (SKU, TCIN,
+   item id, ASIN...) and asks what you paid, prefilled with today's price when the page allows it.
+3. **Barcode**: scan a UPC with the Google code scanner (no camera permission needed). With a Best Buy
+   key, Best Buy products are looked up automatically.
+4. **Manual entry** for anything else.
+5. **Costco sync**: sign in to costco.com inside the app (you type your own credentials and complete
+   any verification yourself; the password is never stored). Several member accounts are supported,
+   each with its own isolated sign-in.
+
+Purchases are de-duplicated by store, order number and product id, so sharing the same email twice
+never creates duplicates.
+
+## How prices are checked
+
+- **Costco**: the current coupon book and weekly coupons are read from public Costco Insider pages
+  with on-device text recognition, as in Costco Price Watch 1.0.2 (feed first, polite, cached).
+- **Best Buy**: with your own free developer key (Settings, Price checks; how-to at
+  developer.bestbuy.com), prices come from Best Buy's official Products API by SKU or UPC. Data
+  provided by Best Buy. Requests are spaced out and cached briefly.
+- **Other stores**: a background job makes one polite request per item now and then, identifying
+  itself honestly as `PriceTrack/<version>`, and reads the schema.org price on the page. If a store
+  answers with a block (403, 429, a challenge page) or no price, Price Track stops asking that store
+  for a while (honoring Retry-After) and sends one grouped **Tap to check prices** notification. Tap
+  it to open the product page inside the app; you see the page as usual and Price Track reads the
+  price shown. It never tries to get around a block or solve a challenge.
+- Every purchase gets a countdown and reminders 3 days and 1 day before its window closes, even when
+  no price could be checked.
+
+Savings are the price paid minus the current price, per unit, times the quantity, only while the
+store's window is open. For return-and-rebuy stores the card says "Rebuy saves $X" and how many days
+are left in the return window.
+
+## Install
+
+### With Komi Store (recommended)
+
+[Komi Store](https://komistore.app) installs and updates apps straight from GitHub releases. Search
+**price-track** in Komi Store, or open or share this repository's link
+(`https://github.com/revumukka/price-track`) with Komi Store, then tap **Install**.
+
+### The APK
+
+1. On the phone, open the project's **GitHub Releases** page and download `price-track-<version>.apk`.
+2. Open the downloaded file. Android asks you to allow installs from your browser or My Files: tap
+   **Settings**, turn on **Allow from this source**, then go back.
+3. Tap **Install**, then **Open**.
+
+Price Track installs next to Costco Price Watch (it has its own app id). To bring your Costco data
+over, update Costco Price Watch to 1.2.0, tap Settings, **Export data for Price Track**, then in Price
+Track tap Settings, **Import data**.
 
 ## Large screens and foldables
 
-Built against Google Play's adaptive app quality guidelines (Tier 2 "optimized", with Tier 1
-"differentiated" foldable features). Targets API 37.
-
-| Area | What the app does |
-| --- | --- |
-| Orientation and resizing | No orientation lock, no fixed aspect ratio, `resizeableActivity="true"`. Works in portrait and landscape on both screens, in split screen, Samsung pop-up view and free-form windows (tested down to 320 x 400 dp). |
-| Continuity | Folding, unfolding, rotating and resizing never restart the screen: size-related configuration changes are handled in place by Compose, so scroll position, typed text, the costco.com sign-in page and an in-progress sync all stay put. Everything else (theme, language) recreates normally and restores from `ViewModel` + `SavedStateHandle` + `rememberSaveable`. |
-| Window size classes | Bottom navigation bar on compact windows (cover screen, split screen), navigation rail on medium and expanded windows (inner screen), permanent navigation drawer from 1200 dp (Large and Extra-large widths, desktop windows). |
-| Layouts | List-detail for receipts on wide windows; adaptive card grids that add columns instead of stretching; text and forms capped at a readable max width. |
-| Postures | Tabletop (half-open, horizontal hinge): the amount ready to claim sits above the hinge and the list below it. Book posture (vertical separating hinge): grids split into two columns on either side of the hinge, and the list-detail panes avoid it. |
-| Keyboard | Full Tab and arrow-key focus navigation. Ctrl+R sync, Ctrl+F search deals, Ctrl+N new deal or receipt, Ctrl+O import receipts JSON, Ctrl+1 to Ctrl+5 switch tabs, Esc closes dialogs and sheets. Shortcuts are listed in the system shortcut helper (Meta + /). |
-| Mouse, trackpad, S Pen | Hover states on all actionable elements. Right-click (or long-press, or the Menu key) on an adjustment card opens a context menu with Copy item number, Mark adjusted, Dismiss and View coupon. Stylus taps work everywhere; no gesture is touch-only. |
-| Drag and drop | Drop a receipts `.json` file (or JSON text) from My Files or a browser onto the Receipts list to import it. Long-press an item number to drag it out as text, for example into Samsung Notes in split screen. |
-| Multi-window | Supports multiple instances ("Open in new window"). |
-| Edge-to-edge | Draws behind the status and navigation bars and the taskbar with correct insets on both screens; content stays clear of display cutouts. |
-| Widget | Resizable home-screen widget with small, medium and large layouts (the large one lists the top items). |
-
-How this is verified: Robolectric tests render the real navigation shell and screens at compact,
-tiny (pop-up), medium, expanded and large window sizes and assert the navigation type and grid
-layout; `DeviceConfigurationOverride.ForcedSize` tests check grid reflow; a state restoration test
-recreates the UI and confirms onboarding progress survives; a tabletop test checks the split above
-and below the hinge; Android Lint (which includes the large-screen checks such as locked
-orientation) runs with warnings as errors. On a foldable emulator (7.6 inch class, Android 16) the
-app was checked folded, unfolded, half-open in book posture, rotated, and shrunk to a 320 x 400 dp
-window: the process never restarted, the search text, selected receipt and costco.com sign-in page
-stayed put, and the grid split around the hinge.
-
-| Book posture | Receipts list-detail | Pop-up size window | Tabletop (test render) |
-| --- | --- | --- | --- |
-| ![Book posture](docs/screenshots/emulator-book-posture.png) | ![List-detail](docs/screenshots/emulator-inner-receipts-list-detail.png) | ![Pop-up](docs/screenshots/emulator-popup-320x400dp.png) | ![Tabletop](docs/screenshots/tabletop.png) |
-
-## Install with Komi Store (recommended)
-
-[Komi Store](https://komistore.app) installs and updates apps straight from GitHub releases.
-Search **costco-price-watch** in Komi Store, or open or share this repository's link
-(`https://github.com/revumukka/costco-price-watch`) with Komi Store, then tap **Install**.
-Komi Store checks for new releases automatically.
-
-## Install the APK on a Galaxy Z Fold
-
-1. On the phone, open the project's **GitHub Releases** page and download the latest
-   `costco-price-watch-<version>.apk`.
-2. Open the downloaded file. Android will ask you to allow installs from your browser (or
-   My Files): tap **Settings**, turn on **Allow from this source**, then go back.
-3. Tap **Install**, then **Open**.
-4. Updates: download the newer APK from Releases and install it over the old one. Your data is
-   kept because every release is signed with the same key.
-
-> Google Play Protect may show a warning for apps installed outside the Play Store. That is
-> expected for a personally signed APK.
-
-## How Costco sync works
-
-1. Receipts tab, **Sync from Costco**, opens costco.com in a secure in-app browser.
-2. You sign in with your own credentials and complete any verification (MFA, CAPTCHA) yourself.
-   The app never automates, solves or bypasses sign-in or bot challenges and never stores your
-   password.
-3. Once you are signed in, tap **I'm signed in, import receipts**. A small script runs inside the
-   costco.com page and asks Costco's own receipts service (the same GraphQL API the
-   "Orders & Purchases" page uses, `ecom-api.costco.com`) for your warehouse receipts in
-   month-sized date ranges, using your existing session. Results are passed back to the app
-   through a bridge that only `https://www.costco.com` can reach.
-4. Receipts are de-duplicated by receipt barcode (or date + warehouse + total), so syncing again
-   never creates duplicates. Each item gets an adjustment deadline of purchase date + 30 days
-   (configurable).
-
-**This is unofficial and may break if Costco changes its site.** If that happens the app shows a
-clear error, and you can still import a receipts `.json` file. The sync screen's menu also lets
-you save the raw JSON that Costco returned, which helps when reporting a breakage.
-
-Receipt sync only runs when you tap it (it needs your signed-in session). Background sync covers
-deals and matching, and reminds you to sync receipts if it has been a while.
-
-## Multiple accounts
-
-Households often pay with more than one membership card, and each card has its own costco.com
-login. Costco Price Watch keeps them apart:
-
-- **Accounts list** (Settings, Costco accounts): each account has a name such as "Primary" or
-  "Household", a color and initial, an optional membership role (Primary, Household, Business
-  add-on), an optional membership number, and its last sync time and result. You can add, edit,
-  recolor, reorder, sign out and remove accounts. Removing an account asks whether to keep its
-  receipts under another account or delete them. First-run onboarding creates "Primary" and offers
-  "Add another member".
-- **Separate sign-ins**: when the phone's Android System WebView supports profiles (current
-  WebView releases do; the app checks at runtime), every additional account gets its own isolated WebView profile
-  (`acct-<id>`) with its own cookies and storage (Primary keeps the default profile, so a 1.0.x
-  sign-in carries over), so both members stay signed in at once. Signing
-  out or removing an account deletes only that profile. On an older WebView the app falls back to a
-  single shared session: it clears the costco.com session when you switch accounts and tells you to
-  sign in again.
-- **Sync**: Sync from Costco asks which account to sync, or offers **Sync all accounts**, which
-  walks through each account in turn. An account whose session is still valid imports right away;
-  otherwise you see that account's sign-in page. The 1.0.1 session discovery (storage scan, header
-  capture, Orders and Purchases fallback) runs separately inside each account's profile.
-- **Shared receipts**: a household's receipts can show up under both logins. Receipts are
-  de-duplicated across accounts by their barcode (or date, warehouse and total), so you never get
-  two copies. If the receipt data names a membership number that matches one account, that account
-  owns it; otherwise the first account that imported it keeps it. The receipt notes "Also seen
-  under ..." for transparency.
-- **Where it shows**: receipt rows, receipt details and adjustment cards carry a colored account
-  chip ("Bought with Household") because the refund has to be claimed with the right member card.
-  Adjustments, Receipts and History have account filter chips, the "ready to claim" card breaks the
-  total down per account, manual receipts and JSON imports ask which account they belong to, and
-  the widget lists per-account totals when it has room.
-- **Reminders**: each account gets its own reminder when its receipts have not been synced for 14
-  days.
-- **Upgrading from 1.0.x** keeps everything: the database migrates in place and all existing
-  receipts belong to "Primary".
-
-| Adjustments by account | Receipts filter | Sync picker | Accounts in Settings |
-| --- | --- | --- | --- |
-| ![Adjustments](docs/screenshots/emulator-accounts-adjustments.png) | ![Receipts](docs/screenshots/emulator-accounts-receipts.png) | ![Sync picker](docs/screenshots/emulator-sync-account-picker.png) | ![Settings](docs/screenshots/emulator-settings-accounts.png) |
-
-## Moving to Price Track
-
-Price Track is the multi-store successor (Costco, Best Buy, Target, Home Depot and more), installed as a
-separate app. From 1.2.0, Settings, **Export data for Price Track** writes your receipts, items,
-accounts, claim history and manual deals to a JSON file that Price Track can import. The file is only
-saved where you choose.
-
-## Troubleshooting Costco sync
-
-- **"You're not signed in yet" while you are clearly signed in**: fixed in 1.0.1. The importer no
-  longer relies on a single storage key. It scans the page's storage for the Costco session (including
-  Microsoft sign-in caches), reuses the headers the Costco site itself sends, and if needed opens
-  Orders and Purchases for a moment to pick them up.
-- **"You're signed in, but Costco Price Watch couldn't read your Costco session"**: tap **Copy
-  diagnostics** (in the error banner or the sync screen's menu) and send the text to the developer.
-  Diagnostics contain only page paths, storage key names, which strategies ran, HTTP status codes and
-  short error messages, plus app and WebView versions. They never include tokens, cookie values, your
-  email or your name.
-- **Session expired**: sign in again in the sync screen, then tap Import receipts.
-- **Still stuck**: you can always import a receipts `.json` file from the Receipts tab.
-
-## Troubleshooting deal sync
-
-- **"CostcoInsider is temporarily blocking automated downloads from this network"**: the coupon site's
-  CDN refused a download (for example HTTP 403 on some mobile networks). Since 1.0.2 the app reads the
-  coupon page list straight from the RSS feed instead of opening each post page, identifies itself
-  honestly (`CostcoPriceWatch/<version>`), downloads at most two scans at a time, revalidates the feed
-  with ETag and If-Modified-Since, and never downloads a scanned page twice. When it is still refused it
-  stops for that run, keeps every deal it already has, honors Retry-After (otherwise waits about three
-  hours), and tries again later. It never tries to get around a block or a challenge. Tap **Details**
-  under the status line to see which URL and HTTP code were involved. Switching from mobile data to
-  Wi-Fi (or the other way) often helps.
+Price Track keeps the foldable quality bar of Costco Price Watch: no orientation lock, bottom bar on
+the cover screen, navigation rail and list-detail layouts on the inner screen, a permanent drawer on
+very wide windows, tabletop and book posture support, state kept across fold, unfold, rotation and
+resizing, usable down to a 320 x 400 dp pop-up window, keyboard shortcuts (Ctrl+R, Ctrl+F, Ctrl+N,
+Ctrl+O, Ctrl+1 to Ctrl+5), mouse and stylus support, drag and drop of receipts JSON, edge-to-edge
+insets, and a resizable home-screen widget.
 
 ## Privacy
 
-- Everything (receipts, deals, history, settings) is stored **only on your phone** in a local
-  database. There is no account, server, analytics or ads.
-- Cloud backup and device-transfer backup are disabled for app data.
-- Network access is limited to costco.com (when you sync receipts) and public Costco Insider
-  pages (for coupons). All traffic is HTTPS.
-- Text recognition of coupon pages runs on the device (ML Kit bundled model).
-- Settings, Costco accounts, **Sign out of costco.com** clears that account's in-app browser
-  cookies and storage only.
+- Everything you save stays **only on your phone** in a local database. There is no account,
+  server, analytics or ads. Cloud and device-transfer backup are disabled for app data.
+- Shared emails, PDFs and screenshots are read on the device and never uploaded.
+- Network access: costco.com (when you sync Costco receipts), public Costco Insider pages (coupon
+  books), Best Buy's API (only with your key), and the product pages of items you bought (one polite
+  request now and then, or when you open them yourself). All traffic is HTTPS.
+- Export and import use files you pick; nothing is sent anywhere.
 
 ## Build from source
 
 Requirements: JDK 17, Android SDK with `platforms;android-37.2` and `build-tools;37.0.0`.
 
 ```bash
-./gradlew :domain:test :app:testDebugUnitTest   # unit tests
-./gradlew ktlintCheck :app:lintDebug            # code style + Android Lint
-./gradlew :app:assembleDebug                    # debug APK
+./gradlew :domain:test :app:testDebugUnitTest   # unit and Robolectric tests
+./gradlew ktlintCheck :app:lintDebug            # code style and Android Lint
 ./gradlew :app:assembleRelease                  # signed, minified release APK
-swift tools/importer-test/run.swift             # macOS: run the Costco importer script against a mocked costco.com
+swift tools/importer-test/run.swift             # macOS: Costco importer script against a mocked costco.com
 ```
 
-### Release signing
-
-Release builds read signing details from a properties file **outside** the repository,
-`~/.android/costco-adjust-keystore.properties` (override with the
-`COSTCO_ADJUST_KEYSTORE_PROPERTIES` environment variable):
-
-```properties
-storeFile=/Users/you/.android/costco-adjust-release.jks
-storePassword=...
-keyAlias=costco-price-watch
-keyPassword=...
-```
-
-If the file is missing (for example on CI), release builds fall back to the debug key. Never
-commit keystores or passwords; `.gitignore` blocks them.
-
-## Project layout
+Release builds read signing details from a properties file outside the repository
+(`~/.android/costco-adjust-keystore.properties`, or the path in `COSTCO_ADJUST_KEYSTORE_PROPERTIES`)
+and fall back to the debug key when it is missing. Never commit keystores or passwords.
 
 | Module | What it contains |
 | --- | --- |
-| `domain/` | Pure Kotlin, JVM-tested: receipt JSON parser, coupon date rules, coupon card parser, Costco Insider feed parsing, matcher and money math. |
-| `app/` | Android app: Compose UI (MVVM + unidirectional data flow), Hilt DI, Room, DataStore, WorkManager, ML Kit OCR, WebView sync, Glance widget. |
+| `domain/` | Pure Kotlin, JVM-tested: store policies and claim windows, purchase text and link parsers, price extraction, Best Buy API parsing, Costco receipt and coupon parsing, the matcher, export format. |
+| `app/` | Android app: Compose UI (MVVM), Hilt, Room, DataStore, WorkManager, ML Kit text recognition and code scanner, WebView sign-in and tap to check, Glance widget. |
 
 ## Known limitations
 
-- Costco's receipts API is undocumented. Field names, headers or date formats can change at any
-  time; the importer adapts to removed fields but cannot follow a redesigned API.
-- Only warehouse receipts are imported (gas station and car wash receipts are skipped).
-  Costco.com online orders are not imported.
-- Coupon OCR quality depends on the scan. Name-matched ("Item numbers vary") suggestions are
-  marked "verify" and link to the coupon image.
-- Pages whose validity dates cannot be read are retried on the next sync and are never saved
-  with made-up dates.
-- Deal sync depends on Costco Insider allowing the download of its feed and coupon images. If its CDN
-  blocks a network, deal sync pauses and retries later; manual deals and receipts keep working.
-- Separate sign-ins per account need Android System WebView with profile support. Older WebViews
-  share one session, so you sign in again when switching accounts.
-- Costco does not reliably include the membership number in receipt data, so a receipt shared by
-  two logins usually stays with whichever account imported it first. You can enter each account's
-  membership number in Settings to help.
+- Store policies are summarized and can change; check the store's policy page before you go.
+- Most store sites block automated price checks; those stores rely on tap to check.
+- Email layouts vary. The review screen lets you fix anything the parser missed.
+- Sam's Club Instant Savings books are not read yet (planned); Sam's purchases get countdowns and
+  price checks.
+- Walmart electronics use the 30-day return window only if you pick that tier for the store.
 
 ## License
 
 MIT License, see [LICENSE](LICENSE). Parts of the parsing and matching logic are adapted from
 [Costco Adjust](https://github.com/rmcf1/costco-adjust) (MIT).
 
-Unofficial personal tool, not affiliated with or endorsed by Costco Wholesale. Costco and Costco Wholesale are trademarks of Costco Wholesale Corporation,
-used here only to describe compatibility.
+Not affiliated with any retailer. Costco, Best Buy, Target, The Home Depot, Sam's Club, Walmart and
+Amazon are trademarks of their respective owners, used here only to describe compatibility.

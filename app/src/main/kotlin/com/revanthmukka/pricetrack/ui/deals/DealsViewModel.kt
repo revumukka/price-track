@@ -32,16 +32,18 @@ enum class DealFilter(
   HOT_BUYS("Hot buys"),
   WEEKLY("Weekly"),
   MANUAL("Manual"),
+  PRICE_CHECK("Price checks"),
   BY_NAME("Item numbers vary"),
   ;
 
   fun matches(d: DealEntity): Boolean =
     when (this) {
-      ALL -> true
+      ALL -> d.source != DealSources.IMPORTED
       COUPON_BOOK -> d.source == DealSources.COUPON_BOOK
       HOT_BUYS -> d.source == DealSources.HOT_BUYS
       WEEKLY -> d.source == DealSources.WEEKLY
       MANUAL -> d.source == DealSources.MANUAL
+      PRICE_CHECK -> d.source == DealSources.PRICE_CHECK
       BY_NAME -> d.matchMode == MatchMode.KEYWORD
     }
 }

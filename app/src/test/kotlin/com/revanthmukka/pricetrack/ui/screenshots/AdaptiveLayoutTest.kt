@@ -213,8 +213,8 @@ class AdaptiveLayoutTest {
     restoration.setContent { PriceTrackTheme { OnboardingScreen(onFinish = {}, onNotificationsChoice = {}) } }
     compose.onNodeWithText("Next").performClick()
     compose.waitForIdle()
-    compose.onNodeWithText("Connect your Costco receipts").assertIsDisplayed()
+    compose.onNodeWithText("Bring in your purchases").assertIsDisplayed()
     restoration.emulateSavedInstanceStateRestore()
-    compose.onNodeWithText("Connect your Costco receipts").assertIsDisplayed()
+    compose.onNodeWithText("Bring in your purchases").assertIsDisplayed()
   }
 }

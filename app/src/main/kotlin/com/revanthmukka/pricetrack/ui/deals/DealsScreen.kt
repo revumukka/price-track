@@ -80,6 +80,7 @@ import com.revanthmukka.pricetrack.domain.MatchMode
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.PromoType
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.common.CouponSheet
 import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
@@ -291,6 +292,7 @@ private fun DealCard(
         modifier = Modifier.padding(top = Spacing.xs),
       )
       FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = Spacing.sm)) {
+        Pill(Stores.displayName(deal.store), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         Pill(DealSources.label(deal.source), MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
         deal.quantityLimit?.let { Pill(stringResource(R.string.limit_n, it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) }
         if (expired) Pill(stringResource(R.string.expired), MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)

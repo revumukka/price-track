@@ -3,11 +3,6 @@ package com.revanthmukka.pricetrack
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.core.content.IntentCompat
-import com.revanthmukka.pricetrack.data.intake.IntakeInbox
-import com.revanthmukka.pricetrack.data.intake.SharedPayload
-import com.revanthmukka.pricetrack.notifications.Notifier
-import javax.inject.Inject
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
@@ -18,9 +13,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.revanthmukka.pricetrack.data.intake.IntakeInbox
+import com.revanthmukka.pricetrack.data.intake.SharedPayload
+import com.revanthmukka.pricetrack.notifications.Notifier
 import com.revanthmukka.pricetrack.ui.AppRoot
 import com.revanthmukka.pricetrack.ui.AppViewModel
 import com.revanthmukka.pricetrack.ui.common.KeyboardShortcuts
@@ -30,6 +29,7 @@ import com.revanthmukka.pricetrack.ui.onboarding.OnboardingAccounts
 import com.revanthmukka.pricetrack.ui.onboarding.OnboardingScreen
 import com.revanthmukka.pricetrack.ui.theme.PriceTrackTheme
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {

@@ -199,5 +199,10 @@ class ImportRepository
     }
 
     /** Costco receipts keep the key format of the receipt importer, so a later sync recognizes them. */
-    private fun costcoKey(orderId: String): String = if (orderId.contains(':') || orderId.contains('|')) orderId else "barcode:$orderId"
+    private fun costcoKey(orderId: String): String =
+      when {
+        orderId.contains(':') || orderId.contains('|') -> orderId
+        orderId.trim().length >= 6 -> "bc:${orderId.trim()}"
+        else -> orderId
+      }
   }

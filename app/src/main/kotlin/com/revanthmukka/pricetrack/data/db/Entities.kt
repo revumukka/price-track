@@ -31,8 +31,6 @@ enum class MembershipRole(
 @Entity(tableName = "accounts")
 data class AccountEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
-  /** Store this login belongs to (accounts are Costco logins today). */
-  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
   val label: String,
   val colorIndex: Int,
   val role: MembershipRole?,
@@ -44,6 +42,8 @@ data class AccountEntity(
   val lastSyncMessage: String = "",
   val lastReminderAt: Instant? = null,
   val createdAt: Instant,
+  /** Store this login belongs to (accounts are Costco logins today). */
+  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
 ) {
   val initial: String get() = label.trim().firstOrNull()?.uppercase() ?: "?"
 

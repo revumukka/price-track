@@ -6,7 +6,6 @@ import com.revanthmukka.pricetrack.data.db.AppDatabase
 import com.revanthmukka.pricetrack.data.db.DealEntity
 import com.revanthmukka.pricetrack.data.db.OpenItemRow
 import com.revanthmukka.pricetrack.data.net.BlockedException
-import com.revanthmukka.pricetrack.data.net.Expect
 import com.revanthmukka.pricetrack.data.net.HttpFetcher
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.MatchMode

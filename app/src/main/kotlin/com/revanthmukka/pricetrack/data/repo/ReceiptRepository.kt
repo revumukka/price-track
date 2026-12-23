@@ -14,9 +14,9 @@ import com.revanthmukka.pricetrack.domain.account.AccountIdentity
 import com.revanthmukka.pricetrack.domain.account.OwnershipDecision
 import com.revanthmukka.pricetrack.domain.account.ReceiptOwnership
 import com.revanthmukka.pricetrack.domain.account.StoredReceiptOwner
-import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseKeys
+import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
 import com.revanthmukka.pricetrack.domain.store.IdTypes
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.domain.store.Stores
