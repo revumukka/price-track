@@ -1,0 +1,3 @@
+This project includes receipt parsing, coupon book parsing and matching logic adapted from
+Costco Adjust (https://github.com/rmcf1/costco-adjust), Copyright (c) 2026 Costco Adjust Contributors,
+licensed under the MIT License.
