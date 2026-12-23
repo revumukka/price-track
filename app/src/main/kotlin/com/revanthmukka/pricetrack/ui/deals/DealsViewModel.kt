@@ -1,0 +1,132 @@
+package com.revanthmukka.pricetrack.ui.deals
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.revanthmukka.pricetrack.data.db.DealEntity
+import com.revanthmukka.pricetrack.data.repo.DealRepository
+import com.revanthmukka.pricetrack.data.repo.NewDeal
+import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.data.settings.SyncStatus
+import com.revanthmukka.pricetrack.domain.DealSources
+import com.revanthmukka.pricetrack.domain.MatchMode
+import com.revanthmukka.pricetrack.work.SyncScheduler
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Clock
+import java.time.LocalDate
+import javax.inject.Inject
+
+enum class DealFilter(
+  val label: String,
+) {
+  ALL("All"),
+  COUPON_BOOK("Coupon book"),
+  HOT_BUYS("Hot buys"),
+  WEEKLY("Weekly"),
+  MANUAL("Manual"),
+  BY_NAME("Item numbers vary"),
+  ;
+
+  fun matches(d: DealEntity): Boolean =
+    when (this) {
+      ALL -> true
+      COUPON_BOOK -> d.source == DealSources.COUPON_BOOK
+      HOT_BUYS -> d.source == DealSources.HOT_BUYS
+      WEEKLY -> d.source == DealSources.WEEKLY
+      MANUAL -> d.source == DealSources.MANUAL
+      BY_NAME -> d.matchMode == MatchMode.KEYWORD
+    }
+}
+
+data class DealsUiState(
+  val loading: Boolean = true,
+  val deals: List<DealEntity> = emptyList(),
+  val totalCount: Int = 0,
+  val query: String = "",
+  val filter: DealFilter = DealFilter.ALL,
+  val showExpired: Boolean = false,
+  val syncing: Boolean = false,
+  val status: SyncStatus = SyncStatus(),
+  val today: LocalDate = LocalDate.now(),
+)
+
+@HiltViewModel
+class DealsViewModel
+  @Inject
+  constructor(
+    private val repo: DealRepository,
+    settings: SettingsRepository,
+    private val scheduler: SyncScheduler,
+    private val savedState: SavedStateHandle,
+    private val clock: Clock,
+  ) : ViewModel() {
+    private val messages = Channel<String>(Channel.BUFFERED)
+    val messageFlow: Flow<String> = messages.receiveAsFlow()
+
+    private val query = savedState.getStateFlow("query", "")
+    private val filter = savedState.getStateFlow("filter", DealFilter.ALL.name)
+    private val showExpired = savedState.getStateFlow("expired", false)
+
+    val state: StateFlow<DealsUiState> =
+      combine(
+        repo.observeDeals(),
+        combine(query, filter, showExpired) { q, f, e -> Triple(q, DealFilter.valueOf(f), e) },
+        scheduler.observeSyncRunning(),
+        settings.syncStatus,
+      ) { deals, (q, f, expired), syncing, status ->
+        val today = LocalDate.now(clock)
+        val needle = q.trim().lowercase()
+        val filtered =
+          deals.filter { d ->
+            f.matches(d) &&
+              (expired || d.promoEnd == null || !d.promoEnd.isBefore(today)) &&
+              (
+                needle.isEmpty() ||
+                  d.itemName.lowercase().contains(needle) ||
+                  d.itemNumber.contains(needle) ||
+                  d.matchKeywords.contains(needle)
+              )
+          }
+        DealsUiState(false, filtered, deals.size, q, f, expired, syncing, status, today)
+      }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DealsUiState())
+
+    fun setQuery(q: String) {
+      savedState["query"] = q
+    }
+
+    fun setFilter(f: DealFilter) {
+      savedState["filter"] = f.name
+    }
+
+    fun setShowExpired(show: Boolean) {
+      savedState["expired"] = show
+    }
+
+    fun syncNow() = scheduler.syncNow()
+
+    fun add(deal: NewDeal) {
+      viewModelScope.launch {
+        try {
+          repo.addManual(deal)
+          messages.send("Deal added. Matching your receipts…")
+        } catch (e: IllegalArgumentException) {
+          messages.send(e.message ?: "Couldn't add that deal.")
+        }
+      }
+    }
+
+    fun delete(id: Long) {
+      viewModelScope.launch {
+        repo.delete(id)
+        messages.send("Deal deleted")
+      }
+    }
+  }

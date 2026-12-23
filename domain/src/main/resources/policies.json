@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "policies": [
+    {
+      "storeId": "costco",
+      "displayName": "Costco",
+      "kind": "OWN_PRICE_DROP",
+      "windowDays": 30,
+      "returnNotes": "Most items can be returned at any time; electronics within 90 days.",
+      "exclusions": "Applies when the same item goes on sale (instant savings or a lower price) within 30 days of purchase. Gas, tobacco and some services are excluded.",
+      "claimInstructions": "Bring the item number and your receipt (or membership card) to the membership counter. For costco.com orders, use the Costco.com chat or order help.",
+      "priceSource": "COUPON_BOOK",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://customerservice.costco.com/"
+    },
+    {
+      "storeId": "bestbuy",
+      "displayName": "Best Buy",
+      "kind": "OWN_PRICE_DROP",
+      "windowDays": 15,
+      "tiers": [
+        { "id": "standard", "label": "Standard member", "windowDays": 15 },
+        { "id": "plus", "label": "My Best Buy Plus", "windowDays": 60 },
+        { "id": "total", "label": "My Best Buy Total", "windowDays": 60 }
+      ],
+      "returnWindowDays": 15,
+      "returnNotes": "Return and price match windows are 60 days with My Best Buy Plus or Total.",
+      "competitorMatching": true,
+      "exclusions": "Excludes open-box and clearance items, marketplace sellers, limited-quantity and Deal of the Day offers, and bundles.",
+      "claimInstructions": "Ask for a price match by chat on bestbuy.com, by phone, or at a store with your receipt or order number.",
+      "priceSource": "BEST_BUY_API",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://www.bestbuy.com/site/help-topics/price-match-guarantee/pcmcat290300050002.c"
+    },
+    {
+      "storeId": "target",
+      "displayName": "Target",
+      "kind": "OWN_PRICE_DROP",
+      "windowDays": 14,
+      "seasonal": [
+        { "label": "Holiday price match", "purchaseFrom": "11-01", "purchaseTo": "12-24", "claimUntil": "12-24", "years": [2026] }
+      ],
+      "returnWindowDays": 90,
+      "exclusions": "Own prices only (target.com and Target stores). Excludes clearance, BOGO and multi-buy offers, Circle offers, and items sold by third-party sellers.",
+      "claimInstructions": "Visit Guest Services or chat in the Target app with your receipt or order number. The team must be able to see the current lower price.",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://help.target.com/help/subcategoryarticle?childcat=Price+Match+Guarantee"
+    },
+    {
+      "storeId": "homedepot",
+      "displayName": "Home Depot",
+      "kind": "OWN_PRICE_DROP",
+      "windowDays": 30,
+      "returnWindowDays": 90,
+      "competitorMatching": true,
+      "exclusions": "Excludes clearance, special-buy and limited-quantity items, and third-party marketplace sellers.",
+      "claimInstructions": "Visit the customer service desk with your receipt, or contact homedepot.com support for online orders.",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://www.homedepot.com/c/PM_Terms"
+    },
+    {
+      "storeId": "samsclub",
+      "displayName": "Sam's Club",
+      "kind": "OWN_PRICE_DROP",
+      "windowDays": 14,
+      "windowNote": "No official policy; up to the club manager. Change the window in Settings if your club allows more.",
+      "exclusions": "Usually limited to Instant Savings that start within a short time of purchase.",
+      "claimInstructions": "Ask at the member services desk with your receipt. Adjustments are at the club's discretion.",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://www.samsclub.com/help"
+    },
+    {
+      "storeId": "walmart",
+      "displayName": "Walmart",
+      "kind": "RETURN_AND_REBUY",
+      "windowDays": 90,
+      "tiers": [
+        { "id": "general", "label": "Most items (90 days)", "windowDays": 90 },
+        { "id": "electronics", "label": "Electronics (30 days)", "windowDays": 30 }
+      ],
+      "returnWindowDays": 90,
+      "returnNotes": "Most electronics must be returned within 30 days.",
+      "exclusions": "Walmart does not adjust prices after purchase. You can return the item within the return window and buy it again at the lower price.",
+      "claimInstructions": "Return the item at a store or start a return in the Walmart app, then buy it again at the current price.",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://www.walmart.com/help/article/walmart-standard-return-policy/adc0dfb692954e67a4de206fb8d9e03a"
+    },
+    {
+      "storeId": "amazon",
+      "displayName": "Amazon",
+      "kind": "RETURN_AND_REBUY",
+      "windowDays": 30,
+      "returnWindowDays": 30,
+      "returnNotes": "Counted from delivery; most items have about 30 days. Holiday purchases often get extended returns.",
+      "exclusions": "Amazon does not adjust prices after purchase (except some pre-orders). You can return the item within the return window and buy it again at the lower price.",
+      "claimInstructions": "Start a return in Your Orders, then buy the item again at the current price.",
+      "lastVerified": "2026-12-23",
+      "sourceUrl": "https://www.amazon.com/gp/help/customer/display.html?nodeId=GKM69DUUYKQWKWX7"
+    }
+  ]
+}

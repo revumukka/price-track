@@ -83,7 +83,7 @@ window.URL = window.URL || function (u) {
   this.hostname = m ? m[1] : 'www.costco.com';
 };
 window.setTimeout = function (fn) { Promise.resolve().then(fn); return 0; };
-window.CostcoPriceWatchBridge = {
+window.PriceTrackBridge = {
   postMessage: function (s) {
     var m = JSON.parse(s);
     messages.push(m);

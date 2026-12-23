@@ -1,0 +1,222 @@
+package com.revanthmukka.pricetrack.domain.receipt
+
+import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.ParsedReceipt
+import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
+import com.revanthmukka.pricetrack.domain.ReceiptParseResult
+import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+
+/**
+ * Port of the Python `parse_json_receipt` + `_unwrap_costco_graphql_receipt`.
+ *
+ * Accepts:
+ *  - the Costco.com GraphQL wrappers `data.receiptsWithCounts.receipts[]` and legacy `data.receipts[]`
+ *    (every receipt in the list is imported, not just the first),
+ *  - a bare JSON array of receipt objects (what most console scripts download),
+ *  - a single receipt object, either Costco-shaped (`itemArray`, `transactionDate`, ...) or the
+ *    normalized export shape (`items`, `purchase_date`, `unit_price_paid`, ...).
+ */
+object ReceiptJsonParser {
+  private val json = Json { ignoreUnknownKeys = true }
+  private val modifierRegex = Regex("""^/\s*(\d{4,10})""")
+  private val nonMerchandiseRegex = Regex("""gas|fuel|car\s*wash""", RegexOption.IGNORE_CASE)
+
+  /** Receipt fields that may carry the membership card number (Costco has used several names). */
+  val membershipKeys = listOf("membershipNumber", "memberNumber", "membershipCardNumber", "cardNumber", "membership_number")
+  private val usDate4: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d/yyyy")
+  private val usDate2: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d/yy")
+
+  fun parse(
+    raw: String,
+    fallbackDate: LocalDate,
+  ): ReceiptParseResult {
+    val root =
+      try {
+        json.parseToJsonElement(raw)
+      } catch (e: IllegalArgumentException) {
+        throw IllegalArgumentException("This file is not valid JSON (${e.message?.take(80)}).", e)
+      }
+    val objects = collectReceiptObjects(root)
+    val warnings = mutableListOf<String>()
+    val receipts = mutableListOf<ParsedReceipt>()
+    var skipped = 0
+    for (obj in objects) {
+      if (isNonMerchandise(obj)) {
+        skipped++
+        continue
+      }
+      val parsed = parseOne(obj, fallbackDate)
+      if (parsed.items.isEmpty()) {
+        warnings += "Skipped a receipt from ${parsed.purchaseDate} with no purchasable items."
+        continue
+      }
+      receipts += parsed
+    }
+    if (objects.isEmpty()) warnings += "No receipts were found in this JSON."
+    if (skipped > 0) warnings += "Skipped $skipped gas station / car wash receipt(s)."
+    return ReceiptParseResult(receipts, warnings, skipped)
+  }
+
+  /** Finds receipt objects inside any of the supported wrappers. */
+  fun collectReceiptObjects(root: JsonElement): List<JsonObject> =
+    when (root) {
+      is JsonArray -> root.flatMap { collectReceiptObjects(it) }
+      is JsonObject -> {
+        val data = root["data"] as? JsonObject
+        val rwc = data?.get("receiptsWithCounts") as? JsonObject
+        val rwcList = rwc?.get("receipts") as? JsonArray
+        val legacy = data?.get("receipts") as? JsonArray
+        val topLevel = root["receipts"] as? JsonArray
+        when {
+          rwcList != null -> rwcList.filterIsInstance<JsonObject>()
+          legacy != null -> legacy.filterIsInstance<JsonObject>()
+          data != null -> emptyList()
+          topLevel != null -> topLevel.filterIsInstance<JsonObject>()
+          else -> listOf(root)
+        }
+      }
+      else -> emptyList()
+    }
+
+  private fun isNonMerchandise(obj: JsonObject): Boolean {
+    val kind = listOf("receiptType", "documentType", "documentSubType").joinToString(" ") { obj.str(it) }
+    return nonMerchandiseRegex.containsMatchIn(kind)
+  }
+
+  fun parseOne(
+    data: JsonObject,
+    fallbackDate: LocalDate,
+  ): ParsedReceipt {
+    val warnings = mutableListOf<String>()
+    val rawDate =
+      data.str("purchase_date").ifEmpty { data.str("transactionDate") }.ifEmpty { data.str("transactionDateTime") }
+    val purchaseDate =
+      coerceDate(rawDate) ?: fallbackDate.also {
+        warnings += "Could not read purchase date '${rawDate.take(40)}'; defaulted to $it. Please verify."
+      }
+
+    val whCode = data.str("warehouse_code").ifEmpty { data.str("warehouseNumber") }.trim().trimStart('#')
+    val whName =
+      data
+        .str("warehouse_label")
+        .ifEmpty { data.str("warehouseName") }
+        .ifEmpty { data.str("warehouseShortName") }
+        .trim()
+
+    val rawItems = (data["items"] as? JsonArray) ?: (data["itemArray"] as? JsonArray) ?: JsonArray(emptyList())
+    val items = mutableListOf<MutableItem>()
+    val pendingModifiers = mutableListOf<Pair<String, Long>>()
+
+    for (element in rawItems) {
+      val entry = element as? JsonObject ?: continue
+      val frDesc = entry.str("frenchItemDescription1").trim()
+      val desc01 = entry.str("itemDescription01").trim()
+      val mod = modifierRegex.find(frDesc) ?: modifierRegex.find(desc01)
+      if (mod != null) {
+        val amount = entry.dec("amount") ?: entry.dec("discount") ?: BigDecimal.ZERO
+        if (amount.signum() < 0) pendingModifiers += normalizeItemNumber(mod.groupValues[1]) to Money.toCents(amount.abs())
+        continue
+      }
+
+      val itemNum = normalizeItemNumber(entry.str("item_number").ifEmpty { entry.str("itemNumber") })
+      if (itemNum.length < 4) continue
+      val desc = entry.str("raw_description").ifEmpty { desc01 }.trim()
+      val rawQty = entry.dec("qty") ?: entry.dec("unit") ?: BigDecimal.ONE
+      val hasUnitPrice = entry["unit_price_paid"].isPresent()
+      val price = (if (hasUnitPrice) entry.dec("unit_price_paid") else entry.dec("amount")) ?: BigDecimal.ZERO
+      if (rawQty.signum() < 0 || price.signum() < 0) {
+        warnings += "Skipped return/negative line for item #$itemNum (${desc.ifEmpty { "no description" }})."
+        continue
+      }
+      val qty = if (rawQty.signum() > 0) rawQty.setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1) else 1
+      val priceCents = Money.toCents(price)
+      val unitPrice = if (qty > 1 && !hasUnitPrice) Money.divide(priceCents, qty) else priceCents
+      val disc = (entry.dec("instant_savings_applied") ?: entry.dec("discount") ?: BigDecimal.ZERO).abs()
+      items += MutableItem(itemNum, desc, qty, unitPrice, Money.toCents(disc))
+    }
+
+    for ((ref, total) in pendingModifiers) {
+      val target = items.lastOrNull { it.itemNumber == ref } ?: continue
+      target.instantSavings += Money.divide(total, target.qty)
+    }
+
+    val channel = data.str("channel").takeIf { it == "warehouse" || it == "online" } ?: "warehouse"
+    val subtotal = data.dec("subtotal") ?: data.dec("subTotal")
+    val total = data.dec("total") ?: data.dec("totalAmount")
+    val parsedItems =
+      items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.instantSavings) }
+    if (parsedItems.isEmpty()) warnings += "No valid items found in JSON payload."
+    return ParsedReceipt(
+      barcode = data.str("receipt_number").ifEmpty { data.str("transactionBarcode") }.trim(),
+      purchaseDate = purchaseDate,
+      warehouseName = if (channel == "online") "Costco.com (Online)" else whName,
+      warehouseNumber = if (channel == "online") "" else whCode,
+      channel = channel,
+      subtotalCents = subtotal?.let(Money::toCents),
+      totalCents = total?.let(Money::toCents),
+      items = parsedItems,
+      warnings = warnings,
+      membershipNumber = membershipKeys.asSequence().map { data.str(it).trim() }.firstOrNull { it.any(Char::isDigit) }.orEmpty(),
+    )
+  }
+
+  /** ISO `YYYY-MM-DD[...]` or US `M/d/yyyy`, `M/d/yy`; null when unrecognized. */
+  fun coerceDate(raw: String): LocalDate? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.length >= 10) {
+      try {
+        return LocalDate.parse(trimmed.substring(0, 10))
+      } catch (_: DateTimeParseException) {
+        // fall through to US formats
+      }
+    }
+    val token = trimmed.split(' ', 'T').first()
+    for (fmt in listOf(usDate4, usDate2)) {
+      try {
+        val d = LocalDate.parse(token, fmt)
+        return if (d.year < 100) d.plusYears(2000) else d
+      } catch (_: DateTimeParseException) {
+        continue
+      }
+    }
+    return null
+  }
+
+  private class MutableItem(
+    val itemNumber: String,
+    val description: String,
+    val qty: Int,
+    val unitPrice: Long,
+    var instantSavings: Long,
+  )
+
+  private fun JsonElement?.isPresent(): Boolean = this != null && this !is JsonNull
+
+  private fun JsonObject.str(key: String): String {
+    val v = this[key] as? JsonPrimitive ?: return ""
+    if (v is JsonNull) return ""
+    return v.content
+  }
+
+  private fun JsonObject.dec(key: String): BigDecimal? {
+    val v = this[key] as? JsonPrimitive ?: return null
+    if (v is JsonNull) return null
+    val text = v.content.trim().replace("$", "").replace(",", "")
+    if (text.isEmpty()) return null
+    // Costco sometimes prints negatives with a trailing minus ("10.00-").
+    val normalized = if (text.endsWith("-")) "-" + text.dropLast(1) else text
+    return normalized.toBigDecimalOrNull()
+  }
+}

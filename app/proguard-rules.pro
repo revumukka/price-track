@@ -8,10 +8,10 @@
 }
 
 # Type-safe navigation routes are serialized by name.
--keep @kotlinx.serialization.Serializable class com.revanthmukka.costcopricewatch.ui.** { *; }
+-keep @kotlinx.serialization.Serializable class com.revanthmukka.pricetrack.ui.** { *; }
 
 # Room entities/projections are read by generated code; keep field names stable for schema export.
--keep class com.revanthmukka.costcopricewatch.data.db.** { *; }
+-keep class com.revanthmukka.pricetrack.data.db.** { *; }
 
 # jsoup optional re2j dependency is not used.
 -dontwarn com.google.re2j.**

@@ -26,17 +26,17 @@ val hasReleaseKeystore =
   keystoreProps.getProperty("storeFile")?.let { File(it).isFile } == true
 
 android {
-  namespace = "com.revanthmukka.costcopricewatch"
+  namespace = "com.revanthmukka.pricetrack"
   compileSdk {
     version = release(37) { minorApiLevel = 2 }
   }
 
   defaultConfig {
-    applicationId = "com.revanthmukka.costcopricewatch"
+    applicationId = "com.revanthmukka.pricetrack"
     minSdk = 29
     targetSdk = 37
-    versionCode = 6
-    versionName = "1.2.0"
+    versionCode = 1
+    versionName = "2.0.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Galaxy Z Fold devices are arm64; x86_64 keeps the APK usable on emulators.
     ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

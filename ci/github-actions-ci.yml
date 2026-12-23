@@ -46,7 +46,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: costco-price-watch-debug
+          name: price-track-debug
           path: app/build/outputs/apk/debug/*.apk
 
       - name: Upload reports

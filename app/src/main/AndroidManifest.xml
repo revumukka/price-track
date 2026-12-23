@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:name=".CostcoPriceWatchApp"
+        android:name=".PriceTrackApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
@@ -17,12 +17,12 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.CostcoPriceWatch"
+        android:theme="@style/Theme.PriceTrack"
         tools:targetApi="36">
 
         <meta-data
             android:name="github_repo"
-            android:value="revumukka/costco-price-watch" />
+            android:value="revumukka/price-track" />
 
         <activity
             android:name=".MainActivity"
@@ -30,7 +30,7 @@
             android:exported="true"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="false"
-            android:theme="@style/Theme.CostcoPriceWatch.Starting"
+            android:theme="@style/Theme.PriceTrack.Starting"
             android:windowSoftInputMode="adjustResize">
             <!-- Samsung / Android 15+ "open in new window": multiple instances are safe (shared Room + DataStore). -->
             <property

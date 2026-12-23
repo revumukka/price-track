@@ -1,0 +1,144 @@
+package com.revanthmukka.pricetrack.ui.sync
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+/** Messages posted by assets/costco_receipts.js through the origin-restricted bridge. */
+sealed interface BridgeMessage {
+  data class Progress(
+    val message: String,
+    val step: Int,
+    val steps: Int,
+  ) : BridgeMessage
+
+  data class Receipts(
+    val receipts: List<JsonElement>,
+  ) : BridgeMessage
+
+  data class Log(
+    val message: String,
+  ) : BridgeMessage
+
+  data class Done(
+    val count: Int,
+    val detailFailures: Int,
+  ) : BridgeMessage
+
+  data class Error(
+    val message: String,
+  ) : BridgeMessage
+
+  /** The page looks signed in but no session was readable: open Orders & Purchases and retry. */
+  data class Navigate(
+    val url: String,
+  ) : BridgeMessage
+
+  /** Membership card number found on the signed-in page (used to own shared household receipts). */
+  data class Account(
+    val membershipNumber: String,
+  ) : BridgeMessage
+
+  /** Privacy-safe diagnostics (storage key names, strategies, HTTP codes; never token values). */
+  data class Diag(
+    val data: JsonElement,
+  ) : BridgeMessage
+}
+
+object BridgeProtocol {
+  const val BRIDGE_NAME = "PriceTrackBridge"
+  const val ALLOWED_ORIGIN = "https://www.costco.com"
+  const val ALLOWED_HOST = "www.costco.com"
+  const val SIGN_IN_URL = "https://www.costco.com/LogonForm"
+  const val ORDERS_URL = "https://www.costco.com/myaccount/#/app/4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf/ordersandpurchases"
+
+  /**
+   * Evaluated on costco.com pages. Reports "out" only for real signed-out cues (sign-in form,
+   * LogonForm URL, "Sign In / Register" in the header); a missing token never means signed out.
+   */
+  const val SESSION_PROBE =
+    "(function(){try{var p=String(location.pathname||'').toLowerCase();" +
+      "if(/logonform|\\/login|\\/signin/.test(p))return 'out';" +
+      "if(document.querySelector('input[type=\"password\"]'))return 'out';" +
+      "var t=String((document.body&&document.body.innerText)||'').slice(0,20000);" +
+      "if(/sign\\s*in\\s*\\/\\s*register/i.test(t))return 'out';" +
+      // Confident only once the page has rendered, shows no sign-in wording at all and has the
+      // signed-in header ("Account") or an account page URL. Used to import without a tap.
+      "if(document.readyState==='complete'&&t.length>500&&!/sign\\s*in/i.test(t)&&" +
+      "(/\\/myaccount/.test(p)||/\\bAccount\\b/.test(t)))return 'yes';" +
+      "return 'in';}catch(e){return 'unknown';}})()"
+
+  /** evaluateJavascript returns the JSON-encoded result of [SESSION_PROBE]. */
+  fun probeSaysSignedIn(result: String?): Boolean = result?.trim('"').let { it == "in" || it == "yes" }
+
+  /** True only when the page positively looks signed in (safe to import without asking). */
+  fun probeIsConfident(result: String?): Boolean = result?.trim('"') == "yes"
+
+  private val json = Json { ignoreUnknownKeys = true }
+
+  fun parse(raw: String): BridgeMessage? {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+
+    fun str(key: String) = obj[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+    fun int(key: String) = obj[key]?.jsonPrimitive?.intOrNull ?: 0
+    return when (str("type")) {
+      "progress" -> BridgeMessage.Progress(str("message"), int("step"), int("steps"))
+      "receipts" -> BridgeMessage.Receipts((obj["receipts"] as? JsonArray)?.toList().orEmpty())
+      "log" -> BridgeMessage.Log(str("message"))
+      "done" -> BridgeMessage.Done(int("count"), int("detailFailures"))
+      "error" -> BridgeMessage.Error(str("message"))
+      "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
+      "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
+      "account" -> str("membershipNumber").filter(Char::isDigit).takeIf { it.length >= 6 }?.let { BridgeMessage.Account(it) }
+      else -> null
+    }
+  }
+
+  /** Wraps collected receipts in the GraphQL shape that [ReceiptJsonParser] accepts. */
+  fun wrap(receipts: List<JsonElement>): String =
+    buildJsonObject {
+      put(
+        "data",
+        buildJsonObject {
+          put("receiptsWithCounts", buildJsonObject { put("receipts", JsonArray(receipts)) })
+        },
+      )
+      put("exportedBy", "Costco Price Watch")
+    }.toString()
+
+  /** Turns importer error codes into plain-language guidance. */
+  fun friendlyError(message: String): String =
+    when {
+      message.startsWith("NOT_SIGNED_IN") ->
+        "You're not signed in yet. Sign in to costco.com above, then tap Import receipts."
+      message.startsWith("AUTH_EXPIRED") ->
+        "Your Costco session expired. Sign in again, then retry the import."
+      message.startsWith("NO_SESSION") -> NO_SESSION_MESSAGE
+      message.startsWith("BUSY") -> "An import is already running."
+      message.contains("Failed to fetch", ignoreCase = true) || message.contains("NetworkError", ignoreCase = true) ->
+        "Couldn't reach Costco's receipts service. Check your connection and try again."
+      message.startsWith("SHAPE") || message.startsWith("GRAPHQL") || message.startsWith("BAD_RESPONSE") ->
+        "Costco's receipts service answered in an unexpected way, so it may have changed. " +
+          "You can still import a receipts .json file from the Receipts tab. Details: ${message.take(220)}"
+      else -> "Import failed: ${message.take(240)}"
+    }
+
+  const val NO_SESSION_MESSAGE =
+    "You're signed in, but Costco Price Watch couldn't read your Costco session. Tap Copy diagnostics and send it to the developer."
+
+  fun script(
+    template: String,
+    lookbackMonths: Int,
+    attempt: Int = 1,
+  ): String =
+    template
+      .replace("__LOOKBACK_MONTHS__", lookbackMonths.coerceIn(1, 24).toString())
+      .replace("__ATTEMPT__", attempt.coerceIn(1, 2).toString())
+}

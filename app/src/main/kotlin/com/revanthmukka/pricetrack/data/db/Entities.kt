@@ -1,0 +1,212 @@
+package com.revanthmukka.pricetrack.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.revanthmukka.pricetrack.domain.AdjustmentStatus
+import com.revanthmukka.pricetrack.domain.MatchMode
+import com.revanthmukka.pricetrack.domain.MatchType
+import com.revanthmukka.pricetrack.domain.PromoType
+import com.revanthmukka.pricetrack.domain.store.StoreIds
+import java.time.Instant
+import java.time.LocalDate
+
+object ReceiptSources {
+  const val COSTCO_SYNC = "costco_sync"
+  const val JSON_IMPORT = "json_import"
+  const val MANUAL = "manual"
+}
+
+enum class MembershipRole(
+  val label: String,
+) {
+  PRIMARY("Primary member"),
+  HOUSEHOLD("Household member"),
+  BUSINESS_ADDON("Business add-on"),
+}
+
+/** One costco.com login (primary member, household card, business add-on...). */
+@Entity(tableName = "accounts")
+data class AccountEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  /** Store this login belongs to (accounts are Costco logins today). */
+  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
+  val label: String,
+  val colorIndex: Int,
+  val role: MembershipRole?,
+  val sortOrder: Int,
+  /** Card number (or its last digits) used to decide which login owns a shared receipt. */
+  val membershipNumber: String = "",
+  val lastSyncAt: Instant? = null,
+  val lastSyncOk: Boolean = true,
+  val lastSyncMessage: String = "",
+  val lastReminderAt: Instant? = null,
+  val createdAt: Instant,
+) {
+  val initial: String get() = label.trim().firstOrNull()?.uppercase() ?: "?"
+
+  companion object {
+    const val DEFAULT_ID = 1L
+  }
+}
+
+@Entity(
+  tableName = "receipts",
+  indices = [Index(value = ["dedupKey"], unique = true), Index("purchaseDate"), Index("accountId"), Index("store")],
+)
+data class ReceiptEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  /** Store id (StoreIds), e.g. costco, bestbuy, target. */
+  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
+  val barcode: String,
+  val purchaseDate: LocalDate,
+  val warehouseName: String,
+  val warehouseNumber: String,
+  val channel: String,
+  val source: String,
+  val subtotalCents: Long?,
+  val totalCents: Long?,
+  val dedupKey: String,
+  val createdAt: Instant,
+  /** Account (costco.com login) the receipt belongs to; v1 data migrates to the default "Primary". */
+  @ColumnInfo(defaultValue = "1") val accountId: Long = AccountEntity.DEFAULT_ID,
+  /** Other accounts whose sync returned the same receipt, comma separated. */
+  @ColumnInfo(defaultValue = "") val alsoSeenIn: String = "",
+  /** Membership card on the receipt payload, when Costco exposes it. */
+  @ColumnInfo(defaultValue = "") val membershipNumber: String = "",
+)
+
+@Entity(
+  tableName = "receipt_items",
+  foreignKeys = [
+    ForeignKey(
+      entity = ReceiptEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["receiptId"],
+      onDelete = ForeignKey.CASCADE,
+    ),
+  ],
+  indices = [Index("receiptId"), Index("itemNumber")],
+)
+data class ReceiptItemEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val receiptId: Long,
+  val itemNumber: String,
+  val description: String,
+  val qty: Int,
+  val unitPriceCents: Long,
+  /** Per-unit instant savings already applied at the register. */
+  val instantSavingsCents: Long,
+  val netUnitCents: Long,
+  /** Last day to claim a price adjustment (or to return and rebuy), from the store policy. */
+  val expiresOn: LocalDate,
+  /** Kind of [itemNumber]: costco_item, sku, tcin, itemId, asin, upc, homedepot_id, samsclub_item, other. */
+  @ColumnInfo(defaultValue = "costco_item") val idType: String = "costco_item",
+  @ColumnInfo(defaultValue = "") val upc: String = "",
+  /** Product page used for price checks (shared link or known product URL). */
+  @ColumnInfo(defaultValue = "") val productUrl: String = "",
+  val lastPriceCents: Long? = null,
+  val lastPriceAt: Instant? = null,
+  /** OK, BLOCKED, NO_PRICE, UNSUPPORTED or empty when never checked. */
+  @ColumnInfo(defaultValue = "") val priceStatus: String = "",
+  /** The store blocked automatic checks; the user can open the page to check it. */
+  @ColumnInfo(defaultValue = "0") val needsTapCheck: Boolean = false,
+  /** Smallest "days left" reminder already sent (3, then 1), so each reminder goes out once. */
+  val remindedAtDaysLeft: Int? = null,
+)
+
+@Entity(
+  tableName = "deals",
+  indices = [Index(value = ["dedupKey"], unique = true), Index("itemNumber"), Index("promoEnd")],
+)
+data class DealEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
+  /** Digits for exact deals, "VAR" for keyword ("Item numbers vary") deals. */
+  val itemNumber: String,
+  val itemName: String,
+  val source: String,
+  val promoType: PromoType,
+  val discountCents: Long?,
+  val promoPriceCents: Long?,
+  val promoStart: LocalDate,
+  val promoEnd: LocalDate?,
+  val quantityLimit: Int?,
+  val sourceUrl: String,
+  val notes: String,
+  val matchMode: MatchMode,
+  /** Comma-separated lowercase keywords for KEYWORD deals. */
+  val matchKeywords: String,
+  val dedupKey: String,
+  val fetchedAt: Instant,
+  /** Full OCR text of the coupon card (the display title is a cleaned version of it). */
+  val ocrText: String = "",
+)
+
+@Entity(
+  tableName = "adjustments",
+  foreignKeys = [
+    ForeignKey(
+      entity = ReceiptItemEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["receiptItemId"],
+      onDelete = ForeignKey.CASCADE,
+    ),
+    ForeignKey(
+      entity = DealEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["dealId"],
+      onDelete = ForeignKey.CASCADE,
+    ),
+  ],
+  indices = [
+    Index(value = ["receiptItemId", "dealId"], unique = true),
+    Index("dealId"),
+    Index("status"),
+    Index("supersededById"),
+  ],
+)
+data class AdjustmentEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val receiptItemId: Long,
+  val dealId: Long,
+  val savingsPerUnitCents: Long,
+  val totalSavingsCents: Long,
+  val estimatedSaleCents: Long?,
+  val status: AdjustmentStatus,
+  val matchType: MatchType,
+  /** Set when this suggestion was auto-dismissed because another one for the same item was resolved. */
+  val supersededById: Long? = null,
+  val actualRefundCents: Long? = null,
+  val resolvedAt: Instant? = null,
+  val createdAt: Instant,
+  val updatedAt: Instant,
+)
+
+/** Each coupon page image is OCR'd once; the row is written in the same transaction as its deals. */
+@Entity(tableName = "coupon_pages", indices = [Index("postUrl")])
+data class CouponPageEntity(
+  @PrimaryKey val pageUrl: String,
+  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
+  val postUrl: String,
+  val postTitle: String,
+  val promoStart: LocalDate?,
+  val promoEnd: LocalDate?,
+  val source: String,
+  val ocrText: String,
+  val dealsExtracted: Int,
+  val scannedAt: Instant,
+)
+
+/** Per-store user settings that override the built-in policy table. */
+@Entity(tableName = "store_overrides")
+data class StoreOverrideEntity(
+  @PrimaryKey val storeId: String,
+  val enabled: Boolean = true,
+  /** Claim window in days instead of the policy default (null = policy). */
+  val windowDays: Int? = null,
+  /** Membership tier id from the policy (for example Best Buy "plus"). */
+  val tierId: String? = null,
+)

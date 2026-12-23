@@ -22,12 +22,12 @@
  *            (falls back to the legacy receipts(startDate, endDate) query)
  *   detail:  receiptsWithCounts(barcode, documentType: "warehouse") when a list entry has no items
  *
- * Results are posted back to the app with CostcoPriceWatchBridge.postMessage(JSON).
+ * Results are posted back to the app with PriceTrackBridge.postMessage(JSON).
  * Placeholders replaced by the app: __LOOKBACK_MONTHS__, __ATTEMPT__
  */
 (function () {
   'use strict';
-  var BRIDGE = window.CostcoPriceWatchBridge;
+  var BRIDGE = window.PriceTrackBridge;
   function post(msg) {
     try { BRIDGE.postMessage(JSON.stringify(msg)); } catch (e) { /* bridge unavailable */ }
   }

@@ -1,0 +1,157 @@
+package com.revanthmukka.pricetrack.data.repo
+
+import androidx.room.withTransaction
+import com.revanthmukka.pricetrack.data.db.AppDatabase
+import com.revanthmukka.pricetrack.data.db.CouponPageEntity
+import com.revanthmukka.pricetrack.data.db.DealEntity
+import com.revanthmukka.pricetrack.domain.DateRange
+import com.revanthmukka.pricetrack.domain.MatchMode
+import com.revanthmukka.pricetrack.domain.PromoType
+import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import kotlinx.coroutines.flow.Flow
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** A deal ready to be stored (from OCR, post text or the manual form). */
+data class NewDeal(
+  val itemNumber: String,
+  val itemName: String,
+  val source: String,
+  val promoType: PromoType,
+  val discountCents: Long?,
+  val promoPriceCents: Long?,
+  val promoStart: LocalDate,
+  val promoEnd: LocalDate?,
+  val quantityLimit: Int?,
+  val sourceUrl: String = "",
+  val notes: String = "",
+  val matchMode: MatchMode = MatchMode.EXACT,
+  val keywords: List<String> = emptyList(),
+  val ocrText: String = "",
+)
+
+@Singleton
+class DealRepository
+  @Inject
+  constructor(
+    private val db: AppDatabase,
+    private val matching: MatchingEngine,
+    private val clock: Clock,
+  ) {
+    private val dao get() = db.dealDao()
+
+    fun observeDeals(): Flow<List<DealEntity>> = dao.observeAll()
+
+    suspend fun addManual(deal: NewDeal) {
+      upsert(deal, Instant.now(clock))
+      matching.recompute()
+    }
+
+    suspend fun delete(id: Long) {
+      dao.delete(id)
+      matching.recompute()
+    }
+
+    suspend fun scannedPages(postUrl: String): Set<String> = dao.scannedPages(postUrl).toSet()
+
+    suspend fun knownPageRanges(postUrl: String): List<DateRange> =
+      dao.pageRanges(postUrl).mapNotNull { r ->
+        val s = r.promoStart
+        val e = r.promoEnd
+        if (s != null && e != null) DateRange(s, e) else null
+      }
+
+    /** Stores a page's deals and (optionally) marks the page scanned in ONE transaction. */
+    suspend fun savePage(
+      page: CouponPageEntity?,
+      deals: List<NewDeal>,
+    ): Int {
+      val now = Instant.now(clock)
+      return db.withTransaction {
+        deals.forEach { upsert(it, now) }
+        page?.let { dao.insertPage(it) }
+        deals.size
+      }
+    }
+
+    suspend fun saveDeals(deals: List<NewDeal>): Int = savePage(null, deals)
+
+    /** Port of `upsert_price_observation` / `upsert_keyword_observation`. */
+    private suspend fun upsert(
+      deal: NewDeal,
+      now: Instant,
+    ) {
+      val keywordStr =
+        deal.keywords
+          .map { it.lowercase().trim() }
+          .filter { it.length >= 5 }
+          .toSortedSet()
+          .joinToString(",")
+      val itemNumber = if (deal.matchMode == MatchMode.KEYWORD) "VAR" else normalizeItemNumber(deal.itemNumber)
+      require(deal.matchMode == MatchMode.KEYWORD || itemNumber.length >= 4) { "Item number must have at least 4 digits." }
+      when (deal.promoType) {
+        PromoType.AMOUNT_OFF -> require((deal.discountCents ?: 0) > 0) { "Enter the dollar amount off." }
+        PromoType.FIXED_PRICE -> require(deal.promoPriceCents != null && deal.promoPriceCents >= 0) { "Enter the sale price." }
+      }
+      val key = dedupKey(itemNumber, deal, keywordStr)
+      val existing = dao.findByDedupKey(key)
+      if (existing == null) {
+        dao.insert(
+          DealEntity(
+            itemNumber = itemNumber,
+            itemName = deal.itemName.trim().take(200),
+            source = deal.source,
+            promoType = deal.promoType,
+            discountCents = deal.discountCents,
+            promoPriceCents = deal.promoPriceCents,
+            promoStart = deal.promoStart,
+            promoEnd = deal.promoEnd,
+            quantityLimit = deal.quantityLimit,
+            sourceUrl = deal.sourceUrl.trim(),
+            notes = deal.notes.trim().take(500),
+            matchMode = deal.matchMode,
+            matchKeywords = keywordStr,
+            dedupKey = key,
+            fetchedAt = now,
+            ocrText = deal.ocrText.trim().take(1_000),
+          ),
+        )
+      } else {
+        dao.update(
+          existing.copy(
+            itemName = deal.itemName.trim().ifEmpty { existing.itemName }.take(200),
+            sourceUrl = deal.sourceUrl.trim().ifEmpty { existing.sourceUrl },
+            notes = deal.notes.trim().ifEmpty { existing.notes }.take(500),
+            quantityLimit = deal.quantityLimit ?: existing.quantityLimit,
+            ocrText = deal.ocrText.trim().ifEmpty { existing.ocrText }.take(1_000),
+            fetchedAt = now,
+          ),
+        )
+      }
+    }
+
+    private fun dedupKey(
+      itemNumber: String,
+      deal: NewDeal,
+      keywords: String,
+    ): String {
+      val raw =
+        listOf(
+          itemNumber,
+          deal.source.lowercase(),
+          "ALL",
+          deal.promoType.name,
+          deal.promoStart.toString(),
+          deal.promoEnd?.toString().orEmpty(),
+          deal.promoPriceCents?.toString().orEmpty(),
+          deal.discountCents?.toString().orEmpty(),
+          keywords,
+        ).joinToString("|")
+      val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+      return digest.joinToString("") { "%02x".format(it) }.take(32)
+    }
+  }
