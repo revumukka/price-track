@@ -25,8 +25,8 @@
     <string name="action_sync_deals">Sync deals now</string>
     <string name="ready_to_claim">Ready to claim</string>
     <plurals name="items_ready">
-        <item quantity="one">%d item ready at the membership counter</item>
-        <item quantity="other">%d items ready at the membership counter</item>
+        <item quantity="one">%d item ready to claim</item>
+        <item quantity="other">%d items ready to claim</item>
     </plurals>
     <plurals name="expiring_soon">
         <item quantity="one">%d expiring soon</item>
@@ -53,6 +53,8 @@
     </plurals>
     <string name="action_copy_item">Copy item number</string>
     <string name="bought_at">Bought %1$s · %2$s</string>
+    <string name="bought_on">Bought %1$s</string>
+    <string name="since_date">since %1$s</string>
     <string name="cd_now">now</string>
     <string name="save_amount">Save %1$s</string>
     <string name="per_unit_times">%1$s × %2$d</string>

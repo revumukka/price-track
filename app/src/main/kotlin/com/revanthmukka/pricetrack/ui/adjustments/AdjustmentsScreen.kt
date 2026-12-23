@@ -562,7 +562,10 @@ fun AdjustmentCard(
         Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
       }
       Text(
-        text = stringResource(R.string.bought_at, row.purchaseDate.compact(), warehouseLabel(row.warehouseName, row.warehouseNumber)),
+        text =
+          warehouseLabel(row.warehouseName, row.warehouseNumber).let { where ->
+            if (where.isBlank()) stringResource(R.string.bought_on, row.purchaseDate.compact()) else stringResource(R.string.bought_at, row.purchaseDate.compact(), where)
+          },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -599,7 +602,9 @@ fun AdjustmentCard(
       }
       Spacer(Modifier.height(Spacing.sm))
       Text(
-        text = "${DealSources.label(row.dealSource)}: ${row.dealTitle} · ${row.promoStart.compact()}–${row.promoEnd?.compact() ?: "?"}",
+        text =
+          "${DealSources.label(row.dealSource)}: ${row.dealTitle} · " +
+            (row.promoEnd?.let { "${row.promoStart.compact()}–${it.compact()}" } ?: stringResource(R.string.since_date, row.promoStart.compact())),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,

@@ -23,8 +23,13 @@ available as a separate Costco-only app.
 | --- | --- |
 | ![Multi-store home](docs/screenshots/multistore-compact.png) | ![Multi-store on the inner screen](docs/screenshots/multistore-expanded.png) |
 
-Screenshots are rendered on the JVM by Robolectric and Roborazzi from the real Compose UI
-(`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`).
+| Share an order email | Tap to check a blocked price | Price drop found | How to claim |
+| --- | --- | --- | --- |
+| ![Shared email](docs/screenshots/pricetrack-share-email.png) | ![Tap to check](docs/screenshots/pricetrack-tap-to-check.png) | ![Price drop](docs/screenshots/pricetrack-home-drop.png) | ![How to claim](docs/screenshots/pricetrack-how-to-claim.png) |
+
+The first rows are rendered on the JVM by Robolectric and Roborazzi from the real Compose UI
+(`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`); the last row is from an Android 16
+emulator with synthetic data.
 
 ## Supported stores
 

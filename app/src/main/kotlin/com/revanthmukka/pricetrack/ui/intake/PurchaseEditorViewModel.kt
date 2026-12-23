@@ -217,8 +217,10 @@ class PurchaseEditorViewModel
           items = items.ifEmpty { d.items },
         )
       }
+      // Shared text that is really just a product link (with a few words around it) goes to the link flow.
+      val onlyLink = order.links.isNotEmpty() && items.none { it.unitPriceCents > 0 }
       when {
-        items.isNotEmpty() -> setNote(noteFor(kind, items.size))
+        items.isNotEmpty() && !onlyLink -> setNote(noteFor(kind, items.size))
         order.links.isNotEmpty() -> {
           // A shared product link: ask what was paid, prefilled with today's price when the page allows it.
           val link = order.links.first()
