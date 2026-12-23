@@ -65,8 +65,9 @@ class StorePolicyTest {
     assertEquals(d(2027, 1, 3), ClaimWindows.deadline(p, d(2026, 12, 20)))
     // Bought December 26: outside the holiday purchase range.
     assertEquals(d(2027, 1, 9), ClaimWindows.deadline(p, d(2026, 12, 26)))
-    // The rule is configured per year: November 2027 is not covered until it is added.
-    assertEquals(d(2027, 11, 16), ClaimWindows.deadline(p, d(2027, 11, 2)))
+    // The rule is configured per year: 2027 is in the table, 2028 is not covered until it is added.
+    assertEquals(d(2027, 12, 24), ClaimWindows.deadline(p, d(2027, 11, 2)))
+    assertEquals(d(2028, 11, 16), ClaimWindows.deadline(p, d(2028, 11, 2)))
     assertFalse(p.competitorMatching)
   }
 

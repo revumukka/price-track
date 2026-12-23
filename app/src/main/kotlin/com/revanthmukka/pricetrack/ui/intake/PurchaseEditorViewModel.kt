@@ -15,6 +15,7 @@ import com.revanthmukka.pricetrack.data.repo.StoreRepository
 import com.revanthmukka.pricetrack.data.repo.StoreSetup
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.coupon.SamsInstantSavings
 import com.revanthmukka.pricetrack.domain.intake.ParsedOrder
 import com.revanthmukka.pricetrack.domain.intake.ProductLinks
 import com.revanthmukka.pricetrack.domain.intake.PurchaseTextParser
@@ -87,6 +88,9 @@ sealed interface EditorEvent {
   data class Error(
     val message: String,
   ) : EditorEvent
+
+  /** What was shared is a Sam's Club Instant Savings book, not a purchase. */
+  data object OpenSavingsBook : EditorEvent
 }
 
 /**
@@ -183,6 +187,11 @@ class PurchaseEditorViewModel
         _state.update { it.copy(working = true) }
         try {
           val extracted = read()
+          if (SamsInstantSavings.looksLikeBook(extracted.text)) {
+            inbox.offerBook(extracted.text)
+            events.send(EditorEvent.OpenSavingsBook)
+            return@launch
+          }
           fromParsed(PurchaseTextParser.parse(extracted.text + "\n" + extracted.html, LocalDate.now(clock)), extracted.kind)
         } catch (e: CancellationException) {
           throw e

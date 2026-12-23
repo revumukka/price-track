@@ -39,7 +39,7 @@ emulator with synthetic data.
 | Best Buy | Price match within 15 days (60 with My Best Buy Plus or Total) | Share an order email or link, scan a barcode, manual | Best Buy's official Products API with your own free key; tap to check without one |
 | Target | Price match within 14 days; holiday rule (bought Nov 1 to Dec 24, claim until Dec 24) | Share, scan, manual | One polite page check, tap to check if blocked |
 | Home Depot | Price match within 30 days | Share, scan, manual | Tap to check (automatic checks are usually blocked) |
-| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Share, scan, manual | One polite page check, tap to check if blocked |
+| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Share, scan, manual | Instant Savings book pages you share (screenshots or a pasted list), plus page checks and tap to check |
 | Walmart | No price adjustments; return and rebuy within 90 days (30 for most electronics) | Share, scan, manual | One polite page check, tap to check if blocked |
 | Amazon | No price adjustments; return and rebuy within about 30 days of delivery | Share, manual | Tap to check |
 
@@ -60,7 +60,9 @@ Every store card has a **How to claim** sheet with the store's instructions and 
 3. **Barcode**: scan a UPC with the Google code scanner (no camera permission needed). With a Best Buy
    key, Best Buy products are looked up automatically.
 4. **Manual entry** for anything else.
-5. **Costco sync**: sign in to costco.com inside the app (you type your own credentials and complete
+5. **Members**: assign any purchase to a household member (Settings, Members and Costco sign-ins), so
+   you know whose card or account to use when you claim.
+6. **Costco sync**: sign in to costco.com inside the app (you type your own credentials and complete
    any verification yourself; the password is never stored). Several member accounts are supported,
    each with its own isolated sign-in.
 
@@ -71,6 +73,10 @@ never creates duplicates.
 
 - **Costco**: the current coupon book and weekly coupons are read from public Costco Insider pages
   with on-device text recognition, as in Costco Price Watch 1.0.2 (feed first, polite, cached).
+- **Sam's Club Instant Savings**: the official book sits behind a bot challenge, so Price Track never
+  fetches it. Open it from the Deals tab (book icon), take screenshots of the pages or copy the list,
+  and share or paste them into Price Track. Offers, item numbers, "Item numbers vary" offers (matched
+  by name), limits and dates are read on the phone, and you review them before saving.
 - **Best Buy**: with your own free developer key (Settings, Price checks; how-to at
   developer.bestbuy.com), prices come from Best Buy's official Products API by SKU or UPC. Data
   provided by Best Buy. Requests are spaced out and cached briefly.
@@ -150,8 +156,8 @@ and fall back to the debug key when it is missing. Never commit keystores or pas
 - Store policies are summarized and can change; check the store's policy page before you go.
 - Most store sites block automated price checks; those stores rely on tap to check.
 - Email layouts vary. The review screen lets you fix anything the parser missed.
-- Sam's Club Instant Savings books are not read yet (planned); Sam's purchases get countdowns and
-  price checks.
+- Sam's Club Instant Savings need you to bring in the pages (screenshots or a list); they are not
+  fetched automatically.
 - Walmart electronics use the 30-day return window only if you pick that tier for the store.
 
 ## License

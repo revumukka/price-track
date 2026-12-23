@@ -40,6 +40,7 @@ import com.revanthmukka.pricetrack.data.repo.DashboardSummary
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.AdjustmentStatus
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.store.Stores
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -75,12 +76,18 @@ class SavingsWidget : GlanceAppWidget() {
     val summary = AdjustmentRepository.summarize(rows, today, prefs.expiringSoonDays)
     val eligible = rows.filter { it.status == AdjustmentStatus.ELIGIBLE }
     val accounts = entry.accounts().all()
-    // Per-member totals tell the user which membership card to bring; only worth showing with 2+ members.
+    // With purchases from several stores, show a line per store; otherwise per member (which card to bring).
+    val stores = eligible.map { it.store }.distinct()
     val perAccount =
-      if (accounts.size > 1) {
-        accounts.map { a -> a.label to eligible.filter { it.accountId == a.id }.sumOf { it.totalSavingsCents } }.filter { it.second > 0 }
-      } else {
-        emptyList()
+      when {
+        stores.size > 1 ->
+          stores
+            .map { st -> Stores.displayName(st) to eligible.filter { it.store == st }.sumOf { it.totalSavingsCents } }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+        accounts.size > 1 ->
+          accounts.map { a -> a.label to eligible.filter { it.accountId == a.id }.sumOf { it.totalSavingsCents } }.filter { it.second > 0 }
+        else -> emptyList()
       }
     val top = eligible.sortedBy { it.expiresOn }.take(if (perAccount.isEmpty()) 3 else 2)
     provideContent { GlanceTheme { Content(context, summary, top, perAccount, today) } }

@@ -33,6 +33,7 @@ enum class DealFilter(
   WEEKLY("Weekly"),
   MANUAL("Manual"),
   PRICE_CHECK("Price checks"),
+  INSTANT_SAVINGS("Instant Savings"),
   BY_NAME("Item numbers vary"),
   ;
 
@@ -44,6 +45,7 @@ enum class DealFilter(
       WEEKLY -> d.source == DealSources.WEEKLY
       MANUAL -> d.source == DealSources.MANUAL
       PRICE_CHECK -> d.source == DealSources.PRICE_CHECK
+      INSTANT_SAVINGS -> d.source == DealSources.INSTANT_SAVINGS
       BY_NAME -> d.matchMode == MatchMode.KEYWORD
     }
 }

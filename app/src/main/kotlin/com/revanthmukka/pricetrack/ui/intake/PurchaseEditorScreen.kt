@@ -62,7 +62,6 @@ import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.store.AdjustmentKind
 import com.revanthmukka.pricetrack.domain.store.ClaimWindows
-import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.ui.common.AccountAvatar
 import com.revanthmukka.pricetrack.ui.common.AccountPickerDialog
 import com.revanthmukka.pricetrack.ui.common.pretty
@@ -77,6 +76,7 @@ import java.time.ZoneOffset
 fun PurchaseEditorScreen(
   onBack: () -> Unit,
   onSaved: (String) -> Unit,
+  onOpenSavingsBook: () -> Unit = {},
   viewModel: PurchaseEditorViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -93,6 +93,7 @@ fun PurchaseEditorScreen(
       when (it) {
         is EditorEvent.Saved -> onSaved(it.message)
         is EditorEvent.Error -> snackbar.showSnackbar(it.message)
+        EditorEvent.OpenSavingsBook -> onOpenSavingsBook()
       }
     }
   }
@@ -179,7 +180,8 @@ fun PurchaseEditorScreen(
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
-            if (draft.store == StoreIds.COSTCO && accounts.size > 1) {
+            // Who paid: household members (Costco logins double as members for every store).
+            if (accounts.size > 1) {
               val chosen = accounts.firstOrNull { it.id == draft.accountId } ?: accounts.first()
               OutlinedButton(onClick = { pickingAccount = true }, modifier = Modifier.fillMaxWidth()) {
                 AccountAvatar(chosen)

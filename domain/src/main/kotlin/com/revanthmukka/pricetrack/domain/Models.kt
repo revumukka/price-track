@@ -41,6 +41,7 @@ object DealSources {
   const val MANUAL = "manual"
   const val PRICE_CHECK = "price_check"
   const val IMPORTED = "imported"
+  const val INSTANT_SAVINGS = "instant_savings"
 
   fun label(source: String): String =
     when (source) {
@@ -50,6 +51,7 @@ object DealSources {
       MANUAL -> "Manual"
       PRICE_CHECK -> "Price check"
       IMPORTED -> "Imported"
+      INSTANT_SAVINGS -> "Instant Savings"
       else -> source.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 }

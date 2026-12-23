@@ -50,6 +50,7 @@ import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.deals.DealsScreen
 import com.revanthmukka.pricetrack.ui.history.HistoryScreen
 import com.revanthmukka.pricetrack.ui.intake.PurchaseEditorScreen
+import com.revanthmukka.pricetrack.ui.intake.SavingsBookScreen
 import com.revanthmukka.pricetrack.ui.pricecheck.CheckQueueScreen
 import com.revanthmukka.pricetrack.ui.pricecheck.PriceCheckScreen
 import com.revanthmukka.pricetrack.ui.receipts.ReceiptsScreen
@@ -91,6 +92,11 @@ import kotlin.reflect.KClass
 }
 
 @Serializable data object CheckQueueRoute
+
+/** Add Sam's Club Instant Savings from shared screenshots or a pasted list ([fromShare] = take the shared text). */
+@Serializable data class SavingsBookRoute(
+  val fromShare: Boolean = false,
+)
 
 @Serializable data class PriceCheckRoute(
   val itemId: Long,
@@ -241,7 +247,7 @@ fun AppRoot() {
           onCheckPrice = { itemId -> navController.navigate(PriceCheckRoute(itemId)) },
         )
       }
-      composable<DealsRoute> { DealsScreen(snackbar = snackbar) }
+      composable<DealsRoute> { DealsScreen(snackbar = snackbar, onAddSavingsBook = { navController.navigate(SavingsBookRoute()) }) }
       composable<HistoryRoute> { HistoryScreen(snackbar = snackbar) }
       composable<SettingsRoute> { SettingsScreen(snackbar = snackbar) }
       composable<CostcoSyncRoute> {
@@ -259,6 +265,20 @@ fun AppRoot() {
           onSaved = { message ->
             navController.popBackStack()
             navController.navigateTopLevel(ReceiptsRoute)
+            external.announce(message)
+          },
+          onOpenSavingsBook = {
+            navController.popBackStack()
+            navController.navigate(SavingsBookRoute(fromShare = true))
+          },
+        )
+      }
+      composable<SavingsBookRoute> {
+        SavingsBookScreen(
+          onBack = { navController.popBackStack() },
+          onSaved = { message ->
+            navController.popBackStack()
+            navController.navigateTopLevel(DealsRoute)
             external.announce(message)
           },
         )

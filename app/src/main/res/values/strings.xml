@@ -261,8 +261,7 @@
     <string name="bought_with">Bought with</string>
     <string name="also_seen_in">Also seen under %1$s</string>
     <string name="onb_accounts_hint">Pay with more than one membership card? Add each member now or later in Settings.</string>
-    <string name="settings_accounts">Costco accounts</string>
-    <string name="accounts_help">Add a login for each member who shops, for example the primary and household cards. Each keeps its own costco.com sign-in on this phone.</string>
+    <string name="accounts_help">Add each household member who shops, for example the primary and household cards. Purchases from any store can be assigned to a member, and each member can keep their own costco.com sign-in on this phone.</string>
     <string name="action_add_account">Add another member</string>
     <string name="action_edit">Edit</string>
     <string name="action_move_up">Move up</string>
@@ -390,4 +389,21 @@
     <string name="bestbuy_key_howto">How to get a key (developer.bestbuy.com)</string>
     <string name="action_export_data">Export data</string>
     <string name="action_import_data">Import data</string>
+    <string name="action_add_instant_savings">Add Sam\'s Club Instant Savings</string>
+    <string name="book_title">Sam\'s Club Instant Savings</string>
+    <string name="book_help">The official book can\'t be read automatically. Open it, take screenshots of the pages (or copy the list), then add them here. Text is read on your phone.</string>
+    <string name="book_open_official">Open the Instant Savings book</string>
+    <string name="book_add_screenshots">Add screenshots</string>
+    <string name="book_paste_label">Or paste the list here</string>
+    <string name="book_read">Read offers</string>
+    <string name="book_valid_from">Valid from %1$s</string>
+    <string name="book_valid_until">Valid until %1$s</string>
+    <string name="book_pick_dates">Set the dates the offers are valid before saving.</string>
+    <plurals name="book_found">
+        <item quantity="one">%1$d offer found. Uncheck any that look wrong.</item>
+        <item quantity="other">%1$d offers found. Uncheck any that look wrong.</item>
+    </plurals>
+    <string name="book_items_vary">Items vary, matched by name</string>
+    <string name="book_off">%1$s off</string>
+    <string name="settings_members">Members and Costco sign-ins</string>
 </resources>

@@ -263,7 +263,7 @@ fun SettingsScreen(
           onChange = { v -> viewModel.update { it.copy(dynamicColor = v) } },
         )
 
-        Section(stringResource(R.string.settings_accounts))
+        Section(stringResource(R.string.settings_members))
         AccountsSection(accountsViewModel)
         Spacer(Modifier.height(Spacing.sm))
         Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

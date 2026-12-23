@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
@@ -104,6 +105,7 @@ import java.util.Locale
 @Composable
 fun DealsScreen(
   snackbar: SnackbarHostState,
+  onAddSavingsBook: () -> Unit = {},
   viewModel: DealsViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -134,6 +136,9 @@ fun DealsScreen(
           if (state.syncing) {
             CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
           } else {
+            IconButton(onClick = onAddSavingsBook) {
+              Icon(Icons.Outlined.MenuBook, contentDescription = stringResource(R.string.action_add_instant_savings))
+            }
             IconButton(onClick = viewModel::syncNow) { Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_sync_deals)) }
           }
         },

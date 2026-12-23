@@ -38,7 +38,7 @@
       "kind": "OWN_PRICE_DROP",
       "windowDays": 14,
       "seasonal": [
-        { "label": "Holiday price match", "purchaseFrom": "11-01", "purchaseTo": "12-24", "claimUntil": "12-24", "years": [2026] }
+        { "label": "Holiday price match (2027 dates expected; confirm when Target announces them)", "purchaseFrom": "11-01", "purchaseTo": "12-24", "claimUntil": "12-24", "years": [2026, 2027] }
       ],
       "returnWindowDays": 90,
       "exclusions": "Own prices only (target.com and Target stores). Excludes clearance, BOGO and multi-buy offers, Circle offers, and items sold by third-party sellers.",

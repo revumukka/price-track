@@ -8,6 +8,7 @@ import com.revanthmukka.pricetrack.domain.DateRange
 import com.revanthmukka.pricetrack.domain.MatchMode
 import com.revanthmukka.pricetrack.domain.PromoType
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import com.revanthmukka.pricetrack.domain.store.StoreIds
 import kotlinx.coroutines.flow.Flow
 import java.security.MessageDigest
 import java.time.Clock
@@ -32,6 +33,7 @@ data class NewDeal(
   val matchMode: MatchMode = MatchMode.EXACT,
   val keywords: List<String> = emptyList(),
   val ocrText: String = "",
+  val store: String = StoreIds.COSTCO,
 )
 
 @Singleton
@@ -102,6 +104,7 @@ class DealRepository
       if (existing == null) {
         dao.insert(
           DealEntity(
+            store = deal.store,
             itemNumber = itemNumber,
             itemName = deal.itemName.trim().take(200),
             source = deal.source,
@@ -142,6 +145,7 @@ class DealRepository
       val raw =
         listOf(
           itemNumber,
+          deal.store,
           deal.source.lowercase(),
           "ALL",
           deal.promoType.name,

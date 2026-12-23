@@ -42,6 +42,15 @@ class IntakeInbox
     /** Takes the pending payload so it is processed once. */
     fun take(): SharedPayload? = pending.value.also { pending.value = null }
 
+    private var bookText: String? = null
+
+    /** Text of shared Instant Savings pages, handed from the purchase editor to the savings book screen. */
+    fun offerBook(text: String) {
+      bookText = text
+    }
+
+    fun takeBook(): String? = bookText.also { bookText = null }
+
     private val open = MutableStateFlow<String?>(null)
 
     /** A screen a notification asked to open (for example the "check prices" queue). */
