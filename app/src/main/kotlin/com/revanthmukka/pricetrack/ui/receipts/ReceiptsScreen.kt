@@ -172,7 +172,7 @@ fun ReceiptsScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) viewModel.importFile(uri)
     }
-  val openPicker = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+  val openPicker = { picker.launch(arrayOf("application/json", "text/plain", "text/csv", "text/comma-separated-values", "application/octet-stream")) }
   val shortcuts = LocalShortcuts.current
   LaunchedEffect(shortcuts) {
     shortcuts.events.collect {

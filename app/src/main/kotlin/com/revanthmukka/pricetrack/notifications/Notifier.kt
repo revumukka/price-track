@@ -148,7 +148,7 @@ class Notifier
             "$store: ${item.description.take(40)} ($days)"
           }
         val more = group.size - lines.size
-        val body = lines.joinToString("\n") + if (more > 0) "\n" + context.getString(R.string.notif_and_more, more) else ""
+        val body = lines.joinToString("\n") + if (more > 0) "\n" + context.resources.getQuantityString(R.plurals.notif_and_more, more, more) else ""
         post(
           ID_DEADLINE_BASE + threshold,
           CHANNEL_REMINDERS,

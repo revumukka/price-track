@@ -129,7 +129,7 @@ class ImportRepository
         for (h in bundle.history) {
           val itemId = itemIdByKey["${h.store}|${h.orderId}|${PurchaseKeys.itemKey(h.productId, "")}"] ?: continue
           val resolvedAt = h.resolvedAt?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: now
-          val day = LocalDate.ofInstant(resolvedAt, clock.zone)
+          val day = resolvedAt.atZone(clock.zone).toLocalDate()
           val dealId =
             db.dealDao().insert(
               DealEntity(

@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.core.graphics.createBitmap
 import com.revanthmukka.pricetrack.data.ocr.CouponOcr
 import com.revanthmukka.pricetrack.domain.coupon.CostcoInsiderFeed
@@ -106,10 +105,8 @@ class TextExtractor
     /** Renders up to [MAX_PDF_PAGES] pages at a readable resolution and reads them on the device. */
     private suspend fun pdfText(uri: Uri): String {
       val pages = mutableListOf<String>()
-      val fd: ParcelFileDescriptor =
-        withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(uri, "r") }
-          ?: throw IOException("Couldn't open the shared PDF")
-      fd.use { pfd ->
+      val opened = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("Couldn't open the shared PDF")
+      opened.use { pfd ->
         PdfRenderer(pfd).use { renderer ->
           for (i in 0 until minOf(renderer.pageCount, MAX_PDF_PAGES)) {
             val bitmap =

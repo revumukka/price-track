@@ -764,9 +764,9 @@ fun HowToClaimSheet(
         modifier = Modifier.semantics { heading() },
       )
       if (policy.kind == AdjustmentKind.RETURN_AND_REBUY) {
-        Text(stringResource(R.string.rebuy_explainer, policy.displayName, policy.windowDays), style = MaterialTheme.typography.bodyLarge)
+        Text(pluralStringResource(R.plurals.rebuy_explainer, policy.windowDays, policy.windowDays, policy.displayName), style = MaterialTheme.typography.bodyLarge)
       } else {
-        Text(stringResource(R.string.window_explainer, policy.windowDays), style = MaterialTheme.typography.bodyLarge)
+        Text(pluralStringResource(R.plurals.window_explainer, policy.windowDays, policy.windowDays), style = MaterialTheme.typography.bodyLarge)
       }
       if (policy.windowNote.isNotBlank()) Text(policy.windowNote, style = MaterialTheme.typography.bodyMedium)
       Text(policy.claimInstructions, style = MaterialTheme.typography.bodyMedium)

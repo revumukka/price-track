@@ -50,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -143,11 +144,13 @@ fun PurchaseEditorScreen(
             if (deadline != null && setup != null) {
               val days = ClaimWindows.daysLeft(deadline, LocalDate.now())
               Spacer(Modifier.height(Spacing.xs))
+              val left = days.coerceAtLeast(0).toInt()
               Text(
-                stringResource(
-                  if (setup.policy.kind == AdjustmentKind.RETURN_AND_REBUY) R.string.editor_return_by else R.string.editor_claim_by,
+                pluralStringResource(
+                  if (setup.policy.kind == AdjustmentKind.RETURN_AND_REBUY) R.plurals.editor_return_by else R.plurals.editor_claim_by,
+                  left,
                   deadline.pretty(),
-                  days.coerceAtLeast(0),
+                  left,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

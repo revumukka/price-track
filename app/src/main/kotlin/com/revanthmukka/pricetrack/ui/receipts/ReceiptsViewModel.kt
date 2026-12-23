@@ -9,8 +9,13 @@ import com.revanthmukka.pricetrack.data.db.ReceiptSources
 import com.revanthmukka.pricetrack.data.db.ReceiptSummary
 import com.revanthmukka.pricetrack.data.db.ReceiptWithItems
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
+import com.revanthmukka.pricetrack.data.repo.ImportRepository
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
 import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
+import com.revanthmukka.pricetrack.domain.intake.AmazonOrderCsv
+import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
+import com.revanthmukka.pricetrack.domain.purchase.PurchaseItemDraft
+import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.ui.common.DocumentReader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -48,6 +53,7 @@ class ReceiptsViewModel
   @Inject
   constructor(
     private val repo: ReceiptRepository,
+    private val importer: ImportRepository,
     accountRepo: AccountRepository,
     private val reader: DocumentReader,
     private val savedState: SavedStateHandle,
@@ -154,9 +160,38 @@ class ReceiptsViewModel
       viewModelScope.launch {
         _importing.value = true
         try {
-          val summary = repo.importJson(text, ReceiptSources.JSON_IMPORT, accountId)
-          val warning = summary.warnings.firstOrNull()?.let { " $it" }.orEmpty()
-          messages.send(summary.message + warning)
+          val head = text.take(4096)
+          when {
+            // A Price Track (or Costco Price Watch 1.2.0) export file.
+            head.contains("\"price-track-export\"") -> messages.send(importer.importJson(text).message)
+            // Amazon "Request Your Data" order history (Retail.OrderHistory CSV).
+            head.contains("Order ID") && head.contains("ASIN") -> {
+              var items = 0
+              var orders = 0
+              for (order in AmazonOrderCsv.parse(text)) {
+                val date = order.purchaseDate ?: continue
+                val (_, added) =
+                  repo.addPurchase(
+                    PurchaseDraft(
+                      store = StoreIds.AMAZON,
+                      purchaseDate = date,
+                      items = order.lines.map { PurchaseItemDraft(it.name, it.productId, it.idType, it.qty, it.unitPriceCents, it.upc, it.url) },
+                      orderId = order.orderId,
+                      source = "amazon_csv",
+                      online = true,
+                    ),
+                  )
+                if (added > 0) orders++
+                items += added
+              }
+              messages.send("Imported $orders Amazon order${if (orders == 1) "" else "s"} ($items items).")
+            }
+            else -> {
+              val summary = repo.importJson(text, ReceiptSources.JSON_IMPORT, accountId)
+              val warning = summary.warnings.firstOrNull()?.let { " $it" }.orEmpty()
+              messages.send(summary.message + warning)
+            }
+          }
         } catch (e: CancellationException) {
           throw e
         } catch (
