@@ -157,7 +157,7 @@ and fall back to the debug key when it is missing. Never commit keystores or pas
 ## License
 
 MIT License, see [LICENSE](LICENSE). Parts of the parsing and matching logic are adapted from
-[Costco Adjust](https://github.com/rmcf1/costco-adjust) (MIT).
+[Costco Adjust](https://github.com/rmcf1/costco-adjust) (MIT); see [NOTICE](NOTICE) for the credit.
 
 Not affiliated with any retailer. Costco, Best Buy, Target, The Home Depot, Sam's Club, Walmart and
 Amazon are trademarks of their respective owners, used here only to describe compatibility.

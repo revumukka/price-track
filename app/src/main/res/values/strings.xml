@@ -78,7 +78,6 @@
     <string name="select_receipt_title">Pick a receipt</string>
     <string name="select_receipt_body">Choose a receipt to see its items.</string>
     <string name="action_import_json">Import a file (Costco receipts JSON, Amazon order history CSV or a Price Track export)</string>
-    <string name="action_add_receipt">Add receipt</string>
     <string name="empty_receipts_title">No receipts yet</string>
     <string name="empty_receipts_body">Share an order confirmation email, PDF or screenshot to Price Track, add a purchase, or tap Sync from Costco.</string>
     <plurals name="n_items">
@@ -101,9 +100,6 @@
     <string name="instant_savings_short">%1$s instant savings</string>
     <string name="cd_delete_item">Delete %1$s</string>
     <string name="purchase_date_value">Purchased %1$s</string>
-    <string name="field_warehouse_name">Warehouse name</string>
-    <string name="field_warehouse_number">Warehouse #</string>
-    <string name="field_barcode">Receipt barcode (optional)</string>
 
     <!-- Deals -->
     <string name="action_add_deal">Add deal</string>

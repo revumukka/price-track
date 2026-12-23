@@ -18,6 +18,7 @@ import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.intake.ParsedOrder
 import com.revanthmukka.pricetrack.domain.intake.ProductLinks
 import com.revanthmukka.pricetrack.domain.intake.PurchaseTextParser
+import com.revanthmukka.pricetrack.domain.intake.isLinkShare
 import com.revanthmukka.pricetrack.domain.price.BestBuyApi
 import com.revanthmukka.pricetrack.domain.price.PriceExtractor
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
@@ -218,7 +219,7 @@ class PurchaseEditorViewModel
         )
       }
       // Shared text that is really just a product link (with a few words around it) goes to the link flow.
-      val onlyLink = order.links.isNotEmpty() && items.none { it.unitPriceCents > 0 }
+      val onlyLink = order.isLinkShare()
       when {
         items.isNotEmpty() && !onlyLink -> setNote(noteFor(kind, items.size))
         order.links.isNotEmpty() -> {
