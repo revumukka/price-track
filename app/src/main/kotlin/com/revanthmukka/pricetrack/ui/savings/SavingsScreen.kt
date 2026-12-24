@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.refresh.RefreshScope
 import com.revanthmukka.pricetrack.domain.savings.ClaimRecord
 import com.revanthmukka.pricetrack.domain.savings.MonthTotal
 import com.revanthmukka.pricetrack.domain.savings.SavingsStats
@@ -66,8 +67,10 @@ import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.common.AccountAvatar
 import com.revanthmukka.pricetrack.ui.common.AnimatedMoney
 import com.revanthmukka.pricetrack.ui.common.EmptyState
+import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.pretty
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
+import com.revanthmukka.pricetrack.ui.sync.RefreshViewModel
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
@@ -93,8 +96,10 @@ private val TwoColumnMaxWidth = 1080.dp
 fun SavingsScreen(
   onBack: (() -> Unit)?,
   viewModel: SavingsViewModel = hiltViewModel(),
+  refreshVm: RefreshViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val refreshing by refreshVm.refreshing.collectAsStateWithLifecycle()
   Scaffold(
     topBar = {
       TopAppBar(
@@ -107,7 +112,9 @@ fun SavingsScreen(
       )
     },
   ) { padding ->
-    SavingsContent(state, Modifier.padding(padding))
+    RefreshableBox(refreshing = refreshing, onRefresh = { refreshVm.refresh(RefreshScope.HISTORY) }, modifier = Modifier.fillMaxSize().padding(padding)) {
+      SavingsContent(state, Modifier.fillMaxSize())
+    }
   }
 }
 

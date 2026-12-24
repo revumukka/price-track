@@ -327,6 +327,8 @@ fun AppRoot(instanceId: String = "") {
   // Costco.com prices, looked up in a hidden page while the app is open (never on a visible Costco page).
   val onCostcoPage = destination?.hasRoute(CostcoSyncRoute::class) == true || destination?.hasRoute(CostcoPricesRoute::class) == true
   com.revanthmukka.pricetrack.ui.prices.AutoCostcoPricesHost(suppressed = onCostcoPage)
+  com.revanthmukka.pricetrack.ui.sync.HiddenReceiptSyncHost(suppressed = onCostcoPage)
+  RefreshSnackbars(snackbar, onSignIn = { navController.navigate(CostcoSyncRoute(accountId = it)) })
 
   // Savings: a rail/drawer destination on wide windows; on compact ones a full screen (with Back) opened from History.
   val onSavings = destination?.hasRoute(SavingsRoute::class) == true
@@ -456,5 +458,45 @@ private fun NavHostController.navigateTopLevel(route: Any) {
     popUpTo(graph.findStartDestination().id) { saveState = true }
     launchSingleTop = true
     restoreState = true
+  }
+}
+
+/** After a pull to refresh: the one-line summary, "Sign in to Costco to sync <name>", or a challenge to continue. */
+@Composable
+private fun RefreshSnackbars(
+  snackbar: SnackbarHostState,
+  onSignIn: (Long) -> Unit,
+  refreshVm: com.revanthmukka.pricetrack.ui.sync.RefreshViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(),
+) {
+  val resources = androidx.compose.ui.platform.LocalResources.current
+  LaunchedEffect(refreshVm) {
+    refreshVm.events.collect { event ->
+      when (event) {
+        is com.revanthmukka.pricetrack.ui.sync.RefreshEvent.Summary -> {
+          val s = event.summary
+          val text =
+            buildString {
+              append(if (s.receipts > 0) resources.getQuantityString(R.plurals.refresh_updated, s.receipts, s.receipts) else resources.getString(R.string.refresh_up_to_date))
+              if (s.movedToHistory > 0) append(' ').append(resources.getQuantityString(R.plurals.refresh_moved, s.movedToHistory, s.movedToHistory))
+            }
+          snackbar.showSnackbar(text)
+        }
+        is com.revanthmukka.pricetrack.ui.sync.RefreshEvent.SignInNeeded -> {
+          val text =
+            if (event.name.isBlank()) resources.getString(R.string.refresh_sign_in_unnamed) else resources.getString(R.string.refresh_sign_in, event.name)
+          val result = snackbar.showSnackbar(text, actionLabel = resources.getString(R.string.action_sign_in), duration = androidx.compose.material3.SnackbarDuration.Long)
+          if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onSignIn(event.memberId)
+        }
+        is com.revanthmukka.pricetrack.ui.sync.RefreshEvent.Challenge -> {
+          val result =
+            snackbar.showSnackbar(
+              resources.getString(R.string.prices_needs_user),
+              actionLabel = resources.getString(R.string.action_continue),
+              duration = androidx.compose.material3.SnackbarDuration.Long,
+            )
+          if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onSignIn(event.memberId)
+        }
+      }
+    }
   }
 }

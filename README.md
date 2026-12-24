@@ -107,6 +107,13 @@ without lines get them on the next sync; each refund line is applied only once.
 Tap the total in History (or Savings in the rail on wide screens) to see what you recovered all time and
 this year, a 12 month chart, best claims, value per trip and totals by store and member.
 
+## Swipe down to refresh
+
+Pull down on Home, Purchases, Deals, History, Savings or a receipt. Home and Purchases also sync Costco
+receipts for members still signed in, in a hidden page while the app is open (at most every 10 minutes
+unless you pull again). An expired sign-in asks you to sign in; a Costco check stops it. The toolbar
+refresh button and Ctrl+R do the same.
+
 ## Cards and barcodes
 
 - **One visit per warehouse**: Adjustments are grouped by warehouse ("S Indianapolis #1227: 3 items,

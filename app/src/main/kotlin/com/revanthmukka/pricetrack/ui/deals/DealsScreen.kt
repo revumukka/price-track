@@ -92,16 +92,19 @@ import com.revanthmukka.pricetrack.domain.PromoType
 import com.revanthmukka.pricetrack.domain.coupon.DealPrice
 import com.revanthmukka.pricetrack.domain.coupon.DealPricing
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import com.revanthmukka.pricetrack.domain.refresh.RefreshScope
 import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.common.CouponSheet
 import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Pill
+import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.common.SyncStatusText
 import com.revanthmukka.pricetrack.ui.common.compact
 import com.revanthmukka.pricetrack.ui.common.pretty
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
+import com.revanthmukka.pricetrack.ui.sync.RefreshViewModel
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
@@ -119,8 +122,11 @@ fun DealsScreen(
   onAddSavingsBook: () -> Unit = {},
   onContinueCostcoPrices: () -> Unit = {},
   viewModel: DealsViewModel = hiltViewModel(),
+  refreshVm: RefreshViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val refreshing by refreshVm.refreshing.collectAsStateWithLifecycle()
+  val refresh = { refreshVm.refresh(RefreshScope.DEALS) }
   var adding by rememberSaveable { mutableStateOf(false) }
   var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
   var menuOpen by remember { mutableStateOf(false) }
@@ -133,7 +139,7 @@ fun DealsScreen(
   LaunchedEffect(shortcuts) {
     shortcuts.events.collect {
       when (it) {
-        Shortcut.REFRESH -> viewModel.syncNow()
+        Shortcut.REFRESH -> refresh()
         Shortcut.SEARCH -> runCatching { searchFocus.requestFocus() }
         Shortcut.NEW -> adding = true
         else -> Unit
@@ -147,13 +153,13 @@ fun DealsScreen(
       TopAppBar(
         title = { Text(stringResource(R.string.nav_deals)) },
         actions = {
-          if (state.syncing) {
+          if (refreshing || state.syncing) {
             CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
           } else {
             IconButton(onClick = onAddSavingsBook) {
               Icon(Icons.Outlined.MenuBook, contentDescription = stringResource(R.string.action_add_instant_savings))
             }
-            IconButton(onClick = viewModel::syncNow) { Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_sync_deals)) }
+            IconButton(onClick = refresh) { Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_sync_deals)) }
           }
           if (state.hasCostcoPriceDeals) {
             Box {
@@ -178,64 +184,66 @@ fun DealsScreen(
       }
     },
   ) { padding ->
-    val grid = rememberHingeAwareGrid(bottomPadding = 96.dp)
-    LazyVerticalGrid(
-      columns = grid.cells,
-      modifier = Modifier.fillMaxSize().padding(padding).then(grid.modifier),
-      contentPadding = grid.contentPadding,
-      horizontalArrangement = grid.horizontalArrangement,
-      verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-    ) {
-      item(span = { GridItemSpan(maxLineSpan) }, key = "controls") {
-        Column {
-          OutlinedTextField(
-            value = state.query,
-            onValueChange = viewModel::setQuery,
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            placeholder = { Text(stringResource(R.string.search_deals)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth().focusRequester(searchFocus),
-          )
-          Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(vertical = Spacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-          ) {
-            DealFilter.entries.forEach { f ->
-              FilterChip(selected = state.filter == f, onClick = { viewModel.setFilter(f) }, label = { Text(f.label) })
+    RefreshableBox(refreshing = refreshing || state.syncing, onRefresh = refresh, modifier = Modifier.fillMaxSize().padding(padding)) {
+      val grid = rememberHingeAwareGrid(bottomPadding = 96.dp)
+      LazyVerticalGrid(
+        columns = grid.cells,
+        modifier = Modifier.fillMaxSize().then(grid.modifier),
+        contentPadding = grid.contentPadding,
+        horizontalArrangement = grid.horizontalArrangement,
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+      ) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "controls") {
+          Column {
+            OutlinedTextField(
+              value = state.query,
+              onValueChange = viewModel::setQuery,
+              leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+              placeholder = { Text(stringResource(R.string.search_deals)) },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+              modifier = Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth().focusRequester(searchFocus),
+            )
+            Row(
+              Modifier.horizontalScroll(rememberScrollState()).padding(vertical = Spacing.sm),
+              horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+              DealFilter.entries.forEach { f ->
+                FilterChip(selected = state.filter == f, onClick = { viewModel.setFilter(f) }, label = { Text(f.label) })
+              }
+              FilterChip(
+                selected = state.showExpired,
+                onClick = { viewModel.setShowExpired(!state.showExpired) },
+                label = { Text(stringResource(R.string.show_expired)) },
+              )
             }
-            FilterChip(
-              selected = state.showExpired,
-              onClick = { viewModel.setShowExpired(!state.showExpired) },
-              label = { Text(stringResource(R.string.show_expired)) },
+            SyncStatusLine(state)
+            if (state.pricesPaused && state.hasCostcoPriceDeals) CostcoPricesPausedLine(onClick = onContinueCostcoPrices)
+          }
+        }
+        if (!state.loading && state.deals.isEmpty()) {
+          item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+            EmptyState(
+              illustration = R.drawable.illus_coupon,
+              title = stringResource(if (state.totalCount == 0) R.string.empty_deals_title else R.string.empty_deals_filtered_title),
+              body = stringResource(if (state.totalCount == 0) R.string.empty_deals_body else R.string.empty_deals_filtered_body),
+              actionLabel = if (state.totalCount == 0) stringResource(R.string.action_sync_deals) else null,
+              onAction = if (state.totalCount == 0) viewModel::syncNow else null,
             )
           }
-          SyncStatusLine(state)
-          if (state.pricesPaused && state.hasCostcoPriceDeals) CostcoPricesPausedLine(onClick = onContinueCostcoPrices)
         }
-      }
-      if (!state.loading && state.deals.isEmpty()) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-          EmptyState(
-            illustration = R.drawable.illus_coupon,
-            title = stringResource(if (state.totalCount == 0) R.string.empty_deals_title else R.string.empty_deals_filtered_title),
-            body = stringResource(if (state.totalCount == 0) R.string.empty_deals_body else R.string.empty_deals_filtered_body),
-            actionLabel = if (state.totalCount == 0) stringResource(R.string.action_sync_deals) else null,
-            onAction = if (state.totalCount == 0) viewModel::syncNow else null,
+        items(state.deals, key = { it.id }) { deal ->
+          DealCard(
+            deal,
+            state.today,
+            paidUnitCents = state.paid["${deal.store}|${deal.itemNumber}"],
+            onDelete = { deleting = deal.id },
+            onOpen = { runCatching { uriHandler.openUri(deal.sourceUrl) } },
+            onSetShelfPrice = { viewModel.setShelfPrice(deal.id, it) },
+            lookingUp = deal.id in state.lookingUp,
+            modifier = Modifier.animateItem(),
           )
         }
-      }
-      items(state.deals, key = { it.id }) { deal ->
-        DealCard(
-          deal,
-          state.today,
-          paidUnitCents = state.paid["${deal.store}|${deal.itemNumber}"],
-          onDelete = { deleting = deal.id },
-          onOpen = { runCatching { uriHandler.openUri(deal.sourceUrl) } },
-          onSetShelfPrice = { viewModel.setShelfPrice(deal.id, it) },
-          lookingUp = deal.id in state.lookingUp,
-          modifier = Modifier.animateItem(),
-        )
       }
     }
   }

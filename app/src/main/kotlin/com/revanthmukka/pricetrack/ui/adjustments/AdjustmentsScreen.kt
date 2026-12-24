@@ -64,7 +64,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +112,7 @@ import com.revanthmukka.pricetrack.domain.AdjustmentStatus
 import com.revanthmukka.pricetrack.domain.DealSources
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.PromoType
+import com.revanthmukka.pricetrack.domain.refresh.RefreshScope
 import com.revanthmukka.pricetrack.domain.store.AdjustmentKind
 import com.revanthmukka.pricetrack.domain.store.StorePolicy
 import com.revanthmukka.pricetrack.domain.store.Stores
@@ -124,11 +124,13 @@ import com.revanthmukka.pricetrack.ui.common.CouponSheet
 import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Pill
+import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.common.SyncStatusText
 import com.revanthmukka.pricetrack.ui.common.compact
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
 import com.revanthmukka.pricetrack.ui.members.isUntouchedDefault
+import com.revanthmukka.pricetrack.ui.sync.RefreshViewModel
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
@@ -150,7 +152,10 @@ fun AdjustmentsScreen(
   onShowMemberCard: (Long) -> Unit = {},
   onShowBarcode: (value: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   viewModel: AdjustmentsViewModel = hiltViewModel(),
+  refreshVm: RefreshViewModel = hiltViewModel(),
 ) {
+  val refreshing by refreshVm.refreshing.collectAsStateWithLifecycle()
+  val refresh = { refreshVm.refresh(RefreshScope.HOME) }
   var howToClaim by rememberSaveable { mutableStateOf<String?>(null) }
   var checklist by rememberSaveable { mutableStateOf<String?>(null) }
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -166,7 +171,7 @@ fun AdjustmentsScreen(
   val resources = androidx.compose.ui.platform.LocalResources.current
 
   val shortcuts = LocalShortcuts.current
-  LaunchedEffect(shortcuts) { shortcuts.events.collect { if (it == Shortcut.REFRESH) viewModel.refresh() } }
+  LaunchedEffect(shortcuts) { shortcuts.events.collect { if (it == Shortcut.REFRESH) refresh() } }
 
   LaunchedEffect(viewModel) {
     viewModel.eventFlow.collect { event ->
@@ -212,10 +217,10 @@ fun AdjustmentsScreen(
           IconButton(onClick = onShowCard) {
             Icon(Icons.Outlined.CreditCard, contentDescription = stringResource(R.string.action_show_card))
           }
-          if (state.syncing) {
+          if (refreshing || state.syncing) {
             CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
           } else {
-            IconButton(onClick = viewModel::refresh) {
+            IconButton(onClick = refresh) {
               Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_sync_deals))
             }
           }
@@ -225,9 +230,9 @@ fun AdjustmentsScreen(
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
       topBanner()
-      PullToRefreshBox(
-        isRefreshing = state.syncing,
-        onRefresh = viewModel::refresh,
+      RefreshableBox(
+        refreshing = refreshing || state.syncing,
+        onRefresh = refresh,
         modifier = Modifier.weight(1f).fillMaxWidth(),
       ) {
         AdjustmentsBody(

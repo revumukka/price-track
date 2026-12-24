@@ -41,13 +41,16 @@ import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.domain.AdjustmentStatus
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.refresh.RefreshScope
 import com.revanthmukka.pricetrack.ui.common.AccountChip
 import com.revanthmukka.pricetrack.ui.common.AccountFilterRow
 import com.revanthmukka.pricetrack.ui.common.AnimatedMoney
 import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.Pill
+import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.compact
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
+import com.revanthmukka.pricetrack.ui.sync.RefreshViewModel
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
@@ -124,71 +127,75 @@ fun HistoryScreen(
   snackbar: SnackbarHostState,
   onOpenSavings: () -> Unit,
   viewModel: HistoryViewModel = hiltViewModel(),
+  refreshVm: RefreshViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val refreshing by refreshVm.refreshing.collectAsStateWithLifecycle()
   LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_history)) }) },
   ) { padding ->
-    val grid = rememberHingeAwareGrid()
-    LazyVerticalGrid(
-      columns = grid.cells,
-      modifier = Modifier.fillMaxSize().padding(padding).then(grid.modifier),
-      contentPadding = grid.contentPadding,
-      horizontalArrangement = grid.horizontalArrangement,
-      verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-    ) {
-      item(span = { GridItemSpan(maxLineSpan) }, key = "total") {
-        // The lifetime total opens the Savings screen (chart, best claims, value per trip).
-        Surface(
-          onClick = onOpenSavings,
-          color = AppTheme.extended.savingsContainer,
-          contentColor = AppTheme.extended.onSavingsContainer,
-          shape = MaterialTheme.shapes.large,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(Modifier.padding(Spacing.xl)) {
-            Text(stringResource(R.string.lifetime_saved), style = MaterialTheme.typography.titleMedium)
-            AnimatedMoney(state.lifetimeCents, MaterialTheme.typography.displaySmall)
-            Row(Modifier.padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-              Text(stringResource(R.string.savings_open), style = MaterialTheme.typography.labelLarge)
-              Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+    RefreshableBox(refreshing = refreshing, onRefresh = { refreshVm.refresh(RefreshScope.HISTORY) }, modifier = Modifier.fillMaxSize().padding(padding)) {
+      val grid = rememberHingeAwareGrid()
+      LazyVerticalGrid(
+        columns = grid.cells,
+        modifier = Modifier.fillMaxSize().then(grid.modifier),
+        contentPadding = grid.contentPadding,
+        horizontalArrangement = grid.horizontalArrangement,
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+      ) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "total") {
+          // The lifetime total opens the Savings screen (chart, best claims, value per trip).
+          Surface(
+            onClick = onOpenSavings,
+            color = AppTheme.extended.savingsContainer,
+            contentColor = AppTheme.extended.onSavingsContainer,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(Modifier.padding(Spacing.xl)) {
+              Text(stringResource(R.string.lifetime_saved), style = MaterialTheme.typography.titleMedium)
+              AnimatedMoney(state.lifetimeCents, MaterialTheme.typography.displaySmall)
+              Row(Modifier.padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.savings_open), style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+              }
             }
           }
         }
-      }
-      if (state.multipleAccounts) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
-          AccountFilterRow(state.accounts, state.accountFilter, viewModel::setAccountFilter)
+        if (state.multipleAccounts) {
+          item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
+            AccountFilterRow(state.accounts, state.accountFilter, viewModel::setAccountFilter)
+          }
         }
-      }
-      if (state.filteredOut) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "empty-account") {
-          EmptyState(
-            illustration = R.drawable.illus_tag,
-            title = stringResource(R.string.empty_history_account_title),
-            body = stringResource(R.string.empty_history_account_body),
-            actionLabel = stringResource(R.string.filter_all_accounts),
-            onAction = { viewModel.setAccountFilter(null) },
+        if (state.filteredOut) {
+          item(span = { GridItemSpan(maxLineSpan) }, key = "empty-account") {
+            EmptyState(
+              illustration = R.drawable.illus_tag,
+              title = stringResource(R.string.empty_history_account_title),
+              body = stringResource(R.string.empty_history_account_body),
+              actionLabel = stringResource(R.string.filter_all_accounts),
+              onAction = { viewModel.setAccountFilter(null) },
+            )
+          }
+        } else if (!state.loading && state.rows.isEmpty()) {
+          item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+            EmptyState(
+              illustration = R.drawable.illus_tag,
+              title = stringResource(R.string.empty_history_title),
+              body = stringResource(R.string.empty_history_body),
+            )
+          }
+        }
+        items(state.rows, key = { it.id }) { row ->
+          HistoryCard(
+            row,
+            account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
+            onReopen = { viewModel.reopen(row) },
+            modifier = Modifier.animateItem(),
           )
         }
-      } else if (!state.loading && state.rows.isEmpty()) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-          EmptyState(
-            illustration = R.drawable.illus_tag,
-            title = stringResource(R.string.empty_history_title),
-            body = stringResource(R.string.empty_history_body),
-          )
-        }
-      }
-      items(state.rows, key = { it.id }) { row ->
-        HistoryCard(
-          row,
-          account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
-          onReopen = { viewModel.reopen(row) },
-          modifier = Modifier.animateItem(),
-        )
       }
     }
   }

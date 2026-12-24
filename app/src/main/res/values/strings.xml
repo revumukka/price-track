@@ -597,4 +597,20 @@
     </plurals>
     <string name="coverage_title">What Price Track can\'t see</string>
     <string name="coverage_body">Manager markdowns (.97), apparel sizes and colors, and some bulky or delivered items.</string>
+    <!-- 2.4.1: pull to refresh -->
+    <string name="action_refresh">Refresh</string>
+    <string name="refreshing">Refreshing</string>
+    <string name="refresh_sign_in">Sign in to Costco to sync %s</string>
+    <string name="refresh_sign_in_unnamed">Sign in to Costco to sync receipts</string>
+    <string name="action_sign_in">Sign in</string>
+    <string name="action_continue">Continue</string>
+    <string name="refresh_up_to_date">Receipts up to date.</string>
+    <plurals name="refresh_updated">
+        <item quantity="one">Updated %d receipt.</item>
+        <item quantity="other">Updated %d receipts.</item>
+    </plurals>
+    <plurals name="refresh_moved">
+        <item quantity="one">Moved %d to History.</item>
+        <item quantity="other">Moved %d to History.</item>
+    </plurals>
 </resources>

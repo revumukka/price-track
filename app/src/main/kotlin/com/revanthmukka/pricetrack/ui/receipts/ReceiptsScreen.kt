@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material3.AlertDialog
@@ -102,6 +103,7 @@ import com.revanthmukka.pricetrack.data.db.ReceiptSummary
 import com.revanthmukka.pricetrack.data.db.ReceiptWithItems
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.account.ReceiptOwnership
+import com.revanthmukka.pricetrack.domain.refresh.RefreshScope
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.adjustments.warehouseLabel
@@ -113,8 +115,10 @@ import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LabeledValue
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Pill
+import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.common.pretty
+import com.revanthmukka.pricetrack.ui.sync.RefreshViewModel
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
@@ -132,7 +136,9 @@ fun ReceiptsScreen(
   onCheckPrice: (Long) -> Unit = {},
   onShowBarcode: (value: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   viewModel: ReceiptsViewModel = hiltViewModel(),
+  refreshVm: RefreshViewModel = hiltViewModel(),
 ) {
+  val refreshing by refreshVm.refreshing.collectAsStateWithLifecycle()
   val context = androidx.compose.ui.platform.LocalContext.current
   val scanFailed = stringResource(R.string.scan_unavailable)
   // Google code scanner: no camera permission needed, the scan UI runs in Google Play services.
@@ -256,6 +262,8 @@ fun ReceiptsScreen(
                 target = dropTarget,
               ),
             onAddReceipt = onAddReceipt,
+            refreshing = refreshing,
+            onRefresh = { refreshVm.refresh(RefreshScope.PURCHASES) },
             sharedScope = if (singlePane) this@SharedTransitionLayout else null,
             visibilityScope = this,
           )
@@ -292,6 +300,14 @@ fun ReceiptsScreen(
                 onMarkReturned = viewModel::markReturned,
                 onUndoReturn = viewModel::undoReturn,
                 onResolveRefund = viewModel::resolveRefund,
+                refreshing = refreshing,
+                onRefresh = {
+                  if (current.receipt.store == StoreIds.COSTCO) {
+                    refreshVm.refresh(RefreshScope.RECEIPT, current.receipt.accountId)
+                  } else {
+                    refreshVm.refresh(RefreshScope.HISTORY)
+                  }
+                },
                 sharedScope = if (singlePane) this@SharedTransitionLayout else null,
                 visibilityScope = this,
               )
@@ -334,6 +350,8 @@ private fun ReceiptListPane(
   visibilityScope: AnimatedVisibilityScope,
   modifier: Modifier = Modifier,
   dropHover: Boolean = false,
+  refreshing: Boolean = false,
+  onRefresh: () -> Unit = {},
 ) {
   Scaffold(
     modifier =
@@ -348,6 +366,11 @@ private fun ReceiptListPane(
           IconButton(onClick = onScan) { Icon(Icons.Outlined.QrCodeScanner, contentDescription = stringResource(R.string.action_scan_barcode)) }
           IconButton(onClick = onImport) { Icon(Icons.Outlined.FileOpen, contentDescription = stringResource(R.string.action_import_json)) }
           IconButton(onClick = onOpenSync) { Icon(Icons.Outlined.CloudSync, contentDescription = stringResource(R.string.action_sync_costco)) }
+          if (refreshing) {
+            CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+          } else {
+            IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_refresh)) }
+          }
         },
       )
     },
@@ -367,42 +390,44 @@ private fun ReceiptListPane(
         onSelect = onAccountFilter,
         modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
       )
-      when {
-        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        state.filteredOut ->
-          EmptyState(
-            illustration = R.drawable.illus_receipt,
-            title = stringResource(R.string.empty_receipts_account_title),
-            body = stringResource(R.string.empty_receipts_account_body),
-            actionLabel = stringResource(R.string.filter_all_accounts),
-            onAction = { onAccountFilter(null) },
-            modifier = Modifier.fillMaxSize(),
-          )
-        state.receipts.isEmpty() ->
-          EmptyState(
-            illustration = R.drawable.illus_receipt,
-            title = stringResource(R.string.empty_receipts_title),
-            body = stringResource(R.string.empty_receipts_body),
-            actionLabel = stringResource(R.string.action_add_purchase),
-            onAction = onAddReceipt,
-            modifier = Modifier.fillMaxSize(),
-          )
-        else ->
-          LazyColumn(
-            contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-          ) {
-            items(state.receipts, key = { it.id }) { r ->
-              ReceiptRow(
-                r,
-                today,
-                account = if (state.multipleAccounts) state.accountsById[r.accountId] else null,
-                selected = r.id == selectedId,
-                onClick = { onSelect(r.id) },
-                modifier = Modifier.animateItem().sharedReceipt(r.id, sharedScope, visibilityScope),
-              )
+      RefreshableBox(refreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.weight(1f).fillMaxWidth()) {
+        when {
+          state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+          state.filteredOut ->
+            EmptyState(
+              illustration = R.drawable.illus_receipt,
+              title = stringResource(R.string.empty_receipts_account_title),
+              body = stringResource(R.string.empty_receipts_account_body),
+              actionLabel = stringResource(R.string.filter_all_accounts),
+              onAction = { onAccountFilter(null) },
+              modifier = Modifier.fillMaxSize(),
+            )
+          state.receipts.isEmpty() ->
+            EmptyState(
+              illustration = R.drawable.illus_receipt,
+              title = stringResource(R.string.empty_receipts_title),
+              body = stringResource(R.string.empty_receipts_body),
+              actionLabel = stringResource(R.string.action_add_purchase),
+              onAction = onAddReceipt,
+              modifier = Modifier.fillMaxSize(),
+            )
+          else ->
+            LazyColumn(
+              contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = 96.dp),
+              verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+              items(state.receipts, key = { it.id }) { r ->
+                ReceiptRow(
+                  r,
+                  today,
+                  account = if (state.multipleAccounts) state.accountsById[r.accountId] else null,
+                  selected = r.id == selectedId,
+                  onClick = { onSelect(r.id) },
+                  modifier = Modifier.animateItem().sharedReceipt(r.id, sharedScope, visibilityScope),
+                )
+              }
             }
-          }
+        }
       }
     }
   }
@@ -502,6 +527,8 @@ private fun ReceiptDetailPane(
   onResolveRefund: (itemId: Long, asReturn: Boolean) -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
+  refreshing: Boolean = false,
+  onRefresh: () -> Unit = {},
 ) {
   var confirmDelete by rememberSaveable { mutableStateOf(false) }
   var itemToDelete by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -545,67 +572,69 @@ private fun ReceiptDetailPane(
       )
     },
   ) { padding ->
-    LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(bottom = Spacing.xxl),
-    ) {
-      item("header") {
-        Column(
-          Modifier
-            .padding(Spacing.lg)
-            .widthIn(max = Spacing.contentMaxWidth)
-            .sharedReceipt(r.id, sharedScope, visibilityScope),
-        ) {
-          // The receipt's own barcode on top, for the returns desk (Costco) or the order number (other stores).
-          if (r.barcode.isNotBlank()) {
-            val label = stringResource(if (r.store == StoreIds.COSTCO) R.string.receipt_barcode else R.string.order_number)
-            val subtitle = Stores.displayName(r.store) + " · " + r.purchaseDate.pretty()
-            ReceiptBarcode(value = r.barcode, label = label, onClick = { onShowBarcode(r.barcode, label, subtitle) })
+    RefreshableBox(refreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize().padding(padding)) {
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = Spacing.xxl),
+      ) {
+        item("header") {
+          Column(
+            Modifier
+              .padding(Spacing.lg)
+              .widthIn(max = Spacing.contentMaxWidth)
+              .sharedReceipt(r.id, sharedScope, visibilityScope),
+          ) {
+            // The receipt's own barcode on top, for the returns desk (Costco) or the order number (other stores).
+            if (r.barcode.isNotBlank()) {
+              val label = stringResource(if (r.store == StoreIds.COSTCO) R.string.receipt_barcode else R.string.order_number)
+              val subtitle = Stores.displayName(r.store) + " · " + r.purchaseDate.pretty()
+              ReceiptBarcode(value = r.barcode, label = label, onClick = { onShowBarcode(r.barcode, label, subtitle) })
+              Spacer(Modifier.height(Spacing.md))
+            }
+            val place = warehouseLabel(r.warehouseName, r.warehouseNumber)
+            if (place.isNotBlank()) {
+              Text(place, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            }
+            if (accounts.size > 1) {
+              accounts[r.accountId]?.let { owner ->
+                Spacer(Modifier.height(Spacing.sm))
+                AccountChip(owner, prefix = stringResource(R.string.bought_with))
+              }
+              val others = ReceiptOwnership.decodeSeen(r.alsoSeenIn).mapNotNull { accounts[it]?.label }
+              if (others.isNotEmpty()) {
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                  stringResource(R.string.also_seen_in, others.joinToString(", ")),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
             Spacer(Modifier.height(Spacing.md))
-          }
-          val place = warehouseLabel(r.warehouseName, r.warehouseNumber)
-          if (place.isNotBlank()) {
-            Text(place, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-          }
-          if (accounts.size > 1) {
-            accounts[r.accountId]?.let { owner ->
-              Spacer(Modifier.height(Spacing.sm))
-              AccountChip(owner, prefix = stringResource(R.string.bought_with))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xl)) {
+              LabeledValue(stringResource(R.string.label_total), Money.format(r.totalCents ?: receipt.items.sumOf { it.netUnitCents * it.qty }))
+              LabeledValue(stringResource(R.string.label_items), receipt.items.size.toString())
+              receipt.items.minOfOrNull { it.expiresOn }?.let { LabeledValue(stringResource(R.string.label_window_ends), it.pretty()) }
             }
-            val others = ReceiptOwnership.decodeSeen(r.alsoSeenIn).mapNotNull { accounts[it]?.label }
-            if (others.isNotEmpty()) {
-              Spacer(Modifier.height(Spacing.xs))
-              Text(
-                stringResource(R.string.also_seen_in, others.joinToString(", ")),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+            Spacer(Modifier.height(Spacing.md))
+            OutlinedButton(onClick = { adding = true }) {
+              Icon(Icons.Outlined.Add, contentDescription = null)
+              Spacer(Modifier.width(Spacing.xs))
+              Text(stringResource(R.string.add_item))
             }
           }
-          Spacer(Modifier.height(Spacing.md))
-          Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xl)) {
-            LabeledValue(stringResource(R.string.label_total), Money.format(r.totalCents ?: receipt.items.sumOf { it.netUnitCents * it.qty }))
-            LabeledValue(stringResource(R.string.label_items), receipt.items.size.toString())
-            receipt.items.minOfOrNull { it.expiresOn }?.let { LabeledValue(stringResource(R.string.label_window_ends), it.pretty()) }
-          }
-          Spacer(Modifier.height(Spacing.md))
-          OutlinedButton(onClick = { adding = true }) {
-            Icon(Icons.Outlined.Add, contentDescription = null)
-            Spacer(Modifier.width(Spacing.xs))
-            Text(stringResource(R.string.add_item))
-          }
+          HorizontalDivider()
         }
-        HorizontalDivider()
-      }
-      items(receipt.items, key = { it.id }) { item ->
-        ItemRow(
-          item,
-          onDelete = { itemToDelete = item.id },
-          onCheckPrice = { onCheckPrice(item.id) },
-          onMarkReturned = { onMarkReturned(item.id) },
-          onUndoReturn = { onUndoReturn(item.id) },
-          onReviewRefund = { reviewingItem = item.id },
-        )
+        items(receipt.items, key = { it.id }) { item ->
+          ItemRow(
+            item,
+            onDelete = { itemToDelete = item.id },
+            onCheckPrice = { onCheckPrice(item.id) },
+            onMarkReturned = { onMarkReturned(item.id) },
+            onUndoReturn = { onUndoReturn(item.id) },
+            onReviewRefund = { reviewingItem = item.id },
+          )
+        }
       }
     }
   }
