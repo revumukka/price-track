@@ -35,6 +35,8 @@ class PriceTrackApp :
 
   @Inject lateinit var sessions: AccountSessions
 
+  @Inject lateinit var updates: com.revanthmukka.pricetrack.data.update.UpdateRepository
+
   @Inject @ApplicationScope
   lateinit var appScope: CoroutineScope
 
@@ -48,6 +50,9 @@ class PriceTrackApp :
     // Finish deleting WebView profiles of signed-out or removed accounts (only possible before any WebView runs).
     runCatching { sessions.purgePendingDeletes() }
     appScope.launch { runCatching { scheduler.applySettings() } }
+    // In-app updates: delete leftover downloads, and check now if the last check is over 12 hours old.
+    updates.cleanUpOnStart()
+    if (updates.isCheckDue()) runCatching { scheduler.checkForUpdateSoon() }
     // Keep the home-screen widget in step with what the app shows.
     appScope.launch {
       adjustments

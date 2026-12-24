@@ -45,9 +45,13 @@ class MainActivity : ComponentActivity() {
 
   @Inject lateinit var inbox: IntakeInbox
 
+  /** Stable id of this window (kept across rotation and folding), so shares open in the window that got them. */
+  private lateinit var instanceId: String
+
   override fun onCreate(savedInstanceState: Bundle?) {
     val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
+    instanceId = savedInstanceState?.getString(KEY_INSTANCE) ?: java.util.UUID.randomUUID().toString()
     splash.setKeepOnScreenCondition { appViewModel.state.value.loading }
     enableEdgeToEdge()
     if (savedInstanceState == null) {
@@ -60,7 +64,7 @@ class MainActivity : ComponentActivity() {
         PriceTrackTheme(dynamicColor = state.settings.dynamicColor) {
           if (!state.loading) {
             if (state.settings.onboardingDone) {
-              AppRoot()
+              AppRoot(instanceId)
             } else {
               OnboardingScreen(
                 onFinish = appViewModel::finishOnboarding,
@@ -88,6 +92,15 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putString(KEY_INSTANCE, instanceId)
+  }
+
+  private companion object {
+    const val KEY_INSTANCE = "instance_id"
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     handleIntent(intent)
@@ -106,6 +119,7 @@ class MainActivity : ComponentActivity() {
         html = intent.getStringExtra(Intent.EXTRA_HTML_TEXT),
         subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
         streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java),
+        target = instanceId,
       ),
     )
   }

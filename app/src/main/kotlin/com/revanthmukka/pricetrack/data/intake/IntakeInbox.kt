@@ -25,6 +25,11 @@ data class SharedPayload(
   val html: String? = null,
   val subject: String? = null,
   val streamUri: Uri? = null,
+  /**
+   * The activity instance that received the share. Sharing from another app can start a second
+   * Price Track window while the first is still on screen; only the receiving one opens the editor.
+   */
+  val target: String = "",
 )
 
 /** Hands shared content from the activity to the purchase editor (kept out of nav args; it can be large). */

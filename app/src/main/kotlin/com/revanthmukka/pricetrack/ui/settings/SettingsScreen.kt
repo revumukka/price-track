@@ -62,7 +62,10 @@ import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.export.ExportCodec
 import com.revanthmukka.pricetrack.ui.AccountsViewModel
 import com.revanthmukka.pricetrack.ui.common.DocumentReader
+import com.revanthmukka.pricetrack.ui.common.compact
 import com.revanthmukka.pricetrack.ui.theme.Spacing
+import com.revanthmukka.pricetrack.ui.update.UpdateEvent
+import com.revanthmukka.pricetrack.ui.update.UpdateViewModel
 import com.revanthmukka.pricetrack.work.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
@@ -153,10 +156,23 @@ fun SettingsScreen(
   onOpenWizard: (Long) -> Unit = {},
   onShowCard: (Long) -> Unit = {},
   onConnectCostco: (Long) -> Unit = {},
+  onOpenUpdate: () -> Unit = {},
   viewModel: SettingsViewModel = hiltViewModel(),
   accountsViewModel: AccountsViewModel = hiltViewModel(),
+  updateViewModel: UpdateViewModel = hiltViewModel(),
 ) {
   val s by viewModel.settings.collectAsStateWithLifecycle()
+  val update by updateViewModel.state.collectAsStateWithLifecycle()
+  val upToDate = stringResource(R.string.update_up_to_date)
+  val blockedText = stringResource(R.string.update_blocked, "%s")
+  LaunchedEffect(updateViewModel) {
+    updateViewModel.eventFlow.collect { e ->
+      when (e) {
+        UpdateEvent.OpenSheet -> onOpenUpdate()
+        is UpdateEvent.Message -> snackbar.showSnackbar(e.text)
+      }
+    }
+  }
   LaunchedEffect(accountsViewModel) { accountsViewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
   LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
   val exportLauncher =
@@ -283,8 +299,37 @@ fun SettingsScreen(
           }
         }
 
-        Section(stringResource(R.string.settings_about))
+        Section(stringResource(R.string.settings_about_updates))
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)
+        Text(
+          update.prefs.lastCheckedAt?.let {
+            stringResource(R.string.update_last_checked, it.atZone(java.time.ZoneId.systemDefault()).toLocalDate().compact())
+          } ?: stringResource(R.string.update_never_checked),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(Spacing.sm))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+          OutlinedButton(onClick = { updateViewModel.checkNow(upToDate) { time -> blockedText.replace("%s", time) } }) {
+            Text(stringResource(R.string.update_check_now))
+          }
+          val release = update.release
+          if (update.available && release != null) {
+            androidx.compose.material3.Button(onClick = onOpenUpdate) { Text(stringResource(R.string.update_to, release.version.toString())) }
+          }
+        }
+        SwitchSetting(
+          title = stringResource(R.string.update_auto),
+          summary = stringResource(R.string.update_auto_help),
+          checked = update.prefs.autoCheck,
+          onChange = updateViewModel::setAutoCheck,
+        )
+        SwitchSetting(
+          title = stringResource(R.string.update_wifi_only),
+          summary = stringResource(R.string.update_wifi_only_help),
+          checked = update.prefs.wifiOnly,
+          onChange = updateViewModel::setWifiOnly,
+        )
         Spacer(Modifier.height(Spacing.sm))
         Text(stringResource(R.string.about_privacy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(Spacing.sm))

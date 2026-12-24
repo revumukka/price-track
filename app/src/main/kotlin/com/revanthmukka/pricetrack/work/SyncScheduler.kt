@@ -10,6 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.data.update.UpdateStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
@@ -22,6 +23,7 @@ class SyncScheduler
   constructor(
     private val workManager: WorkManager,
     private val settings: SettingsRepository,
+    private val updates: UpdateStore,
   ) {
     private val networkConstraints =
       Constraints
@@ -32,7 +34,39 @@ class SyncScheduler
     suspend fun applySettings() {
       val s = settings.current()
       if (s.backgroundSync) schedulePeriodic(s.syncIntervalHours) else cancelPeriodic()
+      applyUpdateSchedule()
     }
+
+    /** Daily update check (on Wi-Fi only when "Download updates on Wi-Fi only" is on), or none when turned off. */
+    fun applyUpdateSchedule() {
+      val prefs = updates.current()
+      if (!prefs.autoCheck) {
+        workManager.cancelUniqueWork(UPDATE_PERIODIC)
+        return
+      }
+      val request =
+        PeriodicWorkRequestBuilder<UpdateCheckWorker>(1, TimeUnit.DAYS)
+          .setConstraints(updateConstraints(prefs.wifiOnly))
+          .addTag(UPDATE_TAG)
+          .build()
+      workManager.enqueueUniquePeriodicWork(UPDATE_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
+    }
+
+    /** One check now (app start when the last one is over 12 hours old). */
+    fun checkForUpdateSoon() {
+      val request =
+        OneTimeWorkRequestBuilder<UpdateCheckWorker>()
+          .setConstraints(updateConstraints(updates.current().wifiOnly))
+          .addTag(UPDATE_TAG)
+          .build()
+      workManager.enqueueUniqueWork(UPDATE_ONE_TIME, ExistingWorkPolicy.KEEP, request)
+    }
+
+    private fun updateConstraints(wifiOnly: Boolean) =
+      Constraints
+        .Builder()
+        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .build()
 
     private fun schedulePeriodic(hours: Int) {
       val request =
@@ -72,5 +106,8 @@ class SyncScheduler
       const val PERIODIC = "deal-sync-periodic"
       const val ONE_TIME = "deal-sync-now"
       const val TAG = "deal-sync"
+      const val UPDATE_PERIODIC = "update-check-daily"
+      const val UPDATE_ONE_TIME = "update-check-now"
+      const val UPDATE_TAG = "update-check"
     }
   }

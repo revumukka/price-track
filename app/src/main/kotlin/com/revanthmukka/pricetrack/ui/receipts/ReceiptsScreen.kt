@@ -541,11 +541,10 @@ private fun ReceiptDetailPane(
             ReceiptBarcode(value = r.barcode, label = label, onClick = { onShowBarcode(r.barcode, label, subtitle) })
             Spacer(Modifier.height(Spacing.md))
           }
-          Text(
-            warehouseLabel(r.warehouseName, r.warehouseNumber),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() },
-          )
+          val place = warehouseLabel(r.warehouseName, r.warehouseNumber)
+          if (place.isNotBlank()) {
+            Text(place, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+          }
           if (accounts.size > 1) {
             accounts[r.accountId]?.let { owner ->
               Spacer(Modifier.height(Spacing.sm))

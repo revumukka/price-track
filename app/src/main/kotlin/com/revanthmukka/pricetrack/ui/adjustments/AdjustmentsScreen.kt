@@ -144,6 +144,7 @@ fun AdjustmentsScreen(
   onAddPurchase: () -> Unit = {},
   onShowCard: () -> Unit = {},
   onAddMembers: () -> Unit = {},
+  topBanner: @Composable () -> Unit = {},
   viewModel: AdjustmentsViewModel = hiltViewModel(),
 ) {
   var howToClaim by rememberSaveable { mutableStateOf<String?>(null) }
@@ -206,34 +207,37 @@ fun AdjustmentsScreen(
       )
     },
   ) { padding ->
-    PullToRefreshBox(
-      isRefreshing = state.syncing,
-      onRefresh = viewModel::refresh,
-      modifier = Modifier.fillMaxSize().padding(padding),
-    ) {
-      AdjustmentsBody(
-        state = state,
-        tabletop = currentWindowAdaptiveInfoV2().windowPosture.isTabletop,
-        onCopy = onCopy,
-        onAdjust = { adjusting = it.id },
-        onDismiss = {
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          viewModel.dismiss(it)
-        },
-        onOpenUrl = { runCatching { uriHandler.openUri(it) } },
-        onOpenSync = onOpenSync,
-        onOpenDeals = onOpenDeals,
-        onAccountFilter = viewModel::setAccountFilter,
-        onStoreFilter = viewModel::setStoreFilter,
-        onOpenCheckQueue = onOpenCheckQueue,
-        onHowToClaim = { howToClaim = it },
-        onAddPurchase = onAddPurchase,
-        onMarkReturned = {
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          viewModel.markReturned(it)
-        },
-        onAddMembers = onAddMembers,
-      )
+    Column(Modifier.fillMaxSize().padding(padding)) {
+      topBanner()
+      PullToRefreshBox(
+        isRefreshing = state.syncing,
+        onRefresh = viewModel::refresh,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+      ) {
+        AdjustmentsBody(
+          state = state,
+          tabletop = currentWindowAdaptiveInfoV2().windowPosture.isTabletop,
+          onCopy = onCopy,
+          onAdjust = { adjusting = it.id },
+          onDismiss = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.dismiss(it)
+          },
+          onOpenUrl = { runCatching { uriHandler.openUri(it) } },
+          onOpenSync = onOpenSync,
+          onOpenDeals = onOpenDeals,
+          onAccountFilter = viewModel::setAccountFilter,
+          onStoreFilter = viewModel::setStoreFilter,
+          onOpenCheckQueue = onOpenCheckQueue,
+          onHowToClaim = { howToClaim = it },
+          onAddPurchase = onAddPurchase,
+          onMarkReturned = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.markReturned(it)
+          },
+          onAddMembers = onAddMembers,
+        )
+      }
     }
   }
   howToClaim?.let { store ->

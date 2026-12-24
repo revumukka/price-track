@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
@@ -192,7 +193,7 @@ fun AppNavigationShell(
 }
 
 @Composable
-fun AppRoot() {
+fun AppRoot(instanceId: String = "") {
   val navController = rememberNavController()
   val snackbar = remember { SnackbarHostState() }
   val external: ExternalRequestsViewModel = hiltViewModel()
@@ -206,18 +207,45 @@ fun AppRoot() {
   val openRequest by external.openRequest.collectAsStateWithLifecycle()
   // Something was shared to Price Track (email, PDF, screenshot, link): open the purchase editor for it.
   LaunchedEffect(shared) {
-    if (shared != null) navController.navigate(PurchaseEditorRoute(mode = PurchaseEditorRoute.MODE_SHARED))
+    val payload = shared ?: return@LaunchedEffect
+    // Only the window that received the share opens it (another Price Track window may be on screen too).
+    if (payload.target.isEmpty() || payload.target == instanceId) {
+      navController.navigate(PurchaseEditorRoute(mode = PurchaseEditorRoute.MODE_SHARED))
+    }
   }
+  var showUpdate by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(openRequest) {
     val request = openRequest ?: return@LaunchedEffect
     when {
       request == com.revanthmukka.pricetrack.notifications.Notifier.OPEN_CHECK_QUEUE -> navController.navigate(CheckQueueRoute)
       request == OpenTargets.CARD -> navController.navigate(MemberCardRoute()) { launchSingleTop = true }
+      request == com.revanthmukka.pricetrack.notifications.Notifier.OPEN_UPDATE -> showUpdate = true
       request.startsWith(OpenTargets.SYNC_PREFIX) ->
         request.removePrefix(OpenTargets.SYNC_PREFIX).toLongOrNull()?.let { navController.navigate(CostcoSyncRoute(accountId = it)) }
       else -> return@LaunchedEffect
     }
     external.consumeOpenRequest()
+  }
+  // In-app updates: the sheet opens from the Home banner, the notification and Settings.
+  val updateViewModel: com.revanthmukka.pricetrack.ui.update.UpdateViewModel = hiltViewModel()
+  val update by updateViewModel.state.collectAsStateWithLifecycle()
+  if (showUpdate && update.release != null) {
+    com.revanthmukka.pricetrack.ui.update.UpdateSheet(
+      state = update,
+      onUpdate = updateViewModel::update,
+      onCancel = updateViewModel::cancel,
+      onLater = {
+        updateViewModel.later()
+        showUpdate = false
+      },
+      onSkip = {
+        updateViewModel.skip()
+        showUpdate = false
+      },
+      onContinueInstall = updateViewModel::continueInstall,
+      onPermissionExplained = updateViewModel::permissionExplained,
+      onDismiss = { showUpdate = false },
+    )
   }
   val accounts by accountsViewModel.accounts.collectAsStateWithLifecycle()
   val costcoMembers = accounts.filter { it.store == StoreIds.COSTCO }
@@ -276,6 +304,17 @@ fun AppRoot() {
           onAddPurchase = { navController.navigate(PurchaseEditorRoute()) },
           onShowCard = { navController.navigate(MemberCardRoute()) },
           onAddMembers = { wizard = wizardTargetForAdd(accounts) },
+          topBanner = {
+            val release = update.release
+            if (update.showBanner && release != null) {
+              com.revanthmukka.pricetrack.ui.update.UpdateBanner(
+                version = release.version.toString(),
+                onOpen = { showUpdate = true },
+                onDismiss = updateViewModel::dismissBanner,
+                modifier = Modifier.padding(horizontal = com.revanthmukka.pricetrack.ui.theme.Spacing.lg, vertical = com.revanthmukka.pricetrack.ui.theme.Spacing.xs),
+              )
+            }
+          },
         )
       }
       composable<ReceiptsRoute> {
@@ -296,6 +335,7 @@ fun AppRoot() {
           onOpenWizard = { wizard = it },
           onShowCard = { navController.navigate(MemberCardRoute(accountId = it)) },
           onConnectCostco = { navController.navigate(CostcoSyncRoute(accountId = it)) },
+          onOpenUpdate = { showUpdate = true },
         )
       }
       composable<MemberCardRoute> {

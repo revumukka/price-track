@@ -27,9 +27,9 @@ available as a separate Costco-only app.
 | --- | --- | --- | --- |
 | ![Shared email](docs/screenshots/pricetrack-share-email.png) | ![Tap to check](docs/screenshots/pricetrack-tap-to-check.png) | ![Price drop](docs/screenshots/pricetrack-home-drop.png) | ![How to claim](docs/screenshots/pricetrack-how-to-claim.png) |
 
-| Add a member | Show card at the register | Deals with final prices |
-| --- | --- | --- |
-| ![Member wizard](docs/screenshots/pricetrack-wizard-compact-1.png) | ![Show card](docs/screenshots/pricetrack-card.png) | ![Final prices and the receipt barcode](docs/screenshots/pricetrack-deals-final-prices.png) |
+| Add a member | Show card at the register | Deals with final prices | Receipt barcode | Update inside the app |
+| --- | --- | --- | --- | --- |
+| ![Member wizard](docs/screenshots/pricetrack-wizard-compact-1.png) | ![Show card](docs/screenshots/pricetrack-card-emulator.png) | ![Final prices](docs/screenshots/pricetrack-deals-real.png) | ![Receipt barcode](docs/screenshots/pricetrack-receipt-barcode.png) | ![Update sheet](docs/screenshots/pricetrack-update-sheet.png) |
 
 The first rows are rendered on the JVM by Robolectric and Roborazzi from the real Compose UI
 (`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`); the last row is from an Android 16
@@ -141,6 +141,17 @@ are left in the return window.
    **Settings**, turn on **Allow from this source**, then go back.
 3. Tap **Install**, then **Open**.
 
+### Updates inside the app
+
+From 2.3.0, Price Track checks this repository's GitHub Releases once a day (and when you open it,
+if the last check was over 12 hours ago). When a new version is out you see a banner on Home and a
+notification; tap it to read the release notes, then **Update now**. Price Track downloads the APK to
+its private storage and only installs it after checking that it matches the published SHA-256
+checksum, that it is Price Track, newer than what you have, and signed with the same key. Android
+asks once for **Install unknown apps** permission for Price Track, then shows its own install
+confirmation. You can turn automatic checks off, or limit downloads to Wi-Fi, in Settings, About and
+updates. If Komi Store installs an update first, the banner simply disappears.
+
 Price Track installs next to Costco Price Watch (it has its own app id). To bring your Costco data
 over, update Costco Price Watch to 1.2.0, tap Settings, **Export data for Price Track**, then in Price
 Track tap Settings, **Import data**.
@@ -162,6 +173,8 @@ insets, and a resizable home-screen widget.
 - Network access: costco.com (when you sync Costco receipts), public Costco Insider pages (coupon
   books), Best Buy's API (only with your key), and the product pages of items you bought (one polite
   request now and then, or when you open them yourself). All traffic is HTTPS.
+- Update checks contact only GitHub (`api.github.com` and GitHub's release download servers). No
+  data about you or your purchases is sent; the request carries only the app's name and version.
 - Export and import use files you pick; nothing is sent anywhere. The export includes your members'
   card numbers (your own data), so keep the file somewhere private.
 

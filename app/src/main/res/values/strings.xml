@@ -157,7 +157,6 @@
     <string name="setting_dynamic_color_help">Material You dynamic color instead of the Price Track palette (Android 12+).</string>
     <string name="costco_session_help">Your Costco password is never stored. You sign in on costco.com inside the app, and the sign-in stays on this phone.</string>
     <string name="action_sign_out_costco">Sign out of Costco</string>
-    <string name="settings_about">About</string>
     <string name="about_version">Price Track %1$s (%2$d)</string>
     <string name="about_privacy">Everything you save stays on this phone. Coupon books are read on the device, and prices are checked with one polite request per item, or by you on the store\'s own page.</string>
     <string name="disclaimer">Not affiliated with any retailer. Store names are used only to show where you shopped.</string>
@@ -421,10 +420,11 @@
     <string name="wiz_detected">Looks like a %1$s card</string>
     <string name="wiz_store_title">Which store is this card for?</string>
     <string name="wiz_costco_title">Connect Costco (optional)</string>
-    <string name="wiz_costco_body">Sign in on costco.com inside Price Track to bring in %1$s\'s warehouse receipts. Your password goes only to Costco.</string>
+    <string name="wiz_costco_body">Sign in on costco.com inside Price Track to bring in the warehouse receipts for this card. Your password goes only to Costco.</string>
     <string name="wiz_costco_connect">Sign in to Costco for %1$s</string>
     <string name="wiz_skip">Skip for now</string>
     <string name="wiz_done_title">%1$s is set up</string>
+    <string name="wiz_done_title_me">You\'re set up</string>
     <string name="wiz_done_body">You can change this any time in Settings, Members.</string>
     <string name="wiz_add_another">Add another member</string>
     <string name="wiz_more_options">More options</string>
@@ -470,4 +470,37 @@
     <string name="return_pick_body">Price Track couldn\'t match this return to a purchase. Pick the items that went back.</string>
     <string name="return_pick_none">No purchases from this store to match.</string>
     <string name="action_mark_picked_returned">Mark returned</string>
+
+    <!-- 2.3.0: in-app updates -->
+    <string name="channel_updates">App updates</string>
+    <string name="channel_updates_desc">When a new version of Price Track is available</string>
+    <string name="update_available_title">Price Track %1$s is available</string>
+    <string name="update_notif_body">Tap to see what\'s new and update inside the app.</string>
+    <string name="update_banner_action">See what\'s new</string>
+    <string name="cd_dismiss_update">Dismiss update notice</string>
+    <string name="update_sheet_current">You have %1$s</string>
+    <string name="update_now">Update now</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip">Skip this version</string>
+    <string name="update_downloading">Downloading %1$s of %2$s</string>
+    <string name="update_verifying">Checking the download</string>
+    <string name="update_metered">You\'re not on Wi-Fi. The download is about %1$s.</string>
+    <string name="update_download_anyway">Download anyway</string>
+    <string name="update_wait_wifi">Wait for Wi-Fi</string>
+    <string name="update_permission_title">Allow Price Track to install updates</string>
+    <string name="update_permission_body">Android asks once before an app can install updates. Turn on Allow from this source, then come back. The update is checked against its published checksum and this app\'s signature first.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_installing">Confirm the update in the Android prompt. Price Track restarts when it\'s done.</string>
+    <string name="update_no_notes">No release notes.</string>
+    <string name="settings_about_updates">About and updates</string>
+    <string name="update_check_now">Check for updates</string>
+    <string name="update_last_checked">Last checked %1$s</string>
+    <string name="update_never_checked">Not checked yet</string>
+    <string name="update_to">Update to %1$s</string>
+    <string name="update_auto">Automatically check for updates</string>
+    <string name="update_auto_help">Once a day, Price Track asks GitHub for the latest release. Nothing about you is sent.</string>
+    <string name="update_wifi_only">Download updates on Wi-Fi only</string>
+    <string name="update_wifi_only_help">Checks and downloads wait for Wi-Fi; you can still download on mobile data after a prompt.</string>
+    <string name="update_up_to_date">Price Track is up to date.</string>
+    <string name="update_blocked">GitHub asked to wait. Try again after %1$s.</string>
 </resources>

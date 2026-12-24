@@ -25,6 +25,14 @@ val keystoreProps =
 val hasReleaseKeystore =
   keystoreProps.getProperty("storeFile")?.let { File(it).isFile } == true
 
+// End-to-end test hooks for the in-app updater (never set for published releases): point the update
+// check at a local fixture server, allow cleartext to 127.0.0.1 only, and fake an older version.
+val updateUrl =
+  (findProperty("pt.updateUrl") as String?) ?: "https://api.github.com/repos/revumukka/price-track/releases/latest"
+val e2eLocalCleartext = (findProperty("pt.e2eLocalCleartext") as String?) == "true"
+val versionCodeOverride = (findProperty("pt.versionCode") as String?)?.toInt()
+val versionNameOverride = findProperty("pt.versionName") as String?
+
 android {
   namespace = "com.revanthmukka.pricetrack"
   compileSdk {
@@ -35,8 +43,11 @@ android {
     applicationId = "com.revanthmukka.pricetrack"
     minSdk = 29
     targetSdk = 37
-    versionCode = 4
-    versionName = "2.2.0"
+    versionCode = versionCodeOverride ?: 5
+    versionName = versionNameOverride ?: "2.3.0"
+    buildConfigField("String", "UPDATE_LATEST_URL", "\"$updateUrl\"")
+    manifestPlaceholders["networkSecurityConfig"] =
+      if (e2eLocalCleartext) "@xml/network_security_config_e2e" else "@xml/network_security_config"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Galaxy Z Fold devices are arm64; x86_64 keeps the APK usable on emulators.
     ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -71,6 +82,8 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+
+  if (e2eLocalCleartext) sourceSets.getByName("main").res.directories.add("$projectDir/src/e2e/res")
 
   buildFeatures {
     compose = true

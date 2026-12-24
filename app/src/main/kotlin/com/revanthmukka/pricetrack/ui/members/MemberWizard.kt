@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,6 +74,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -110,6 +115,17 @@ fun MemberWizardDialog(
     onDismissRequest = onClose,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
+    // Edge-to-edge dialog window: status and navigation bar icons follow the theme like the main window.
+    val view = LocalView.current
+    val lightBars = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    SideEffect {
+      (view.parent as? DialogWindowProvider)?.window?.let { window ->
+        WindowCompat.getInsetsController(window, view).apply {
+          isAppearanceLightStatusBars = lightBars
+          isAppearanceLightNavigationBars = lightBars
+        }
+      }
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
       MemberWizard(
         existing = existing,
@@ -141,7 +157,8 @@ fun MemberWizard(
   modifier: Modifier = Modifier,
   initialStep: WizardStep = WizardStep.NAME,
 ) {
-  val fresh = existing == null || existing.isUntouchedDefault()
+  // Decided once: saving fills in the default member, which must not flip the title to "Edit member".
+  val fresh by rememberSaveable { mutableStateOf(existing == null || existing.isUntouchedDefault()) }
   var step by rememberSaveable { mutableStateOf(initialStep) }
   var name by rememberSaveable { mutableStateOf(if (existing == null || existing.isUntouchedDefault()) "" else existing.label) }
   var number by rememberSaveable { mutableStateOf(existing?.membershipNumber.orEmpty()) }
@@ -260,7 +277,7 @@ fun MemberWizard(
                   store = it
                   save()
                 })
-              WizardStep.COSTCO -> CostcoStep(shownName)
+              WizardStep.COSTCO -> CostcoStep()
               WizardStep.DONE -> DoneStep(shownName, color)
             }
           }
@@ -450,9 +467,9 @@ private fun StoreStep(
 }
 
 @Composable
-private fun CostcoStep(name: String) {
+private fun CostcoStep() {
   StepTitle(stringResource(R.string.wiz_costco_title))
-  Text(stringResource(R.string.wiz_costco_body, name), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  Text(stringResource(R.string.wiz_costco_body), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -463,8 +480,10 @@ private fun DoneStep(
   Column(Modifier.fillMaxWidth().padding(top = Spacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
     Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = accountColor(color), modifier = Modifier.size(72.dp))
     Spacer(Modifier.height(Spacing.lg))
+    // "Me is set up" reads oddly; the Me chip gets "You're set up".
+    val me = stringResource(R.string.wiz_chip_me)
     Text(
-      stringResource(R.string.wiz_done_title, name),
+      if (name.equals(me, ignoreCase = true)) stringResource(R.string.wiz_done_title_me) else stringResource(R.string.wiz_done_title, name),
       style = MaterialTheme.typography.headlineSmall,
       textAlign = TextAlign.Center,
       modifier = Modifier.semantics { heading() },

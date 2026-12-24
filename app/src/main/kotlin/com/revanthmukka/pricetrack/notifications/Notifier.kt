@@ -52,6 +52,13 @@ class Notifier
       )
       nm.createNotificationChannel(
         NotificationChannel(
+          CHANNEL_UPDATES,
+          context.getString(R.string.channel_updates),
+          NotificationManager.IMPORTANCE_LOW,
+        ).apply { description = context.getString(R.string.channel_updates_desc) },
+      )
+      nm.createNotificationChannel(
+        NotificationChannel(
           CHANNEL_REMINDERS,
           context.getString(R.string.channel_reminders),
           NotificationManager.IMPORTANCE_LOW,
@@ -159,6 +166,17 @@ class Notifier
       }
     }
 
+    /** "Price Track 2.3.1 is available": opens the update sheet. Not tied to the deal notifications setting. */
+    fun notifyUpdate(version: String) {
+      post(
+        ID_UPDATE,
+        CHANNEL_UPDATES,
+        context.getString(R.string.update_available_title, version),
+        context.getString(R.string.update_notif_body),
+        open = OPEN_UPDATE,
+      )
+    }
+
     private fun post(
       id: Int,
       channel: String,
@@ -195,6 +213,9 @@ class Notifier
     companion object {
       const val CHANNEL_ADJUSTMENTS = "price_adjustments"
       const val CHANNEL_REMINDERS = "reminders"
+      const val CHANNEL_UPDATES = "app_updates"
+      const val OPEN_UPDATE = "update"
+      private const val ID_UPDATE = 1004
       private const val ID_NEW = 1001
       private const val ID_EXPIRING = 1002
       private const val ID_RECEIPTS_BASE = 3000
