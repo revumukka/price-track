@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -119,6 +122,7 @@ class HistoryViewModel
 @Composable
 fun HistoryScreen(
   snackbar: SnackbarHostState,
+  onOpenSavings: () -> Unit,
   viewModel: HistoryViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -136,7 +140,9 @@ fun HistoryScreen(
       verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "total") {
+        // The lifetime total opens the Savings screen (chart, best claims, value per trip).
         Surface(
+          onClick = onOpenSavings,
           color = AppTheme.extended.savingsContainer,
           contentColor = AppTheme.extended.onSavingsContainer,
           shape = MaterialTheme.shapes.large,
@@ -145,6 +151,10 @@ fun HistoryScreen(
           Column(Modifier.padding(Spacing.xl)) {
             Text(stringResource(R.string.lifetime_saved), style = MaterialTheme.typography.titleMedium)
             AnimatedMoney(state.lifetimeCents, MaterialTheme.typography.displaySmall)
+            Row(Modifier.padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+              Text(stringResource(R.string.savings_open), style = MaterialTheme.typography.labelLarge)
+              Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+            }
           }
         }
       }

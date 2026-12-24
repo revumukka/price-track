@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Savings
@@ -61,6 +62,7 @@ import com.revanthmukka.pricetrack.ui.members.wizardTargetForAdd
 import com.revanthmukka.pricetrack.ui.pricecheck.CheckQueueScreen
 import com.revanthmukka.pricetrack.ui.pricecheck.PriceCheckScreen
 import com.revanthmukka.pricetrack.ui.receipts.ReceiptsScreen
+import com.revanthmukka.pricetrack.ui.savings.SavingsScreen
 import com.revanthmukka.pricetrack.ui.settings.SettingsScreen
 import com.revanthmukka.pricetrack.ui.sync.CostcoSyncScreen
 import com.revanthmukka.pricetrack.ui.sync.SyncAccountPicker
@@ -82,6 +84,9 @@ object OpenTargets {
 @Serializable data object HistoryRoute
 
 @Serializable data object SettingsRoute
+
+/** Savings: opened from History on compact windows, also a rail/drawer destination on wider ones. */
+@Serializable data object SavingsRoute
 
 /** [accountId] -1 means the first account; [all] walks through every account. */
 @Serializable data class CostcoSyncRoute(
@@ -164,32 +169,44 @@ fun navigationTypeFor(info: WindowAdaptiveInfo): NavigationSuiteType {
   }
 }
 
+/**
+ * Savings is an extra destination only where there is room (rail and drawer); the bottom bar on
+ * the cover screen keeps five tabs and Savings opens from History instead.
+ */
+fun showsSavingsDestination(type: NavigationSuiteType): Boolean =
+  type == NavigationSuiteType.NavigationRail || type == NavigationSuiteType.NavigationDrawer
+
 /** Stateless shell, used by [AppRoot] and by the adaptive layout tests. */
 @Composable
 fun AppNavigationShell(
   selected: TopLevel?,
   showNavigation: Boolean,
   onSelect: (TopLevel) -> Unit,
+  savingsSelected: Boolean = false,
+  onSelectSavings: (() -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
   val info = currentWindowAdaptiveInfoV2()
+  val type = navigationTypeFor(info)
+  val savingsLabel = stringResource(R.string.nav_savings)
   NavigationSuiteScaffold(
-    layoutType = if (showNavigation) navigationTypeFor(info) else NavigationSuiteType.None,
+    layoutType = if (showNavigation) type else NavigationSuiteType.None,
     navigationSuiteItems = {
       TopLevel.entries.forEach { tl ->
         item(
-          selected = selected == tl,
+          selected = selected == tl && !savingsSelected,
           onClick = { onSelect(tl) },
           icon = { Icon(tl.icon, contentDescription = null) },
-          label = {
-            // Single line that shrinks in very narrow bars (pop-up view, split screen) instead of wrapping.
-            Text(
-              stringResource(tl.label),
-              maxLines = 1,
-              autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
-            )
-          },
+          label = { NavLabel(stringResource(tl.label)) },
         )
+        if (tl == TopLevel.HISTORY && onSelectSavings != null && showsSavingsDestination(type)) {
+          item(
+            selected = savingsSelected,
+            onClick = onSelectSavings,
+            icon = { Icon(Icons.Outlined.BarChart, contentDescription = null) },
+            label = { NavLabel(savingsLabel) },
+          )
+        }
       }
     },
   ) {
@@ -198,6 +215,16 @@ fun AppNavigationShell(
       content()
     }
   }
+}
+
+/** Single line that shrinks in very narrow bars (pop-up view, split screen) instead of wrapping. */
+@Composable
+private fun NavLabel(text: String) {
+  Text(
+    text,
+    maxLines = 1,
+    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
+  )
 }
 
 @Composable
@@ -301,10 +328,19 @@ fun AppRoot(instanceId: String = "") {
   val onCostcoPage = destination?.hasRoute(CostcoSyncRoute::class) == true || destination?.hasRoute(CostcoPricesRoute::class) == true
   com.revanthmukka.pricetrack.ui.prices.AutoCostcoPricesHost(suppressed = onCostcoPage)
 
+  // Savings: a rail/drawer destination on wide windows; on compact ones a full screen (with Back) opened from History.
+  val onSavings = destination?.hasRoute(SavingsRoute::class) == true
+  val savingsInNavigation = showsSavingsDestination(navigationTypeFor(currentWindowAdaptiveInfoV2()))
   AppNavigationShell(
     selected = selected,
-    showNavigation = selected != null || destination == null,
-    onSelect = { navController.navigateTopLevel(it.route) },
+    showNavigation = selected != null || destination == null || (onSavings && savingsInNavigation),
+    onSelect = {
+      // Leave Savings first so its entry isn't saved into (and restored with) another tab's stack.
+      if (onSavings) navController.popBackStack()
+      navController.navigateTopLevel(it.route)
+    },
+    savingsSelected = onSavings,
+    onSelectSavings = { navController.navigateTopLevel(SavingsRoute) },
   ) {
     NavHost(navController = navController, startDestination = AdjustmentsRoute, modifier = Modifier.fillMaxSize()) {
       composable<AdjustmentsRoute> {
@@ -350,7 +386,12 @@ fun AppRoot(instanceId: String = "") {
         )
       }
       composable<CostcoPricesRoute> { com.revanthmukka.pricetrack.ui.prices.CostcoPricesScreen(onBack = { navController.popBackStack() }) }
-      composable<HistoryRoute> { HistoryScreen(snackbar = snackbar) }
+      composable<HistoryRoute> {
+        HistoryScreen(snackbar = snackbar, onOpenSavings = { navController.navigate(SavingsRoute) { launchSingleTop = true } })
+      }
+      composable<SavingsRoute> {
+        SavingsScreen(onBack = if (savingsInNavigation) null else ({ navController.popBackStack() }))
+      }
       composable<SettingsRoute> {
         SettingsScreen(
           snackbar = snackbar,
