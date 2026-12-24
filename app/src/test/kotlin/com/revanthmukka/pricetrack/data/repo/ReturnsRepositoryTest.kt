@@ -7,11 +7,15 @@ import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.AppDatabase
 import com.revanthmukka.pricetrack.data.db.DealEntity
 import com.revanthmukka.pricetrack.data.db.MembershipRole
+import com.revanthmukka.pricetrack.data.db.ReceiptEntity
+import com.revanthmukka.pricetrack.data.db.ReceiptItemEntity
+import com.revanthmukka.pricetrack.data.db.ReceiptSources
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.AdjustmentStatus
 import com.revanthmukka.pricetrack.domain.MatchMode
 import com.revanthmukka.pricetrack.domain.PromoType
 import com.revanthmukka.pricetrack.domain.export.ExportCodec
+import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -40,6 +44,7 @@ class ReturnsRepositoryTest {
   private val stores = StoreRepository(db, matching)
   private val returns = ReturnsRepository(db, matching, clock)
   private val receipts = ReceiptRepository(db, stores, returns, matching, clock)
+  private val adjustments = AdjustmentRepository(db, matching, clock)
 
   @Before fun setUp() =
     runTest {
@@ -309,5 +314,144 @@ class ReturnsRepositoryTest {
       } finally {
         other.close()
       }
+    }
+
+  /** The list-only shape: a refund receipt whose lines came without amounts. */
+  private val unreadRefund =
+    """
+    [{"warehouseNumber": "1001", "transactionDate": "2026-12-15", "transactionBarcode": "21000100000002612150401",
+      "receiptType": "In-Warehouse", "documentType": "WarehouseReceiptDetail", "transactionType": "Refund", "total": 10.00,
+      "itemArray": [{"itemNumber": "1234567"}]}]
+    """.trimIndent()
+
+  private val readRefund =
+    """
+    [{"warehouseNumber": "1001", "transactionDate": "2026-12-15", "transactionBarcode": "21000100000002612150401",
+      "receiptType": "In-Warehouse", "documentType": "WarehouseReceiptDetail", "transactionType": "Refund", "total": 10.00,
+      "itemArray": [{"itemNumber": "1234567", "itemDescription01": "SAMPLE AIR FRYER", "unit": 1, "amount": 10.00}]}]
+    """.trimIndent()
+
+  @Test
+  fun `an unread refund makes open suggestions possibly claimed until the user answers`() =
+    runTest {
+      receipts.importJson(purchase, ReceiptSources.COSTCO_SYNC)
+      val s = receipts.importJson(unreadRefund, ReceiptSources.COSTCO_SYNC)
+      assertEquals(1, s.unreadRefunds)
+      // A refund line without an amount is never saved as a $0 purchase.
+      assertEquals(1, db.receiptDao().allWithItems().size)
+      val rows = adjustments.currentBestOpen()
+      assertTrue(rows.all { it.possiblyClaimed })
+      val summary = AdjustmentRepository.summarize(rows, LocalDate.of(2026, 12, 18), 5)
+      assertEquals(0L, summary.readyCents)
+      assertEquals(2, summary.possiblyClaimedCount)
+      // "Not yet" on the air fryer: it counts again; the towels still ask.
+      adjustments.notYetClaimed(rows.single { it.itemNumber == "1234567" })
+      val after = adjustments.currentBestOpen().associateBy { it.itemNumber }
+      assertEquals(false, after.getValue("1234567").possiblyClaimed)
+      assertEquals(true, after.getValue("7654321").possiblyClaimed)
+      assertEquals(1000L, AdjustmentRepository.summarize(after.values.toList(), LocalDate.of(2026, 12, 18), 5).readyCents)
+      // Once the refund's lines are read, nothing is "possibly" any more: the claim is detected.
+      val read = receipts.importJson(readRefund, ReceiptSources.COSTCO_SYNC)
+      assertEquals(1, read.claimed)
+      assertTrue(adjustments.currentBestOpen().none { it.possiblyClaimed })
+    }
+
+  @Test
+  fun `a receipt saved without lines is updated and its refund classified once`() =
+    runTest {
+      receipts.importJson(purchase, ReceiptSources.COSTCO_SYNC)
+      // What 2.3.3 saved: the refund receipt with its line as a $0 purchase.
+      val parsed = ReceiptJsonParser.parse(readRefund, LocalDate.of(2026, 12, 18)).receipts.single()
+      val id =
+        db.receiptDao().insertReceipt(
+          ReceiptEntity(
+            barcode = parsed.barcode,
+            purchaseDate = parsed.purchaseDate,
+            warehouseName = "",
+            warehouseNumber = "1001",
+            channel = "refund",
+            source = ReceiptSources.COSTCO_SYNC,
+            subtotalCents = null,
+            totalCents = 1000L,
+            dedupKey = parsed.dedupKey,
+            createdAt = Instant.EPOCH,
+            accountId = 1,
+          ),
+        )
+      db.receiptDao().insertItem(
+        ReceiptItemEntity(
+          receiptId = id,
+          itemNumber = "1234567",
+          description = "Item 1234567",
+          qty = 1,
+          unitPriceCents = 0,
+          instantSavingsCents = 0,
+          netUnitCents = 0,
+          expiresOn = LocalDate.of(2027, 1, 14),
+        ),
+      )
+      val first = receipts.importJson(readRefund, ReceiptSources.COSTCO_SYNC)
+      assertEquals(0, first.imported)
+      assertEquals(1, first.updated)
+      assertEquals(1, first.claimed)
+      assertTrue(first.message, first.message.startsWith("Imported 0 new receipts, updated 1"))
+      assertTrue(first.message, first.message.contains("Moved 1 claimed item to History."))
+      assertTrue(db.receiptDao().itemsFor(id).isEmpty())
+      assertEquals(setOf("7654321"), openSavings().keys)
+      // A second sync is a no-op: listed as already applied, never applied twice.
+      val second = receipts.importJson(readRefund, ReceiptSources.COSTCO_SYNC)
+      assertEquals(0, second.claimed)
+      assertEquals(0, second.returned)
+      assertEquals(0, second.updated)
+      assertEquals("already applied", second.refundDiagnostics.lines.single().result)
+      assertEquals(1, second.refundDiagnostics.negativeLines)
+      val fryer = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "1234567" }
+      assertEquals(0, fryer.returnedQty)
+      assertEquals(1000L, fryer.claimedCents)
+    }
+
+  @Test
+  fun `a sales receipt saved with $0 lines gets its prices and its suggestion`() =
+    runTest {
+      val parsed = ReceiptJsonParser.parse(purchase, LocalDate.of(2026, 12, 18)).receipts.single()
+      val id =
+        db.receiptDao().insertReceipt(
+          ReceiptEntity(
+            barcode = parsed.barcode,
+            purchaseDate = parsed.purchaseDate,
+            warehouseName = "SAMPLE TOWN",
+            warehouseNumber = "1001",
+            channel = "warehouse",
+            source = ReceiptSources.COSTCO_SYNC,
+            subtotalCents = null,
+            totalCents = 14197L,
+            dedupKey = parsed.dedupKey,
+            createdAt = Instant.EPOCH,
+            accountId = 1,
+          ),
+        )
+      val itemId =
+        db.receiptDao().insertItem(
+          ReceiptItemEntity(
+            receiptId = id,
+            itemNumber = "7654321",
+            description = "Item 7654321",
+            qty = 1,
+            unitPriceCents = 0,
+            instantSavingsCents = 0,
+            netUnitCents = 0,
+            expiresOn = LocalDate.of(2027, 1, 9),
+          ),
+        )
+      val s = receipts.importJson(purchase, ReceiptSources.COSTCO_SYNC)
+      assertEquals(1, s.updated)
+      val items = db.receiptDao().itemsFor(id).associateBy { it.itemNumber }
+      // Same row (ids kept), now priced; the missing air fryer was added.
+      assertEquals(itemId, items.getValue("7654321").id)
+      assertEquals(1299L, items.getValue("7654321").unitPriceCents)
+      assertEquals(4, items.getValue("7654321").qty)
+      assertEquals(8999L, items.getValue("1234567").unitPriceCents)
+      assertEquals(mapOf("7654321" to 2000L, "1234567" to 1000L), openSavings())
+      assertEquals(0, receipts.importJson(purchase, ReceiptSources.COSTCO_SYNC).updated)
     }
 }

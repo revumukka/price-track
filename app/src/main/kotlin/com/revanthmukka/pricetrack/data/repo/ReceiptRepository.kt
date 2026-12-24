@@ -3,10 +3,13 @@ package com.revanthmukka.pricetrack.data.repo
 import androidx.room.withTransaction
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.AppDatabase
+import com.revanthmukka.pricetrack.data.db.AppliedRefundEntity
 import com.revanthmukka.pricetrack.data.db.ReceiptEntity
 import com.revanthmukka.pricetrack.data.db.ReceiptItemEntity
+import com.revanthmukka.pricetrack.data.db.ReceiptSources
 import com.revanthmukka.pricetrack.data.db.ReceiptSummary
 import com.revanthmukka.pricetrack.data.db.ReceiptWithItems
+import com.revanthmukka.pricetrack.data.db.UnreadRefundEntity
 import com.revanthmukka.pricetrack.domain.ParsedReceipt
 import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
 import com.revanthmukka.pricetrack.domain.ReceiptParseResult
@@ -17,6 +20,7 @@ import com.revanthmukka.pricetrack.domain.account.StoredReceiptOwner
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseKeys
 import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
+import com.revanthmukka.pricetrack.domain.returns.RefundClassifier
 import com.revanthmukka.pricetrack.domain.store.IdTypes
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.domain.store.Stores
@@ -50,13 +54,20 @@ data class ImportSummary(
   val refundDiagnostics: RefundDiagnostics = RefundDiagnostics(),
   /** Refund receipts whose lines couldn't be read (details failed). */
   val unreadRefunds: Int = 0,
+  /** Receipts saved earlier that got lines they were missing. */
+  val updated: Int = 0,
 ) {
   val message: String
     get() =
       buildString {
-        append(if (imported == 1) "Imported 1 receipt" else "Imported $imported receipts")
+        if (updated > 0) {
+          append(if (imported == 1) "Imported 1 new receipt" else "Imported $imported new receipts")
+          append(", updated $updated")
+        } else {
+          append(if (imported == 1) "Imported 1 receipt" else "Imported $imported receipts")
+        }
         append(" ($refundReceipts refund${if (refundReceipts == 1) "" else "s"}).")
-        if (duplicates > 0) append(" $duplicates already saved.")
+        if (duplicates - updated > 0) append(" ${duplicates - updated} already saved.")
         if (claimed > 0) {
           append(" Moved $claimed claimed item${if (claimed == 1) "" else "s"} to History.")
         } else if (refundReceipts == 0 && unreadRefunds == 0) {
@@ -121,10 +132,11 @@ class ReceiptRepository
       var duplicates = 0
       var shared = 0
       var reassigned = 0
+      val updatedReceipts = mutableSetOf<String>()
       var items = 0
       // Returned lines are applied after every receipt in the file is saved, so a refund listed
       // before its original purchase still finds it.
-      val pendingReturns = mutableListOf<Pair<String, List<RefundRequest>>>()
+      val pendingReturns = mutableListOf<PendingRefunds>()
       db.withTransaction {
         val accounts = db.accountDao().all().associate { it.id to AccountIdentity(it.id, it.membershipNumber) }
         val incoming = accounts[accountId] ?: AccountIdentity(accountId, "")
@@ -138,28 +150,22 @@ class ReceiptRepository
               insert(receipt, source, now, decision.accountId)
               imported++
               items += receipt.items.size
-              if (receipt.returns.isNotEmpty()) {
-                pendingReturns +=
-                  "costco:${receipt.barcode.ifBlank { receipt.dedupKey }}" to
-                  receipt.returns.map { r ->
-                    RefundRequest(
-                      store = StoreIds.COSTCO,
-                      date = receipt.purchaseDate,
-                      itemNumber = r.itemNumber,
-                      name = r.description,
-                      qty = r.qty,
-                      amountCents = r.amountCents,
-                      accountId = decision.accountId,
-                      hint = r.hint,
-                    )
-                  }
+              pendingRefunds(receipt, decision.accountId, isNew = true)?.let { pendingReturns += it }
+            }
+            OwnershipDecision.Duplicate -> {
+              duplicates++
+              // Saved earlier, maybe without lines: add what was missing, then classify its refunds once.
+              if (stored != null) {
+                if (mergeLines(stored.receiptId, receipt)) updatedReceipts += receipt.dedupKey
+                pendingRefunds(receipt, stored.accountId, isNew = false)?.let { pendingReturns += it }
               }
             }
-            OwnershipDecision.Duplicate -> duplicates++
             is OwnershipDecision.Merge -> {
               dao.updateOwner(decision.receiptId, decision.ownerAccountId, ReceiptOwnership.encodeSeen(decision.alsoSeenIn))
               shared++
               if (decision.ownerAccountId != stored?.accountId) reassigned++
+              if (mergeLines(decision.receiptId, receipt)) updatedReceipts += receipt.dedupKey
+              pendingRefunds(receipt, decision.ownerAccountId, isNew = false)?.let { pendingReturns += it }
             }
           }
         }
@@ -169,13 +175,27 @@ class ReceiptRepository
       var review = 0
       val lineDiags = mutableListOf<RefundLineDiag>()
       // Suggestions for newly imported purchases exist before their refunds are classified.
-      if (pendingReturns.isNotEmpty() && imported > 0) matching.recompute()
-      for ((origin, requests) in pendingReturns) {
-        val r = returns.applyRefunds(requests, origin, recompute = false)
+      if (pendingReturns.isNotEmpty() && (imported > 0 || updatedReceipts.isNotEmpty())) matching.recompute()
+      for (pending in pendingReturns) {
+        // Idempotent: a line classified in an earlier sync is listed but never applied again.
+        val appliedKeys = if (pending.alreadyApplied) pending.keys.toSet() else dao.appliedRefundKeys(pending.keys).toSet()
+        val todo = pending.requests.indices.filter { pending.keys[it] !in appliedKeys }
+        pending.requests.indices.filter { it !in todo }.forEach { i ->
+          val q = pending.requests[i]
+          lineDiags +=
+            RefundLineDiag(q.itemNumber.takeLast(3), q.amountCents, q.qty, RefundClassifier.keywordsOf(q.name), "already applied", "classified in an earlier sync", false)
+        }
+        if (pending.alreadyApplied) dao.insertAppliedRefunds(pending.keys.map { AppliedRefundEntity(it, now) })
+        if (todo.isEmpty()) continue
+        val r = returns.applyRefunds(todo.map { pending.requests[it] }, pending.origin, recompute = false)
         returned += r.returnedUnits
         claimed += r.claimed
         review += r.review
         lineDiags += r.lines
+        // Unmatched lines are tried again next sync (their purchase may not be saved yet).
+        val done = todo.filterIndexed { n, _ -> r.lines.getOrNull(n)?.result != "unmatched" }.map { pending.keys[it] }
+        dao.insertAppliedRefunds(done.map { AppliedRefundEntity(it, now) })
+        if (!pending.isNew && done.isNotEmpty()) updatedReceipts += pending.dedupKey
       }
       val diagnostics =
         RefundDiagnostics(
@@ -184,7 +204,9 @@ class ReceiptRepository
           lines = lineDiags.take(MAX_DIAG_LINES),
         )
       val refundReceipts = result.receipts.count { it.isRefund || it.returns.isNotEmpty() }
-      if (imported > 0 || claimed > 0) matching.recompute()
+      if (source == ReceiptSources.COSTCO_SYNC) rememberUnreadRefunds(result, accountId, now)
+      val updated = updatedReceipts.size
+      if (imported > 0 || updated > 0 || claimed > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
       return ImportSummary(
         imported,
@@ -199,7 +221,108 @@ class ReceiptRepository
         refundReceipts,
         diagnostics,
         result.unreadRefunds,
+        updated,
       )
+    }
+
+    /** One receipt's refund lines, keyed per line for the applied-refunds ledger. */
+    private class PendingRefunds(
+      val origin: String,
+      val requests: List<RefundRequest>,
+      val keys: List<String>,
+      /** Older versions already classified this receipt's lines (they left their mark on items). */
+      val alreadyApplied: Boolean,
+      val isNew: Boolean,
+      val dedupKey: String,
+    )
+
+    private suspend fun pendingRefunds(
+      receipt: ParsedReceipt,
+      accountId: Long,
+      isNew: Boolean,
+    ): PendingRefunds? {
+      if (receipt.returns.isEmpty()) return null
+      val origin = "costco:${receipt.barcode.ifBlank { receipt.dedupKey }}"
+      val requests =
+        receipt.returns.map { r ->
+          RefundRequest(
+            store = StoreIds.COSTCO,
+            date = receipt.purchaseDate,
+            itemNumber = r.itemNumber,
+            name = r.description,
+            qty = r.qty,
+            amountCents = r.amountCents,
+            accountId = accountId,
+            hint = r.hint,
+          )
+        }
+      val keys = receipt.returns.mapIndexed { i, r -> "$origin#$i:${r.itemNumber}:${r.amountCents}:${r.qty}" }
+      val marked = !isNew && dao.refundOriginUses(origin, "detected:$origin") > 0 && dao.appliedRefundKeys(keys).isEmpty()
+      return PendingRefunds(origin, requests, keys, marked, isNew, receipt.dedupKey)
+    }
+
+    /**
+     * Adds lines a saved receipt was missing. A receipt saved without amounts (list data only) gets its
+     * $0 lines priced and missing lines added; on a refund receipt those $0 lines were never purchases
+     * and are removed. Receipts with real prices keep the user's edits. True when anything changed.
+     */
+    private suspend fun mergeLines(
+      receiptId: Long,
+      receipt: ParsedReceipt,
+    ): Boolean {
+      val existing = dao.itemsFor(receiptId)
+      var changed = false
+      val placeholder = existing.filter { it.unitPriceCents == 0L && it.claimedAt == null && it.returnedQty == 0 }
+      if (receipt.isRefund) {
+        placeholder.forEach { dao.deleteItem(it.id) }
+        return placeholder.isNotEmpty()
+      }
+      if (receipt.items.isEmpty()) return false
+      val incomplete = existing.none { it.unitPriceCents > 0 }
+      val pool = placeholder.toMutableList()
+      val expires = stores.deadline(StoreIds.COSTCO, receipt.purchaseDate)
+      val added = mutableListOf<ReceiptItemEntity>()
+      for (item in receipt.items) {
+        val match = pool.firstOrNull { it.itemNumber == item.itemNumber }
+        if (match != null) {
+          pool.remove(match)
+          if (item.unitPriceCents > 0) {
+            dao.updateItem(
+              match.copy(
+                description = item.description.ifBlank { match.description },
+                qty = item.qty,
+                unitPriceCents = item.unitPriceCents,
+                instantSavingsCents = item.instantSavingsCents,
+                netUnitCents = item.netUnitCents,
+              ),
+            )
+            changed = true
+          }
+        } else if (incomplete && existing.none { it.itemNumber == item.itemNumber }) {
+          added += item.toEntity(receiptId, expires)
+        }
+      }
+      if (added.isNotEmpty()) {
+        dao.insertItems(added)
+        changed = true
+      }
+      return changed
+    }
+
+    /** Refund receipts this sync couldn't read; ones already saved with their lines don't count. */
+    private suspend fun rememberUnreadRefunds(
+      result: ReceiptParseResult,
+      accountId: Long,
+      now: Instant,
+    ) {
+      val list = result.unreadRefundList.filter { it.barcode.isNotBlank() }.distinctBy { it.barcode }
+      val known = if (list.isEmpty()) emptySet() else dao.existingBarcodes(list.map { it.barcode }).toSet()
+      db.withTransaction {
+        dao.clearUnreadRefunds(accountId)
+        dao.insertUnreadRefunds(
+          list.filter { it.barcode !in known }.map { UnreadRefundEntity(accountId, it.barcode, it.date, now) },
+        )
+      }
     }
 
     private suspend fun insert(

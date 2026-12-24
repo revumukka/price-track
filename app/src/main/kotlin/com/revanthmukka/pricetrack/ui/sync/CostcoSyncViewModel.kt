@@ -296,7 +296,7 @@ class CostcoSyncViewModel
       detailFailures: Int = 0,
     ) {
       watchdog?.cancel()
-      val payload = BridgeProtocol.wrap(collected.toList())
+      val payload = BridgeProtocol.wrap(BridgeProtocol.preferDetailed(collected.toList()))
       lastExport = payload
       _state.update { it.copy(phase = SyncPhase.Importing("Saving receipts…", 1f), hasRawExport = true) }
       viewModelScope.launch {

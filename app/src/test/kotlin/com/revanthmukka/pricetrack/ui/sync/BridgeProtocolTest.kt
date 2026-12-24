@@ -136,4 +136,18 @@ class BridgeProtocolTest {
     assertTrue(importer.contains("__cpwRawFetch"))
     assertTrue(importer.contains("RECEIPTS_CHANGED"))
   }
+
+  @Test
+  fun `a receipt sent twice keeps the copy with item lines`() {
+    val bare = """{"type":"receipts","receipts":[{"transactionBarcode":"21000100000002612220302","transactionType":"Refund"},{"transactionBarcode":"21000100000002612100301"}]}"""
+    val opened =
+      """{"type":"receipts","receipts":[{"transactionBarcode":"21000100000002612220302","transactionType":"Refund",
+        "itemArray":[{"itemNumber":"2039306","itemDescription01":"JS JEAN","unit":1,"amount":4.00}]}]}"""
+    val all = (BridgeProtocol.parse(bare) as BridgeMessage.Receipts).receipts + (BridgeProtocol.parse(opened) as BridgeMessage.Receipts).receipts
+    val merged = BridgeProtocol.preferDetailed(all)
+    assertEquals(2, merged.size)
+    assertTrue(merged[0].toString().contains("JS JEAN"))
+    // A later copy without lines never replaces one with lines.
+    assertEquals(merged, BridgeProtocol.preferDetailed(merged + (BridgeProtocol.parse(bare) as BridgeMessage.Receipts).receipts))
+  }
 }

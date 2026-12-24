@@ -32,8 +32,10 @@ class Converters {
     CouponPageEntity::class,
     AccountEntity::class,
     StoreOverrideEntity::class,
+    UnreadRefundEntity::class,
+    AppliedRefundEntity::class,
   ],
-  version = 4,
+  version = 5,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -52,7 +54,7 @@ abstract class AppDatabase : RoomDatabase() {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -110,5 +112,30 @@ val MIGRATION_3_4 =
       db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineUrl` TEXT NOT NULL DEFAULT ''")
       db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineCheckedAt` INTEGER")
       db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineStatus` TEXT NOT NULL DEFAULT ''")
+    }
+  }
+
+/**
+ * Price Track 2.3.5: unread refund receipts per member, the "Not yet" answer on suggestions, and a
+ * ledger of applied refund lines. One-time repair: refund receipts saved by 2.3.3 without amounts kept
+ * their lines as $0 purchases; those rows (never claimed or returned) are removed so the next sync can
+ * read the real refund lines.
+ */
+val MIGRATION_4_5 =
+  object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `unread_refunds` (`accountId` INTEGER NOT NULL, `barcode` TEXT NOT NULL, " +
+          "`refundDate` TEXT NOT NULL, `seenAt` INTEGER NOT NULL, PRIMARY KEY(`accountId`, `barcode`))",
+      )
+      db.execSQL("ALTER TABLE `adjustments` ADD COLUMN `claimCheckAck` TEXT")
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `applied_refunds` (`refundKey` TEXT NOT NULL, `appliedAt` INTEGER NOT NULL, PRIMARY KEY(`refundKey`))",
+      )
+      val bogus =
+        "SELECT id FROM receipt_items WHERE unitPriceCents = 0 AND claimedAt IS NULL AND returnedQty = 0 " +
+          "AND receiptId IN (SELECT id FROM receipts WHERE channel = 'refund')"
+      db.execSQL("DELETE FROM adjustments WHERE receiptItemId IN ($bogus)")
+      db.execSQL("DELETE FROM receipt_items WHERE id IN ($bogus)")
     }
   }

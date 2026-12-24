@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -107,6 +108,30 @@ object BridgeProtocol {
       else -> null
     }
   }
+
+  /**
+   * One copy per receipt barcode, in first-seen order, keeping the copy with the most item lines (a
+   * receipt can arrive twice: once without lines, then again after the Orders page opened it).
+   */
+  fun preferDetailed(receipts: List<JsonElement>): List<JsonElement> {
+    val out = mutableListOf<JsonElement>()
+    val indexByBarcode = HashMap<String, Int>()
+    for (r in receipts) {
+      val barcode = ((r as? JsonObject)?.get("transactionBarcode") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+      val at = barcode?.let { indexByBarcode[it] }
+      when {
+        barcode == null -> out += r
+        at == null -> {
+          indexByBarcode[barcode] = out.size
+          out += r
+        }
+        lineCount(r) > lineCount(out[at]) -> out[at] = r
+      }
+    }
+    return out
+  }
+
+  private fun lineCount(r: JsonElement): Int = ((r as? JsonObject)?.get("itemArray") as? JsonArray)?.size ?: 0
 
   /** Wraps collected receipts in the GraphQL shape that [ReceiptJsonParser] accepts. */
   fun wrap(receipts: List<JsonElement>): String =

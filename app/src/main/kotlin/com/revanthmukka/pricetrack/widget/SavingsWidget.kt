@@ -37,8 +37,8 @@ import com.revanthmukka.pricetrack.data.db.AdjustmentRow
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.DashboardSummary
+import com.revanthmukka.pricetrack.data.repo.isReady
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
-import com.revanthmukka.pricetrack.domain.AdjustmentStatus
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.store.Stores
 import dagger.hilt.EntryPoint
@@ -74,7 +74,7 @@ class SavingsWidget : GlanceAppWidget() {
     val prefs = entry.settings().current()
     val rows = entry.adjustments().currentBestOpen()
     val summary = AdjustmentRepository.summarize(rows, today, prefs.expiringSoonDays)
-    val eligible = rows.filter { it.status == AdjustmentStatus.ELIGIBLE }
+    val eligible = rows.filter { it.isReady }
     val accounts = entry.accounts().all()
     // With purchases from several stores, show a line per store; otherwise per member (which card to bring).
     val stores = eligible.map { it.store }.distinct()

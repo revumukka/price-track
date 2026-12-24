@@ -215,6 +215,24 @@ data class AdjustmentEntity(
   val updatedAt: Instant,
   /** Why a suggestion was closed without a refund, e.g. "returned". */
   @ColumnInfo(defaultValue = "") val resolvedReason: String = "",
+  /** "Not yet" on "Possibly claimed?": unread refunds up to this date are not asked about again. */
+  val claimCheckAck: LocalDate? = null,
+)
+
+/** A refund line already classified (return, claim or review), so a re-sync never applies it twice. */
+@Entity(tableName = "applied_refunds")
+data class AppliedRefundEntity(
+  @PrimaryKey val refundKey: String,
+  val appliedAt: Instant,
+)
+
+/** A member's Costco refund receipt whose lines couldn't be read; replaced on every sync of that member. */
+@Entity(tableName = "unread_refunds", primaryKeys = ["accountId", "barcode"])
+data class UnreadRefundEntity(
+  val accountId: Long,
+  val barcode: String,
+  val refundDate: LocalDate,
+  val seenAt: Instant,
 )
 
 /** Each coupon page image is OCR'd once; the row is written in the same transaction as its deals. */

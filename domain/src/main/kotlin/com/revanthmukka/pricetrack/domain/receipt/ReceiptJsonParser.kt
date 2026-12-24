@@ -5,6 +5,7 @@ import com.revanthmukka.pricetrack.domain.ParsedReceipt
 import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
 import com.revanthmukka.pricetrack.domain.ParsedReturnLine
 import com.revanthmukka.pricetrack.domain.ReceiptParseResult
+import com.revanthmukka.pricetrack.domain.UnreadRefund
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
 import com.revanthmukka.pricetrack.domain.returns.RefundClassifier
 import com.revanthmukka.pricetrack.domain.returns.RefundKind
@@ -60,7 +61,7 @@ object ReceiptJsonParser {
     val warnings = mutableListOf<String>()
     val receipts = mutableListOf<ParsedReceipt>()
     var skipped = 0
-    var unreadRefunds = 0
+    val unread = mutableListOf<UnreadRefund>()
     for (obj in objects) {
       if (isNonMerchandise(obj)) {
         skipped++
@@ -70,7 +71,7 @@ object ReceiptJsonParser {
       // Refund receipts have no purchases but their returned lines still matter.
       if (parsed.items.isEmpty() && parsed.returns.isEmpty()) {
         if (parsed.isRefund) {
-          unreadRefunds++
+          unread += UnreadRefund(parsed.barcode, parsed.purchaseDate)
         } else {
           warnings += "Skipped a receipt from ${parsed.purchaseDate} with no purchasable items."
         }
@@ -80,7 +81,7 @@ object ReceiptJsonParser {
     }
     if (objects.isEmpty()) warnings += "No receipts were found in this JSON."
     if (skipped > 0) warnings += "Skipped $skipped gas station / car wash receipt(s)."
-    return ReceiptParseResult(receipts, warnings, skipped, unreadRefunds)
+    return ReceiptParseResult(receipts, warnings, skipped, unread.size, unread)
   }
 
   /** Finds receipt objects inside any of the supported wrappers. */
@@ -169,6 +170,8 @@ object ReceiptJsonParser {
       val rawQty = entry.dec("qty") ?: entry.dec("unit") ?: BigDecimal.ONE
       val hasUnitPrice = entry["unit_price_paid"].isPresent()
       val price = (if (hasUnitPrice) entry.dec("unit_price_paid") else entry.dec("amount")) ?: BigDecimal.ZERO
+      // A refund line without an amount (list data without details) is unread, never a $0 purchase.
+      if (refundDocument && price.signum() == 0) continue
       if (rawQty.signum() < 0 || price.signum() < 0 || (refundDocument && price.signum() > 0)) {
         val returnedQty = rawQty.abs().setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1)
         val lineCents = Money.toCents(price.abs())

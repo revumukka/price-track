@@ -70,7 +70,9 @@ var NEW = {
   'friend-no-azure': { azure: false, format: 'us-pad', siteSpan: 90, siteResponse: 'full', siteDetail: false, trigger: 'tab', data: 'shop' },
   'refunds': { azure: true, format: 'us-pad', acceptsHardcoded: true, refundVariant: 'accept', data: 'refunds' },
   /* 2.3.3 field report: list without itemArray, detail 400 for documentSubType (escaped error), Refund with a +$4.00 line. */
-  'detail400-refund': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailRejectsSubType: true, data: 'detail400' }
+  'detail400-refund': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailRejectsSubType: true, data: 'detail400' },
+  /* 2.3.5: every detail request of ours is rejected; the Orders page opens each receipt itself (UI fallback). */
+  'ui-detail': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailNeedsSite: true, ui: true, data: 'detail400' }
 };
 var CFG = NEW[SCENARIO] || null;
 
@@ -113,8 +115,31 @@ var SUBTYPE_FAULT = JSON.stringify({ context: { statusMessage: { statusCode: 'AP
 var ITEMID_FAULT = SUBTYPE_FAULT.replace('documentSubType', 'itemIdentifier').replace('WarehouseReceiptType', 'WarehouseReceiptItemType');
 var subtypeRejections = 0;
 var itemIdRejections = 0;
+/* --- the Orders page receipt list (UI fallback scenario) --- */
+var MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function wordDate(d) { return MONTH_NAMES[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+var uiClicks = [];
+var closeClicks = 0;
+function uiButton(label, barcode) {
+  return { innerText: label, getClientRects: function () { return [1]; }, getAttribute: function () { return null; },
+    click: function () { uiClicks.push(barcode); siteOpensReceipt(barcode); } };
+}
+function uiRow(text, button, list) {
+  var row = { innerText: text, parentElement: list, contains: function (b) { return b === button; } };
+  button.parentElement = row;
+  return row;
+}
+var UI_LIST = { innerText: '', parentElement: null, contains: function () { return true; } };
+var UI_JR = uiButton('View Receipt', JR.transactionBarcode);
+var UI_DECOY = uiButton('View Receipt', 'decoy');
+var UI_J1 = uiButton('View Receipt', J1.transactionBarcode);
+var UI_CLOSE = { innerText: 'Close', getClientRects: function () { return [1]; }, getAttribute: function (n) { return n === 'aria-label' ? 'Close' : null; },
+  click: function () { closeClicks++; } };
 var DATA = CFG && CFG.data === 'refunds' ? [RF1, PA1, AMB1, PA2, RF2, RF3] : CFG && CFG.data === 'detail400' ? [J1, JR] : [S1, S2, RF1, OLD1];
 var REFUND_ONLY = [RF4];
+uiRow('Refund ' + wordDate(JR._d) + ' INDIANAPOLIS -$4.00 View Receipt', UI_JR, UI_LIST);
+uiRow('Purchase ' + wordDate(JR._d) + ' INDIANAPOLIS $25.00 View Receipt', UI_DECOY, UI_LIST);
+uiRow('Purchase ' + usPad(J1._d) + ' INDIANAPOLIS $17.99 View Receipt', UI_J1, UI_LIST);
 function strip(r) { var o = {}; Object.keys(r).forEach(function (k) { if (k[0] !== '_') { o[k] = r[k]; } }); return o; }
 
 /* --- storage mocks --- */
@@ -175,6 +200,7 @@ window.document = {
           { innerText: ' Warehouse ', click: function () { tabClicks++; if (CFG.trigger === 'tab') { siteLoad(); } } }
         ];
       }
+      if (CFG.ui && sel.indexOf('button') >= 0) { return onOrdersPage ? [UI_JR, UI_DECOY, UI_J1, UI_CLOSE] : []; }
       return [{ href: 'https://www.costco.com/Warehouse', innerText: 'Warehouses' }, { href: ORDERS_HREF, innerText: 'Orders & Purchases' }];
     }
     return [{ href: 'https://www.costco.com/Warehouse' }, { href: 'https://www.costco.com/myaccount/#/app/abc/ordersandpurchases' }];
@@ -249,6 +275,8 @@ function strictServer(body, headers) {
     if (CFG.detailRejectsSubType && /documentSubType/.test(body.query)) { subtypeRejections++; return response(400, SUBTYPE_FAULT); }
     // The same escaped gateway format for another unknown field: pruning must read it and retry once.
     if (CFG.detailRejectsSubType && /itemIdentifier/.test(body.query)) { itemIdRejections++; return response(400, ITEMID_FAULT); }
+    // The site's own detail call carries tokens its page script just made; ours never do.
+    if (CFG.detailNeedsSite && !hget(headers, 'x-kpsdk-ct')) { return response(400, FAULT_TEXT); }
     var d = DETAILS[v.barcode];
     return response(200, { data: { receiptsWithCounts: { receipts: d ? [d] : [] } } });
   }
@@ -311,6 +339,17 @@ function siteLoad() {
     Object.keys(SITE_HEADERS).forEach(function (k) { x.setRequestHeader(k, SITE_HEADERS[k]); });
     x.send(JSON.stringify({ operationName: 'receiptsWithCounts', query: SITE_DETAIL_QUERY, variables: { barcode: S1.transactionBarcode, documentType: 'warehouse' } }));
   }
+  siteCalling = false;
+}
+/* The Orders page opens a receipt: its own detail request (with its own Kasada-style header). */
+function siteOpensReceipt(barcode) {
+  if (barcode === 'decoy') { return; }
+  siteCalling = true;
+  var headers = {};
+  Object.keys(SITE_HEADERS).forEach(function (k) { headers[k] = SITE_HEADERS[k]; });
+  headers['x-kpsdk-ct'] = 'site-made-token';
+  window.fetch(ENDPOINT, { method: 'POST', headers: headers,
+    body: JSON.stringify({ operationName: 'receiptsWithCounts', query: SITE_DETAIL_QUERY, variables: { barcode: barcode, documentType: 'warehouse' } }) });
   siteCalling = false;
 }
 /* Called by the runner when the importer asked to open Orders & Purchases. */
@@ -428,6 +467,20 @@ function newScenarioChecks(check, r) {
     return (c.query === SITE_LIST_QUERY || c.query === SITE_RANGE_QUERY) && !(c.variables && c.variables.documentSubType === 'refund');
   });
 
+  if (SCENARIO === 'ui-detail') {
+    var ujr = receipt(JR);
+    var uj1 = receipt(J1);
+    check(r.nav && r.diags[0] && r.diags[0].trail.some(function (t) { return t.s === 'navigate' && /details/.test(t.d || ''); }),
+      'attempt 1 should open the Orders page for receipt details');
+    check(ujr && line(ujr, 'JS JEAN') && line(ujr, 'JS JEAN').amount === 4.00, 'refund detail not read from the opened receipt');
+    check(uj1 && line(uj1, 'JS JEAN') && line(uj1, 'JS JEAN').amount === 17.99, 'sales detail not read from the opened receipt');
+    check(uiClicks.join(',') === [JR.transactionBarcode, J1.transactionBarcode].join(','), 'expected refund first, then the sale, never the decoy: ' + uiClicks.join(','));
+    check(closeClicks >= 2, 'receipt not closed after reading');
+    check(!importer.some(function (c) { return Object.keys(c.headers || {}).some(function (k) { return /^x-kpsdk/i.test(k); }); }), 'the importer sent a Kasada header');
+    check(r.diag.uiDetail && r.diag.uiDetail.filled === 2 && r.diag.uiDetail.stopped === null, 'ui detail diagnostics: ' + JSON.stringify(r.diag.uiDetail));
+    check(r.done && r.done.detailFailures === 0, 'detail failures: ' + (r.done && r.done.detailFailures));
+    return;
+  }
   if (SCENARIO === 'detail400-refund') {
     var jr = receipt(JR);
     var j1 = receipt(J1);

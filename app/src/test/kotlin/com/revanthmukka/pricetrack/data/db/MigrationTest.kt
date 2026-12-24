@@ -158,4 +158,39 @@ class MigrationTest {
       assertEquals("", c.getString(5))
     }
   }
+
+  @Test
+  fun v4_upgrade_adds_refund_tables_and_removes_zero_dollar_refund_lines() {
+    helper.createDatabase(name, 4).use { db ->
+      db.execSQL(
+        "INSERT INTO accounts (id, label, colorIndex, role, sortOrder, membershipNumber, lastSyncAt, lastSyncOk, lastSyncMessage, " +
+          "lastReminderAt, createdAt, store) VALUES (1, 'Me', 0, 'PRIMARY', 0, '', NULL, 1, '', NULL, 1764600000000, 'costco')",
+      )
+      // A refund receipt saved by 2.3.3 without amounts (its line became a $0 purchase), and a normal one.
+      for ((id, channel) in listOf(8 to "refund", 9 to "warehouse")) {
+        db.execSQL(
+          "INSERT INTO receipts (id, barcode, purchaseDate, warehouseName, warehouseNumber, channel, source, subtotalCents, totalCents, " +
+            "dedupKey, createdAt) VALUES ($id, '2100010000000261215000$id', '2026-12-15', '', '1001', '$channel', 'costco_sync', NULL, NULL, " +
+            "'bc:$id', 1764600000000)",
+        )
+        db.execSQL(
+          "INSERT INTO receipt_items (id, receiptId, itemNumber, description, qty, unitPriceCents, instantSavingsCents, netUnitCents, expiresOn) " +
+            "VALUES (${id}0, $id, '1234567', 'Item 1234567', 1, ${if (channel == "refund") 0 else 1299}, 0, ${if (channel == "refund") 0 else 1299}, '2027-01-14')",
+        )
+      }
+    }
+    val db = helper.runMigrationsAndValidate(name, 5, true, MIGRATION_4_5)
+    db.query("SELECT id FROM receipt_items ORDER BY id").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(90L, c.getLong(0))
+      assertTrue(!c.moveToNext())
+    }
+    db.query("SELECT COUNT(*) FROM receipts").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(2, c.getInt(0))
+    }
+    db.execSQL("INSERT INTO unread_refunds (accountId, barcode, refundDate, seenAt) VALUES (1, 'x', '2026-12-15', 0)")
+    db.execSQL("INSERT INTO applied_refunds (refundKey, appliedAt) VALUES ('costco:x#0', 0)")
+    db.query("SELECT claimCheckAck FROM adjustments").use { c -> assertTrue(!c.moveToFirst()) }
+  }
 }

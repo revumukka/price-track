@@ -50,6 +50,8 @@ data class AdjustmentRow(
   val resolvedReason: String = "",
   /** A refund for this item that needs the user to say Return or Price adjustment. */
   val reviewRefundCents: Long? = null,
+  /** The member has a refund receipt (on or after the purchase) whose lines couldn't be read. */
+  val possiblyClaimed: Boolean = false,
 )
 
 data class ReceiptSummary(

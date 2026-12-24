@@ -129,4 +129,12 @@ data class ReceiptParseResult(
   val skippedNonMerchandise: Int = 0,
   /** Refund receipts that came without any lines (their details couldn't be read). */
   val unreadRefunds: Int = 0,
+  /** Which refund receipts those were (barcode and date), for "Possibly claimed?". */
+  val unreadRefundList: List<UnreadRefund> = emptyList(),
+)
+
+/** A refund receipt whose lines couldn't be read. */
+data class UnreadRefund(
+  val barcode: String,
+  val date: LocalDate,
 )

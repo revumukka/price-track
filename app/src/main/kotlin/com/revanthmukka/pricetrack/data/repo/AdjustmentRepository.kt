@@ -21,7 +21,12 @@ data class DashboardSummary(
   val expiringSoonCount: Int,
   val upcomingCount: Int,
   val soonestExpiry: LocalDate?,
+  /** Excluded from the total until the user answers "Possibly claimed?". */
+  val possiblyClaimedCount: Int = 0,
 )
+
+/** Counts toward "Ready to claim": eligible and not waiting on "Possibly claimed?". */
+val AdjustmentRow.isReady: Boolean get() = status == AdjustmentStatus.ELIGIBLE && !possiblyClaimed
 
 fun AdjustmentRow.daysLeft(today: LocalDate): Long = ChronoUnit.DAYS.between(today, expiresOn)
 
@@ -56,6 +61,12 @@ class AdjustmentRepository
 
     suspend fun dismiss(id: Long) = resolve(id, AdjustmentStatus.DISMISSED, null)
 
+    /** "Not yet" on "Possibly claimed?": stop asking until a newer unread refund shows up. */
+    suspend fun notYetClaimed(row: AdjustmentRow) {
+      val latest = db.receiptDao().latestUnreadRefund(row.accountId) ?: return
+      dao.ackClaimCheck(row.receiptItemId, latest)
+    }
+
     private suspend fun resolve(
       id: Long,
       status: AdjustmentStatus,
@@ -89,13 +100,14 @@ class AdjustmentRepository
         today: LocalDate,
         expiringSoonDays: Int,
       ): DashboardSummary {
-        val eligible = rows.filter { it.status == AdjustmentStatus.ELIGIBLE }
+        val eligible = rows.filter { it.isReady }
         return DashboardSummary(
           readyCents = eligible.sumOf { it.totalSavingsCents },
           readyCount = eligible.size,
           expiringSoonCount = eligible.count { it.daysLeft(today) <= expiringSoonDays },
           upcomingCount = rows.count { it.status == AdjustmentStatus.UPCOMING },
           soonestExpiry = eligible.minOfOrNull { it.expiresOn },
+          possiblyClaimedCount = rows.count { it.status == AdjustmentStatus.ELIGIBLE && it.possiblyClaimed },
         )
       }
     }

@@ -788,6 +788,7 @@
   var seen = {};
   var total = 0;
   var detailFailures = 0;
+  var failedDetail = [];
   function receiptKey(r) {
     return r.transactionBarcode ? 'b:' + r.transactionBarcode
       : 'k:' + [r.transactionDateTime, r.transactionDate, r.warehouseNumber, r.registerNumber, r.transactionNumber, r.total].join('|');
@@ -813,6 +814,7 @@
           await sleep(250);
         } catch (de) {
           detailFailures++;
+          failedDetail.push(r);
           log('Detail failed for ' + r.transactionBarcode + ': ' + String(de.message || de).slice(0, 160));
         }
       }
@@ -821,6 +823,173 @@
     total += batch.length;
     if (batch.length) { post({ type: 'receipts', receipts: batch }); }
     return batch.length;
+  }
+
+  /* ---------- visible-page detail fallback ----------
+   * When Costco rejects our detail requests, the Orders page itself can still open a receipt: click its
+   * "View receipt" button so the site loads the detail with its own tokens, then read the captured
+   * response. One receipt at a time, spaced out, and it stops on any challenge or sign-in wall. */
+  var UI_DETAIL_MAX = 12;
+  var UI_WAIT_MS = 10000;
+  var UI_GAP_MS = 2000;
+  var UI_RECENT_DAYS = 35;
+  var CHALLENGE = /captcha|are you a robot|access denied|pardon our interruption|queue-it|you are now in line|unusual traffic|verify you are human|request unsuccessful/i;
+  var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  var RECEIPT_BUTTON = /^(view\s*(receipt|details|order details)|receipt\s*details|see\s*receipt)$/i;
+
+  function receiptDay(r) {
+    var m = /(\d{4})-(\d{2})-(\d{2})/.exec(String(r.transactionDate || r.transactionDateTime || ''));
+    if (m) { return new Date(+m[1], +m[2] - 1, +m[3]); }
+    var u = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(r.transactionDate || r.transactionDateTime || ''));
+    return u ? new Date(+u[3], +u[1] - 1, +u[2]) : null;
+  }
+  function uiEligible(r) {
+    if (!r || NON_MERCH.test([r.receiptType, r.documentType].join(' '))) { return false; }
+    if (isRefundDoc(r)) { return true; }
+    var d = receiptDay(r);
+    return !!d && daysBetween(d, new Date()) <= UI_RECENT_DAYS;
+  }
+  function onOrdersPage() { return /ordersandpurchases/i.test(String(location.href || '') + String(location.hash || '')); }
+  function textOf(el) { return String((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim(); }
+  function attr(el, name) { try { return String((el.getAttribute && el.getAttribute(name)) || ''); } catch (e) { return ''; } }
+  function visible(el) {
+    try { if (el.getClientRects && el.getClientRects().length === 0) { return false; } } catch (e) { /* assume visible */ }
+    return true;
+  }
+  function datesIn(text) {
+    var out = [];
+    var m;
+    var us = /\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g;
+    while ((m = us.exec(text))) { var y = +m[3]; if (y < 100) { y += 2000; } out.push(new Date(y, +m[1] - 1, +m[2]).getTime()); }
+    var words = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/gi;
+    while ((m = words.exec(text))) { out.push(new Date(+m[3], MONTHS.indexOf(m[1].toLowerCase()), +m[2]).getTime()); }
+    return out;
+  }
+  function centsIn(text) {
+    var out = [];
+    var m;
+    var re = /\$\s?\(?-?([\d,]+\.\d{2})/g;
+    while ((m = re.exec(text))) { out.push(Math.round(parseFloat(m[1].replace(/,/g, '')) * 100)); }
+    return out;
+  }
+  function receiptButtons() {
+    var els = document.querySelectorAll ? document.querySelectorAll('button, a, [role="button"]') : [];
+    var out = [];
+    for (var i = 0; i < els.length; i++) {
+      var ok = RECEIPT_BUTTON.test(textOf(els[i])) || /view\s*receipt/i.test(attr(els[i], 'aria-label'));
+      if (ok && typeof els[i].click === 'function' && visible(els[i])) { out.push(els[i]); }
+    }
+    return out;
+  }
+  /* The closest container with a date and an amount; null when it already holds another receipt's button. */
+  function rowOf(button, all) {
+    var el = button.parentElement;
+    for (var depth = 0; el && depth < 8; depth++, el = el.parentElement) {
+      var t = textOf(el);
+      if (datesIn(t).length && centsIn(t).length) {
+        var others = all.filter(function (b) { return b !== button && typeof el.contains === 'function' && el.contains(b); });
+        return others.length ? null : t;
+      }
+    }
+    return null;
+  }
+  function findReceiptButton(r) {
+    var day = receiptDay(r);
+    if (!day) { return { reason: 'no-date' }; }
+    var cents = Math.round(Math.abs(Number(r.total) || 0) * 100);
+    var all = receiptButtons();
+    if (!all.length) { return { reason: 'no-buttons' }; }
+    var best = [];
+    var bestScore = 0;
+    all.forEach(function (b) {
+      var text = rowOf(b, all);
+      if (!text || datesIn(text).indexOf(day.getTime()) < 0) { return; }
+      var score = 1;
+      if (cents && centsIn(text).indexOf(cents) >= 0) { score += 2; }
+      if (r.warehouseName && text.toUpperCase().indexOf(String(r.warehouseName).toUpperCase()) >= 0) { score += 1; }
+      if (isRefundDoc(r) === /refund|return/i.test(text)) { score += 1; }
+      if (score > bestScore) { bestScore = score; best = [b]; } else if (score === bestScore) { best.push(b); }
+    });
+    if (!best.length) { return { reason: 'not-listed' }; }
+    if (best.length > 1) { return { reason: 'ambiguous' }; }
+    return { button: best[0] };
+  }
+  function capturedDetailFor(r, since) {
+    var resps = capResponses().filter(function (x) { return (x.at || 0) >= since; });
+    for (var i = resps.length - 1; i >= 0; i--) {
+      var list = findReceipts(resps[i].json) || [];
+      var withLines = list.filter(function (x) { return x && Array.isArray(x.itemArray) && x.itemArray.length && !needsDetail(x); });
+      var hit = withLines.filter(function (x) { return x.transactionBarcode === r.transactionBarcode; })[0];
+      if (hit) { return hit; }
+      if (withLines.length === 1 && !withLines[0].transactionBarcode) { return withLines[0]; }
+    }
+    return null;
+  }
+  function closeReceipt() {
+    try {
+      var els = document.querySelectorAll ? document.querySelectorAll('button, [role="button"], a') : [];
+      for (var i = els.length - 1; i >= 0; i--) {
+        var ok = /^close\b/i.test(attr(els[i], 'aria-label')) || /^(close|\u00d7|\u2715|done)$/i.test(textOf(els[i]));
+        if (ok && visible(els[i]) && typeof els[i].click === 'function') { els[i].click(); return true; }
+      }
+      if (typeof KeyboardEvent === 'function' && document.dispatchEvent) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+  function challenged() {
+    if (signedOutCues().length) { return true; }
+    try {
+      var text = String((document.body && document.body.innerText) || '').slice(0, 4000);
+      return CHALLENGE.test(document.title || '') || CHALLENGE.test(text);
+    } catch (e) { return false; }
+  }
+  async function uiDetails() {
+    var todo = failedDetail.filter(uiEligible).sort(function (a, b) {
+      var ra = isRefundDoc(a) ? 1 : 0;
+      var rb = isRefundDoc(b) ? 1 : 0;
+      if (ra !== rb) { return rb - ra; }
+      return ((receiptDay(b) || 0) - (receiptDay(a) || 0));
+    }).slice(0, UI_DETAIL_MAX);
+    if (!todo.length) { return; }
+    var ui = diag.uiDetail = { tried: todo.length, clicked: 0, filled: 0, notListed: 0, ambiguous: 0, noResponse: 0, stopped: null };
+    if (!onOrdersPage()) { ui.stopped = 'not-orders-page'; trail('ui-detail', 'skip', 'not on the Orders page'); return; }
+    if (!receiptButtons().length && clickWarehouseTab()) { await sleep(2500); }
+    var filled = [];
+    for (var i = 0; i < todo.length; i++) {
+      if (challenged()) {
+        ui.stopped = 'challenge';
+        post({ type: 'progress', message: 'Costco needs you to continue.' });
+        break;
+      }
+      var r = todo[i];
+      post({ type: 'progress', message: 'Opening receipt ' + (i + 1) + ' of ' + todo.length + '…', step: i + 1, steps: todo.length });
+      var found = findReceiptButton(r);
+      if (!found.button) {
+        if (found.reason === 'ambiguous') { ui.ambiguous++; } else { ui.notListed++; }
+        continue;
+      }
+      var before = String(location.href || '');
+      var since = Date.now();
+      try { if (typeof found.button.scrollIntoView === 'function') { found.button.scrollIntoView({ block: 'center' }); } } catch (e) { /* ignore */ }
+      found.button.click();
+      ui.clicked++;
+      var detail = null;
+      for (var waited = 0; waited < UI_WAIT_MS && !detail; waited += 500) {
+        await sleep(500);
+        detail = capturedDetailFor(r, since);
+        if (!detail && challenged()) { break; }
+      }
+      if (detail) { filled.push(mergeDetail(r, detail)); ui.filled++; } else { ui.noResponse++; }
+      closeReceipt();
+      if (String(location.href || '') !== before && window.history && typeof window.history.back === 'function') { window.history.back(); }
+      await sleep(UI_GAP_MS);
+    }
+    trail('ui-detail', ui.filled ? 'ok' : (ui.stopped || 'none'), ui.filled + ' of ' + todo.length);
+    // Re-posted with lines; the app keeps the copy with the most lines per barcode.
+    if (filled.length) { post({ type: 'receipts', receipts: filled }); }
+    detailFailures = Math.max(0, detailFailures - filled.length);
   }
 
   /* ---------- strategies ---------- */
@@ -1121,7 +1290,16 @@
         }
       }
       if (!used) { throw new Error(finalError(storage)); }
+      var uiTodo = failedDetail.filter(uiEligible).length;
+      if (uiTodo && ATTEMPT < 2 && !onOrdersPage()) {
+        // Details were rejected: open Orders & Purchases so the site can load each receipt itself.
+        trail('navigate', 'requested', 'receipt details');
+        post({ type: 'navigate', url: ordersLink() || DEFAULT_ORDERS_URL });
+        sendDiag();
+        return;
+      }
       await extraLists();
+      if (uiTodo) { await uiDetails(); }
       sendDiag();
       post({ type: 'done', count: total, mode: used, strategy: used, detailFailures: detailFailures });
     } catch (e) {

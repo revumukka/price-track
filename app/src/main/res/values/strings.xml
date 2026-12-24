@@ -559,4 +559,12 @@
     <string name="sync_to_check">Sync to check</string>
     <string name="not_claimed_today">Not claimed as of today</string>
     <string name="not_claimed_as_of">Not claimed as of %1$s</string>
+    <string name="possibly_claimed">Possibly claimed?</string>
+    <string name="possibly_claimed_body">A refund receipt couldn\'t be read.</string>
+    <string name="action_yes_claimed">Yes, claimed</string>
+    <string name="action_not_yet">Not yet</string>
+    <plurals name="possibly_claimed_count">
+        <item quantity="one">%d possibly claimed</item>
+        <item quantity="other">%d possibly claimed</item>
+    </plurals>
 </resources>

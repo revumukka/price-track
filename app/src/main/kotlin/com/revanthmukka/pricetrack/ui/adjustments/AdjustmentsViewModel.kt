@@ -12,6 +12,7 @@ import com.revanthmukka.pricetrack.data.repo.PriceCheckService
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
 import com.revanthmukka.pricetrack.data.repo.ReturnsRepository
 import com.revanthmukka.pricetrack.data.repo.StoreRepository
+import com.revanthmukka.pricetrack.data.repo.isReady
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.data.settings.SyncStatus
 import com.revanthmukka.pricetrack.domain.Money
@@ -122,7 +123,7 @@ class AdjustmentsViewModel
           allRows
             .filter { filter == null || it.accountId == filter }
             .filter { storeSel == null || it.store == storeSel }
-        val eligible = allRows.filter { it.status == com.revanthmukka.pricetrack.domain.AdjustmentStatus.ELIGIBLE }
+        val eligible = allRows.filter { it.isReady }
         AdjustmentsUiState(
           loading = false,
           rows = rows,
@@ -157,6 +158,14 @@ class AdjustmentsViewModel
         adjustments.markAdjusted(row.id, refundCents)
         events.send(AdjustmentsEvent.Resolved(row.id, "Marked adjusted: ${Money.format(refundCents)} back"))
       }
+    }
+
+    /** "Yes, claimed" on "Possibly claimed?": moves it to History with the estimated refund (Undo restores). */
+    fun confirmClaimed(row: AdjustmentRow) = markAdjusted(row, row.totalSavingsCents)
+
+    /** "Not yet": back to Ready to claim. */
+    fun notYetClaimed(row: AdjustmentRow) {
+      viewModelScope.launch { adjustments.notYetClaimed(row) }
     }
 
     fun dismiss(row: AdjustmentRow) {

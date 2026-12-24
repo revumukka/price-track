@@ -241,6 +241,11 @@ fun AdjustmentsScreen(
           onAddMembers = onAddMembers,
           onReviewRefund = { reviewing = it.id },
           onSyncMember = onSyncMember,
+          onConfirmClaimed = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.confirmClaimed(it)
+          },
+          onNotYet = viewModel::notYetClaimed,
         )
       }
     }
@@ -294,8 +299,22 @@ internal fun AdjustmentsBody(
   onAddMembers: () -> Unit = {},
   onReviewRefund: (AdjustmentRow) -> Unit = {},
   onSyncMember: (Long) -> Unit = {},
+  onConfirmClaimed: (AdjustmentRow) -> Unit = {},
+  onNotYet: (AdjustmentRow) -> Unit = {},
 ) {
-  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase, onMarkReturned, onAddMembers, onReviewRefund, onSyncMember)
+  val extra =
+    GridExtras(
+      onStoreFilter,
+      onOpenCheckQueue,
+      onHowToClaim,
+      onAddPurchase,
+      onMarkReturned,
+      onAddMembers,
+      onReviewRefund,
+      onSyncMember,
+      onConfirmClaimed,
+      onNotYet,
+    )
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     tabletop ->
@@ -403,6 +422,8 @@ internal fun AdjustmentGrid(
               null
             },
           onSyncToCheck = { extra.onSyncMember(row.accountId) },
+          onConfirmClaimed = { extra.onConfirmClaimed(row) },
+          onNotYet = { extra.onNotYet(row) },
         )
       }
     }
@@ -454,7 +475,7 @@ fun SummaryCard(
           }
         }
       }
-      if (summary.expiringSoonCount > 0 || summary.upcomingCount > 0) {
+      if (summary.expiringSoonCount > 0 || summary.upcomingCount > 0 || summary.possiblyClaimedCount > 0) {
         Spacer(Modifier.height(Spacing.md))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
           if (summary.expiringSoonCount > 0) {
@@ -470,6 +491,14 @@ fun SummaryCard(
               text = pluralStringResource(R.plurals.upcoming, summary.upcomingCount, summary.upcomingCount),
               container = MaterialTheme.colorScheme.surface,
               content = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+          if (summary.possiblyClaimedCount > 0) {
+            Pill(
+              text = pluralStringResource(R.plurals.possibly_claimed_count, summary.possiblyClaimedCount, summary.possiblyClaimedCount),
+              container = MaterialTheme.colorScheme.surface,
+              content = MaterialTheme.colorScheme.onSurface,
+              icon = Icons.Outlined.Info,
             )
           }
         }
@@ -496,8 +525,12 @@ fun AdjustmentCard(
   onReviewRefund: () -> Unit = {},
   receiptSync: ReceiptSync? = null,
   onSyncToCheck: () -> Unit = {},
+  onConfirmClaimed: () -> Unit = {},
+  onNotYet: () -> Unit = {},
 ) {
   val rebuy = policy?.kind == AdjustmentKind.RETURN_AND_REBUY
+  // A refund receipt we couldn't read may be this claim: ask instead of counting it as ready.
+  val askClaimed = row.possiblyClaimed && row.status == AdjustmentStatus.ELIGIBLE
   val daysLeft = row.daysLeft(today)
   val urgent = row.status == AdjustmentStatus.ELIGIBLE && daysLeft <= expiringSoonDays
   val adjustLabel = stringResource(R.string.action_mark_adjusted)
@@ -700,6 +733,14 @@ fun AdjustmentCard(
         row.quantityLimit?.let {
           Pill(stringResource(R.string.limit_n, it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         }
+        if (askClaimed) {
+          Pill(
+            stringResource(R.string.possibly_claimed),
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            icon = Icons.Outlined.Info,
+          )
+        }
         if (row.reviewRefundCents != null) {
           AssistChip(
             onClick = onReviewRefund,
@@ -733,8 +774,15 @@ fun AdjustmentCard(
             Text(stringResource(R.string.action_view_coupon), maxLines = 1)
           }
         }
-        TextButton(onClick = onDismiss) { Text(dismissLabel, maxLines = 1) }
-        if (receiptSync != null && !receiptSync.fresh && !rebuy) {
+        if (askClaimed) {
+          TextButton(onClick = onNotYet) { Text(stringResource(R.string.action_not_yet), maxLines = 1) }
+          FilledTonalButton(onClick = onConfirmClaimed) { Text(stringResource(R.string.action_yes_claimed), maxLines = 1) }
+        } else {
+          TextButton(onClick = onDismiss) { Text(dismissLabel, maxLines = 1) }
+        }
+        if (askClaimed) {
+          // Answered above.
+        } else if (receiptSync != null && !receiptSync.fresh && !rebuy) {
           // Receipts are old: syncing is the way to know whether it was already claimed.
           TextButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) { Text(adjustLabel, maxLines = 1) }
           FilledTonalButton(onClick = onSyncToCheck) { Text(stringResource(R.string.sync_to_check), maxLines = 1) }
@@ -744,7 +792,14 @@ fun AdjustmentCard(
           }
         }
       }
-      if (receiptSync?.fresh == true && receiptSync.syncedOn != null) {
+      if (askClaimed) {
+        Text(
+          stringResource(R.string.possibly_claimed_body),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.align(Alignment.End),
+        )
+      } else if (receiptSync?.fresh == true && receiptSync.syncedOn != null) {
         Text(
           if (receiptSync.syncedOn == today) {
             stringResource(R.string.not_claimed_today)
@@ -816,6 +871,8 @@ data class GridExtras(
   val onAddMembers: () -> Unit = {},
   val onReviewRefund: (AdjustmentRow) -> Unit = {},
   val onSyncMember: (Long) -> Unit = {},
+  val onConfirmClaimed: (AdjustmentRow) -> Unit = {},
+  val onNotYet: (AdjustmentRow) -> Unit = {},
 )
 
 /** A Costco member's receipt sync, for "Not claimed as of today" and "Sync to check". */

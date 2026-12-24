@@ -13,6 +13,34 @@ import java.time.Instant
 
 @Dao
 interface ReceiptDao {
+  @Query("DELETE FROM unread_refunds WHERE accountId = :accountId")
+  suspend fun clearUnreadRefunds(accountId: Long)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertUnreadRefunds(rows: List<UnreadRefundEntity>)
+
+  @Query("SELECT MAX(refundDate) FROM unread_refunds WHERE accountId = :accountId")
+  suspend fun latestUnreadRefund(accountId: Long): java.time.LocalDate?
+
+  @Query("SELECT barcode FROM receipts WHERE barcode IN (:barcodes)")
+  suspend fun existingBarcodes(barcodes: List<String>): List<String>
+
+  @Query("SELECT refundKey FROM applied_refunds WHERE refundKey IN (:keys)")
+  suspend fun appliedRefundKeys(keys: List<String>): List<String>
+
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun insertAppliedRefunds(rows: List<AppliedRefundEntity>)
+
+  /** Items already touched by a refund receipt (before the ledger existed). */
+  @Query("SELECT COUNT(*) FROM receipt_items WHERE returnSource = :origin OR reviewRefundSource = :origin OR claimSource = :detected")
+  suspend fun refundOriginUses(
+    origin: String,
+    detected: String,
+  ): Int
+
+  @Update
+  suspend fun updateItem(item: ReceiptItemEntity)
+
   @Query(
     """
     SELECT r.id, r.barcode, r.purchaseDate, r.warehouseName, r.warehouseNumber, r.source,
@@ -318,7 +346,12 @@ interface AdjustmentDao {
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
-           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents
+           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents,
+           EXISTS (
+             SELECT 1 FROM unread_refunds u
+             WHERE u.accountId = r.accountId AND r.store = 'costco' AND u.refundDate >= r.purchaseDate
+               AND (a.claimCheckAck IS NULL OR u.refundDate > a.claimCheckAck)
+           ) AS possiblyClaimed
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
@@ -336,7 +369,7 @@ interface AdjustmentDao {
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
-           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents
+           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents, 0 AS possiblyClaimed
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
@@ -349,6 +382,13 @@ interface AdjustmentDao {
 
   @Query("SELECT COALESCE(SUM(actualRefundCents), 0) FROM adjustments WHERE status = 'ADJUSTED'")
   fun observeLifetimeSaved(): Flow<Long>
+
+  /** "Not yet": every suggestion for the item stops asking about refunds up to [date]. */
+  @Query("UPDATE adjustments SET claimCheckAck = :date WHERE receiptItemId = :itemId")
+  suspend fun ackClaimCheck(
+    itemId: Long,
+    date: java.time.LocalDate,
+  )
 
   @Query(
     "UPDATE adjustments SET status = 'DISMISSED', resolvedReason = 'returned', resolvedAt = :at, updatedAt = :at " +
