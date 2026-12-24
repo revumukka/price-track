@@ -73,7 +73,7 @@ for (name, attempt, installCapture, follow) in scenarios {
 // "Get prices from Costco.com": capture + the price reader on mocked search/product pages.
 let pricesHarness = try String(contentsOf: root.appendingPathComponent("prices_harness.js"), encoding: .utf8)
 let pricesTemplate = try String(contentsOf: assets.appendingPathComponent("costco_prices.js"), encoding: .utf8)
-for name in ["prices-api", "prices-page", "prices-challenge", "prices-notfound"] {
+for name in ["prices-api", "prices-page", "prices-challenge", "prices-notfound", "prices-warehouse"] {
   let ctx = JSContext()!
   var failed = false
   ctx.exceptionHandler = { _, value in

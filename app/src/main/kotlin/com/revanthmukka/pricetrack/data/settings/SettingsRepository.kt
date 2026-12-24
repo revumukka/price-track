@@ -84,6 +84,7 @@ class SettingsRepository
       val lastReceiptSyncMessage = stringPreferencesKey("last_receipt_sync_message")
       val lastExpiringNotice = stringPreferencesKey("last_expiring_notice")
       val lastReceiptReminder = stringPreferencesKey("last_receipt_reminder")
+      val costcoPricesPausedUntil = longPreferencesKey("costco_prices_paused_until")
     }
 
     private fun Preferences.toSettings(): AppSettings {
@@ -238,5 +239,13 @@ class SettingsRepository
 
     suspend fun markReceiptReminder(key: String) {
       context.dataStore.edit { it[Keys.lastReceiptReminder] = key }
+    }
+
+    /** Automatic costco.com price lookups are paused until this time (a challenge or sign-in wall showed up). */
+    val costcoPricesPausedUntil: Flow<Instant?> =
+      context.dataStore.data.map { p -> p[Keys.costcoPricesPausedUntil]?.let(Instant::ofEpochMilli) }
+
+    suspend fun setCostcoPricesPausedUntil(until: Instant?) {
+      context.dataStore.edit { if (until != null) it[Keys.costcoPricesPausedUntil] = until.toEpochMilli() else it.remove(Keys.costcoPricesPausedUntil) }
     }
   }

@@ -121,10 +121,15 @@ Barcodes are drawn on the phone with ZXing; nothing is sent anywhere.
   coupon shows its "YOUR COST" price, the Deals tab shows the final price after the discount ("Final
   $29.99, Reg $34.99, $5 off"). Otherwise it uses a shelf price you add (tap **Add price**) or what you
   paid for that item. Pages read before 2.3.1 are read again once so older deals get their prices.
-- **Costco.com prices**: tap **Get Costco.com prices** on Deals (or **Find on Costco.com** on a deal).
-  Price Track opens costco.com search in a visible page, reads the price the site shows for that exact
-  item number, and stops if Costco asks you to continue (a check or sign-in). At most 40 items per run,
-  a few seconds apart, each refreshed at most weekly. Warehouse prices can differ from online prices.
+- **Costco.com prices**: automatic while the app is open. When Costco deals have no price (or their
+  price is a week old), Price Track opens costco.com search in a hidden page of its own browser (the
+  site's own pages and scripts, the same session as your Costco sign-in) and reads the price the site
+  shows for that exact item number: at most 10 items per visit, 2.5 seconds apart, each checked at most
+  weekly (not found too). It never runs in the background and never calls Costco's APIs itself. When the
+  site's own product data has a warehouse price, it shows "Warehouse $Z" instead of "Costco.com $Z". If
+  Costco shows a check, queue or sign-in, it stops and pauses for a day; Deals shows "Costco.com prices
+  paused. Tap to continue" to continue in a visible page. **Refresh Costco.com prices** (Deals menu)
+  retries items still without a price.
 - **Sam's Club Instant Savings**: the official book sits behind a bot challenge, so Price Track never
   fetches it. Open it from the Deals tab (book icon), take screenshots of the pages or copy the list,
   and share or paste them into Price Track. Offers, item numbers, "Item numbers vary" offers (matched

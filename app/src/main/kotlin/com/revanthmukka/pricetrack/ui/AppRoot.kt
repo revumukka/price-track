@@ -118,7 +118,10 @@ object OpenTargets {
   val subtitle: String = "",
 )
 
-/** "Get prices from Costco.com": [dealIds] comma-separated, empty = every Costco deal missing a price. */
+/**
+ * The visible Costco.com prices page (after a challenge paused the automatic lookups, the user
+ * continues here): [dealIds] comma-separated, empty = every Costco deal missing a price.
+ */
 @Serializable data class CostcoPricesRoute(
   val dealIds: String = "",
 )
@@ -294,6 +297,10 @@ fun AppRoot(instanceId: String = "") {
     }
   }
 
+  // Costco.com prices, looked up in a hidden page while the app is open (never on a visible Costco page).
+  val onCostcoPage = destination?.hasRoute(CostcoSyncRoute::class) == true || destination?.hasRoute(CostcoPricesRoute::class) == true
+  com.revanthmukka.pricetrack.ui.prices.AutoCostcoPricesHost(suppressed = onCostcoPage)
+
   AppNavigationShell(
     selected = selected,
     showNavigation = selected != null || destination == null,
@@ -337,7 +344,7 @@ fun AppRoot(instanceId: String = "") {
         DealsScreen(
           snackbar = snackbar,
           onAddSavingsBook = { navController.navigate(SavingsBookRoute()) },
-          onGetCostcoPrices = { ids -> navController.navigate(CostcoPricesRoute(ids.joinToString(","))) },
+          onContinueCostcoPrices = { navController.navigate(CostcoPricesRoute()) },
         )
       }
       composable<CostcoPricesRoute> { com.revanthmukka.pricetrack.ui.prices.CostcoPricesScreen(onBack = { navController.popBackStack() }) }

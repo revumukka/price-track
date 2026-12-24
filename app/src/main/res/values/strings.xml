@@ -538,13 +538,14 @@
         <item quantity="one">%d not on costco.com</item>
         <item quantity="other">%d not on costco.com</item>
     </plurals>
-    <string name="get_costco_prices">Get Costco.com prices</string>
-    <string name="find_on_costco">Find on Costco.com</string>
-    <string name="online_final">Final %1$s (costco.com)</string>
-    <string name="online_detail">Online %1$s, %2$s off</string>
-    <string name="warehouse_may_differ">Warehouse price may differ.</string>
-    <string name="not_on_costco">Not on costco.com</string>
     <string name="add_price_hint">Type the shelf price if Costco.com doesn\'t have it.</string>
+
+    <!-- 2.3.5: automatic costco.com prices -->
+    <string name="getting_price">Getting price…</string>
+    <string name="costco_com_price_off">Costco.com %1$s, %2$s off</string>
+    <string name="warehouse_price_off">Warehouse %1$s, %2$s off</string>
+    <string name="prices_paused">Costco.com prices paused. Tap to continue</string>
+    <string name="refresh_costco_prices">Refresh Costco.com prices</string>
 
     <!-- 2.3.3 -->
     <string name="receipts_never_synced">Receipts never synced</string>
