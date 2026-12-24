@@ -104,6 +104,11 @@ without lines get them on the next sync; each refund line is applied only once.
 
 ## Cards and barcodes
 
+- **One visit per warehouse**: Adjustments are grouped by warehouse ("S Indianapolis #1227: 3 items,
+  $18.00"). **Counter checklist** lists the member cards and receipt barcodes to bring, each item with
+  paid vs now, and the total to ask for. Costco.com orders get **Claim online** (form or chat) instead.
+- **What Price Track can't see**: manager markdowns (.97), apparel sizes and colors, and some bulky or
+  delivered items.
 - **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
   number in large text, for the register. Swipe between members. Open it from the card icon on Home,
   Settings, Members, the launcher shortcut **Show my card**, or the Quick Settings tile. The screen goes
