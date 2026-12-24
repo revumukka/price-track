@@ -351,7 +351,7 @@ interface AdjustmentDao {
              SELECT 1 FROM unread_refunds u
              WHERE u.accountId = r.accountId AND r.store = 'costco' AND u.refundDate >= r.purchaseDate
                AND (a.claimCheckAck IS NULL OR u.refundDate > a.claimCheckAck)
-           ) AS possiblyClaimed
+           ) AS possiblyClaimed, r.barcode AS receiptBarcode, r.channel AS receiptChannel
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
@@ -369,7 +369,8 @@ interface AdjustmentDao {
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
-           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents, 0 AS possiblyClaimed
+           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents, 0 AS possiblyClaimed,
+           r.barcode AS receiptBarcode, r.channel AS receiptChannel
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId

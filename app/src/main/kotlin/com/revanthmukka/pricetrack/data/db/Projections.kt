@@ -52,6 +52,10 @@ data class AdjustmentRow(
   val reviewRefundCents: Long? = null,
   /** The member has a refund receipt (on or after the purchase) whose lines couldn't be read. */
   val possiblyClaimed: Boolean = false,
+  /** The receipt's own barcode (or order number), for the counter checklist. */
+  val receiptBarcode: String = "",
+  /** warehouse, online, refund or a store channel. */
+  val receiptChannel: String = "",
 )
 
 data class ReceiptSummary(

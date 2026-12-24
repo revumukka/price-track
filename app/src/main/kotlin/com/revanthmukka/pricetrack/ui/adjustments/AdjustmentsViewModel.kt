@@ -16,6 +16,9 @@ import com.revanthmukka.pricetrack.data.repo.isReady
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.data.settings.SyncStatus
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.claims.ClaimGroup
+import com.revanthmukka.pricetrack.domain.claims.ClaimGrouping
+import com.revanthmukka.pricetrack.domain.claims.ClaimInfo
 import com.revanthmukka.pricetrack.domain.store.StorePolicy
 import com.revanthmukka.pricetrack.work.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,6 +56,8 @@ data class AdjustmentsUiState(
   val storeFilter: String? = null,
   /** Items a store wouldn't let Price Track check automatically ("tap to check" queue). */
   val needsCheck: Int = 0,
+  /** [rows] as one-visit groups (warehouse, Costco.com, other store). */
+  val groups: List<ClaimGroup<AdjustmentRow>> = AdjustmentsViewModel.groupsOf(rows),
 ) {
   val accountsById: Map<Long, AccountEntity> get() = accounts.associateBy { it.id }
   val multipleAccounts: Boolean get() = accounts.size > 1
@@ -62,6 +67,11 @@ sealed interface AdjustmentsEvent {
   data class Resolved(
     val id: Long,
     val message: String,
+  ) : AdjustmentsEvent
+
+  /** Several suggestions claimed at once from a checklist: one Undo restores them all. */
+  data class ResolvedMany(
+    val ids: List<Long>,
   ) : AdjustmentsEvent
 
   /** The item went back to the store: offer to undo. */
@@ -168,6 +178,19 @@ class AdjustmentsViewModel
       viewModelScope.launch { adjustments.notYetClaimed(row) }
     }
 
+    /** "Mark checked as claimed" from a counter checklist, each at its estimated saving. */
+    fun markClaimedMany(rows: List<AdjustmentRow>) {
+      if (rows.isEmpty()) return
+      viewModelScope.launch {
+        rows.forEach { adjustments.markAdjusted(it.id, it.totalSavingsCents) }
+        events.send(AdjustmentsEvent.ResolvedMany(rows.map { it.id }))
+      }
+    }
+
+    fun undoMany(ids: List<Long>) {
+      viewModelScope.launch { ids.forEach { adjustments.reopen(it) } }
+    }
+
     fun dismiss(row: AdjustmentRow) {
       viewModelScope.launch {
         adjustments.dismiss(row.id)
@@ -207,9 +230,14 @@ class AdjustmentsViewModel
       viewModelScope.launch { adjustments.reopen(id) }
     }
 
-    private companion object {
-      const val KEY_ACCOUNT = "account_filter"
-      const val KEY_STORE = "store_filter"
-      const val ALL = -1L
+    companion object {
+      fun groupsOf(rows: List<AdjustmentRow>): List<ClaimGroup<AdjustmentRow>> =
+        ClaimGrouping.group(rows) {
+          ClaimInfo(it.store, it.receiptChannel, it.warehouseName, it.warehouseNumber, it.expiresOn, it.totalSavingsCents, it.accountId, it.isReady)
+        }
+
+      private const val KEY_ACCOUNT = "account_filter"
+      private const val KEY_STORE = "store_filter"
+      private const val ALL = -1L
     }
   }

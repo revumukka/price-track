@@ -317,6 +317,8 @@ fun AppRoot(instanceId: String = "") {
           onShowCard = { navController.navigate(MemberCardRoute()) },
           onAddMembers = { wizard = wizardTargetForAdd(accounts) },
           onSyncMember = { id -> navController.navigate(CostcoSyncRoute(accountId = id)) },
+          onShowMemberCard = { navController.navigate(MemberCardRoute(accountId = it)) },
+          onShowBarcode = { value, title, subtitle -> navController.navigate(BarcodeRoute(value, title, subtitle)) },
           topBanner = {
             val release = update.release
             if (update.showBanner && release != null) {

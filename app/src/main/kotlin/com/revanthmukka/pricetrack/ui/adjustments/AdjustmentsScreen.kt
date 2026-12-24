@@ -147,9 +147,12 @@ fun AdjustmentsScreen(
   onAddMembers: () -> Unit = {},
   topBanner: @Composable () -> Unit = {},
   onSyncMember: (Long) -> Unit = {},
+  onShowMemberCard: (Long) -> Unit = {},
+  onShowBarcode: (value: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   viewModel: AdjustmentsViewModel = hiltViewModel(),
 ) {
   var howToClaim by rememberSaveable { mutableStateOf<String?>(null) }
+  var checklist by rememberSaveable { mutableStateOf<String?>(null) }
   val state by viewModel.state.collectAsStateWithLifecycle()
   val scope = rememberCoroutineScope()
   val haptics = LocalHapticFeedback.current
@@ -160,6 +163,7 @@ fun AdjustmentsScreen(
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val undoLabel = stringResource(R.string.action_undo)
   val returnedMessage = stringResource(R.string.marked_returned)
+  val resources = androidx.compose.ui.platform.LocalResources.current
 
   val shortcuts = LocalShortcuts.current
   LaunchedEffect(shortcuts) { shortcuts.events.collect { if (it == Shortcut.REFRESH) viewModel.refresh() } }
@@ -170,6 +174,15 @@ fun AdjustmentsScreen(
         is AdjustmentsEvent.Resolved -> {
           val result = snackbar.showSnackbar(event.message, actionLabel = undoLabel, duration = SnackbarDuration.Long)
           if (result == SnackbarResult.ActionPerformed) viewModel.undo(event.id)
+        }
+        is AdjustmentsEvent.ResolvedMany -> {
+          val result =
+            snackbar.showSnackbar(
+              resources.getQuantityString(R.plurals.moved_to_history, event.ids.size, event.ids.size),
+              actionLabel = undoLabel,
+              duration = SnackbarDuration.Long,
+            )
+          if (result == SnackbarResult.ActionPerformed) viewModel.undoMany(event.ids)
         }
         is AdjustmentsEvent.Returned -> {
           val result = snackbar.showSnackbar(returnedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Long)
@@ -246,6 +259,7 @@ fun AdjustmentsScreen(
             viewModel.confirmClaimed(it)
           },
           onNotYet = viewModel::notYetClaimed,
+          onOpenGroup = { checklist = it },
         )
       }
     }
@@ -254,6 +268,22 @@ fun AdjustmentsScreen(
     state.stores[store]?.let { policy -> HowToClaimSheet(policy, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onDismiss = { howToClaim = null }) }
   }
 
+  state.groups.firstOrNull { it.key == checklist }?.let { group ->
+    ClaimChecklistSheet(
+      group = group,
+      accountsById = state.accountsById,
+      onShowCard = onShowMemberCard,
+      onShowBarcode = onShowBarcode,
+      onCopy = onCopy,
+      onOpenUrl = { runCatching { uriHandler.openUri(it) } },
+      onMarkClaimed = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        checklist = null
+        viewModel.markClaimedMany(it)
+      },
+      onDismiss = { checklist = null },
+    )
+  }
   state.rows.firstOrNull { it.id == reviewing }?.let { row ->
     RefundReviewDialog(
       row = row,
@@ -301,6 +331,7 @@ internal fun AdjustmentsBody(
   onSyncMember: (Long) -> Unit = {},
   onConfirmClaimed: (AdjustmentRow) -> Unit = {},
   onNotYet: (AdjustmentRow) -> Unit = {},
+  onOpenGroup: (String) -> Unit = {},
 ) {
   val extra =
     GridExtras(
@@ -314,6 +345,7 @@ internal fun AdjustmentsBody(
       onSyncMember,
       onConfirmClaimed,
       onNotYet,
+      onOpenGroup,
     )
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -399,32 +431,40 @@ internal fun AdjustmentGrid(
           )
         }
       }
-      items(state.rows, key = { it.id }) { row ->
-        AdjustmentCard(
-          row = row,
-          account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
-          today = state.today,
-          expiringSoonDays = state.expiringSoonDays,
-          onCopy = onCopy,
-          onAdjust = { onAdjust(row) },
-          onDismiss = { onDismiss(row) },
-          onOpenUrl = onOpenUrl,
-          modifier = Modifier.animateItem(),
-          policy = state.stores[row.store],
-          showStore = state.storesPresent.size > 1 || row.store != com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO,
-          onHowToClaim = { extra.onHowToClaim(row.store) },
-          onMarkReturned = { extra.onMarkReturned(row) },
-          onReviewRefund = { extra.onReviewRefund(row) },
-          receiptSync =
-            if (row.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO) {
-              receiptSyncOf(state.accountsById[row.accountId] ?: state.accounts.firstOrNull())
-            } else {
-              null
-            },
-          onSyncToCheck = { extra.onSyncMember(row.accountId) },
-          onConfirmClaimed = { extra.onConfirmClaimed(row) },
-          onNotYet = { extra.onNotYet(row) },
-        )
+      state.groups.forEach { group ->
+        item(span = { GridItemSpan(maxLineSpan) }, key = "group-${group.key}") {
+          ClaimGroupHeader(group, onOpen = { extra.onOpenGroup(group.key) }, modifier = Modifier.animateItem())
+        }
+        items(group.items, key = { it.id }) { row ->
+          AdjustmentCard(
+            row = row,
+            account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
+            today = state.today,
+            expiringSoonDays = state.expiringSoonDays,
+            onCopy = onCopy,
+            onAdjust = { onAdjust(row) },
+            onDismiss = { onDismiss(row) },
+            onOpenUrl = onOpenUrl,
+            modifier = Modifier.animateItem(),
+            policy = state.stores[row.store],
+            showStore = state.storesPresent.size > 1 || row.store != com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO,
+            onHowToClaim = { extra.onHowToClaim(row.store) },
+            onMarkReturned = { extra.onMarkReturned(row) },
+            onReviewRefund = { extra.onReviewRefund(row) },
+            receiptSync =
+              if (row.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO) {
+                receiptSyncOf(state.accountsById[row.accountId] ?: state.accounts.firstOrNull())
+              } else {
+                null
+              },
+            onSyncToCheck = { extra.onSyncMember(row.accountId) },
+            onConfirmClaimed = { extra.onConfirmClaimed(row) },
+            onNotYet = { extra.onNotYet(row) },
+          )
+        }
+      }
+      if (state.rows.any { it.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO }) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "coverage") { CoverageNote() }
       }
     }
     if (state.syncStatus.lastDealSyncMessage.isNotEmpty()) {
@@ -873,6 +913,7 @@ data class GridExtras(
   val onSyncMember: (Long) -> Unit = {},
   val onConfirmClaimed: (AdjustmentRow) -> Unit = {},
   val onNotYet: (AdjustmentRow) -> Unit = {},
+  val onOpenGroup: (String) -> Unit = {},
 )
 
 /** A Costco member's receipt sync, for "Not claimed as of today" and "Sync to check". */
@@ -1041,6 +1082,11 @@ fun HowToClaimSheet(
         Text(policy.exclusions, style = MaterialTheme.typography.bodyMedium)
       }
       if (policy.returnNotes.isNotBlank()) Text(policy.returnNotes, style = MaterialTheme.typography.bodySmall)
+      if (policy.storeId == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO) {
+        Text(stringResource(R.string.online_claim_hint), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.coverage_title), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.coverage_body), style = MaterialTheme.typography.bodyMedium)
+      }
       Text(
         stringResource(R.string.policy_checked, policy.lastVerified),
         style = MaterialTheme.typography.bodySmall,

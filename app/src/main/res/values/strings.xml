@@ -568,4 +568,33 @@
         <item quantity="one">%d possibly claimed</item>
         <item quantity="other">%d possibly claimed</item>
     </plurals>
+    <!-- 2.4.0: one visit per warehouse -->
+    <plurals name="group_items">
+        <item quantity="one">%1$d item, %2$s</item>
+        <item quantity="other">%1$d items, %2$s</item>
+    </plurals>
+    <string name="group_costco_online">Costco.com orders</string>
+    <string name="action_counter_checklist">Counter checklist</string>
+    <string name="action_claim_online">Claim online</string>
+    <string name="checklist_title">Counter checklist</string>
+    <string name="claim_online_title">Claim on Costco.com</string>
+    <string name="ask_for">Ask for %s</string>
+    <string name="checklist_bring">Bring</string>
+    <string name="checklist_have">Have ready</string>
+    <string name="checklist_items">Items</string>
+    <string name="checklist_line">Paid %1$s, now %2$s, save %3$s</string>
+    <string name="checklist_line_off">Paid %1$s, save %2$s</string>
+    <string name="member_card">Member card</string>
+    <string name="receipt_on">Receipt, %s</string>
+    <string name="action_copy_order">Copy order number</string>
+    <string name="bought_with_name">Bought with %s</string>
+    <string name="online_claim_hint">Costco.com orders are adjusted online, not at the warehouse.</string>
+    <string name="action_open_costco_help">Open Costco customer service</string>
+    <string name="action_mark_checked_claimed">Mark checked as claimed</string>
+    <plurals name="moved_to_history">
+        <item quantity="one">Moved %d item to History</item>
+        <item quantity="other">Moved %d items to History</item>
+    </plurals>
+    <string name="coverage_title">What Price Track can\'t see</string>
+    <string name="coverage_body">Manager markdowns (.97), apparel sizes and colors, and some bulky or delivered items.</string>
 </resources>

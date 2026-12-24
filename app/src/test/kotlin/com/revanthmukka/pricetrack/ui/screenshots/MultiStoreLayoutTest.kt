@@ -91,7 +91,8 @@ class MultiStoreLayoutTest {
   private val rows =
     listOf(
       row(1, StoreIds.BEST_BUY, "Wireless Noise Cancelling Earbuds", 19999, 14999, 9),
-      row(2, StoreIds.TARGET, "Stand Mixer 5 Qt", 29999, 24999, 2),
+      // Same store as the earbuds: one group, so the two cards share a row on the inner screen.
+      row(2, StoreIds.BEST_BUY, "Stand Mixer 5 Qt", 29999, 24999, 2),
       row(3, StoreIds.WALMART, "Air Fryer 6 Qt", 8999, 6999, 70),
     )
 
