@@ -32,6 +32,20 @@ object RefundClassifier {
   /** Tolerance when an amount should equal a known saving: $0.05 per unit. */
   const val MATCH_TOLERANCE_CENTS = 5L
 
+  /** Normalized keywords on a refund line for diagnostics: "PA", "ADJ", "PRICE MATCH", "RETURN", or "none". */
+  fun keywordsOf(description: String): String {
+    val d = description.uppercase()
+    val found =
+      listOfNotNull(
+        "PA".takeIf { Regex("""\bP\s*/\s*A\b|\bPA\b""").containsMatchIn(d) },
+        "PRICE ADJ".takeIf { Regex("""PRICE\s*-?\s*ADJ|PRC\s*ADJ""").containsMatchIn(d) },
+        "ADJ".takeIf { Regex("""\bADJ(?:USTMENT|USTED)?\b""").containsMatchIn(d) },
+        "PRICE MATCH".takeIf { d.contains("PRICE MATCH") },
+        "RETURN".takeIf { RETURN.containsMatchIn(d) },
+      )
+    return found.joinToString(",").ifEmpty { "none" }
+  }
+
   /** A hint from the line's own words, or null when they say nothing. */
   fun hintFrom(description: String): RefundKind? =
     when {

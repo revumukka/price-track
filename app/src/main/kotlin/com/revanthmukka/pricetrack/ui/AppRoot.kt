@@ -309,6 +309,7 @@ fun AppRoot(instanceId: String = "") {
           onAddPurchase = { navController.navigate(PurchaseEditorRoute()) },
           onShowCard = { navController.navigate(MemberCardRoute()) },
           onAddMembers = { wizard = wizardTargetForAdd(accounts) },
+          onSyncMember = { id -> navController.navigate(CostcoSyncRoute(accountId = id)) },
           topBanner = {
             val release = update.release
             if (update.showBanner && release != null) {

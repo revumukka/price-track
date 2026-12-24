@@ -108,6 +108,8 @@ data class ParsedReceipt(
   val returns: List<ParsedReturnLine> = emptyList(),
   /** The whole receipt is a refund/return transaction (type field, negative total, or only returns). */
   val isRefund: Boolean = false,
+  /** receiptType/documentType/documentSubType/transactionType as "a/b/c/d" (for diagnostics only). */
+  val documentType: String = "",
 ) {
   val computedTotalCents: Long get() = items.sumOf { it.netUnitCents * it.qty }
 

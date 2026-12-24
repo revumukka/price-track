@@ -94,7 +94,8 @@ Claimed a price adjustment at the counter? Sync your Costco receipts: the refund
 Price Track moves the item to History ("Detected automatically"). A refund equal to what you paid is
 a return; a smaller one that matches the saving is a price adjustment; anything unclear asks you.
 Price adjustment emails from other stores work the same way when shared. Each card also has an
-**Already claimed?** button.
+**Already claimed?** button. Home shows when each member's receipts were last synced; when that's over a day ago, cards
+offer **Sync to check** first, and after a sync they say "Not claimed as of today".
 
 ## Cards and barcodes
 

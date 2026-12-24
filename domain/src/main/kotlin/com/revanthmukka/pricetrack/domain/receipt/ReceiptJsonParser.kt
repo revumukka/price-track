@@ -148,7 +148,16 @@ object ReceiptJsonParser {
       }
 
       val itemNum = normalizeItemNumber(entry.str("item_number").ifEmpty { entry.str("itemNumber") })
-      if (itemNum.length < 4) continue
+      if (itemNum.length < 4) {
+        // A credit line without an item number (for example a counter price adjustment) is kept as a
+        // return line with no number; the app matches it by amount, or asks the user.
+        val amount = entry.dec("amount") ?: entry.dec("unit_price_paid")
+        if (amount != null && amount.signum() < 0) {
+          val d = entry.str("raw_description").ifEmpty { desc01 }.trim()
+          returns += MutableReturn("", d, 1, Money.toCents(amount.abs()))
+        }
+        continue
+      }
       val desc = entry.str("raw_description").ifEmpty { desc01 }.trim()
       val rawQty = entry.dec("qty") ?: entry.dec("unit") ?: BigDecimal.ONE
       val hasUnitPrice = entry["unit_price_paid"].isPresent()
@@ -206,6 +215,7 @@ object ReceiptJsonParser {
       membershipNumber = membershipKeys.asSequence().map { data.str(it).trim() }.firstOrNull { it.any(Char::isDigit) }.orEmpty(),
       returns = parsedReturns,
       isRefund = isRefund,
+      documentType = typeKeys.joinToString("/") { data.str(it).trim().take(30) },
     )
   }
 

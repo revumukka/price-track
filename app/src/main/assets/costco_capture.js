@@ -24,7 +24,8 @@
   var MAX_RESPONSE = 4000000;
   var SENSITIVE_URL = /signin|logon|login|logout|password|oauth|authorize|\/token\b|b2c/i;
   var INTERESTING_URL = /graphql|receipt|order|purchase|transaction/i;
-  var RECEIPT_TEXT = /"receipts"\s*:|"itemArray"\s*:|"transactionBarcode"\s*:/;
+  /* Receipt lists, plus any other transaction lists the Orders page loads (refunds, adjustments). */
+  var RECEIPT_TEXT = /"receipts"\s*:|"itemArray"\s*:|"transactionBarcode"\s*:|"transactionType"\s*:|"refunds?\w*"\s*:|"adjustments?\w*"\s*:/;
   /* Product search/detail responses (for "Get prices from Costco.com"): text kept as is, a few at a time. */
   var MAX_PRODUCTS = 12;
   var MAX_PRODUCT = 3000000;

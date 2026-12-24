@@ -146,6 +146,7 @@ fun AdjustmentsScreen(
   onShowCard: () -> Unit = {},
   onAddMembers: () -> Unit = {},
   topBanner: @Composable () -> Unit = {},
+  onSyncMember: (Long) -> Unit = {},
   viewModel: AdjustmentsViewModel = hiltViewModel(),
 ) {
   var howToClaim by rememberSaveable { mutableStateOf<String?>(null) }
@@ -239,6 +240,7 @@ fun AdjustmentsScreen(
           },
           onAddMembers = onAddMembers,
           onReviewRefund = { reviewing = it.id },
+          onSyncMember = onSyncMember,
         )
       }
     }
@@ -291,8 +293,9 @@ internal fun AdjustmentsBody(
   onMarkReturned: (AdjustmentRow) -> Unit = {},
   onAddMembers: () -> Unit = {},
   onReviewRefund: (AdjustmentRow) -> Unit = {},
+  onSyncMember: (Long) -> Unit = {},
 ) {
-  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase, onMarkReturned, onAddMembers, onReviewRefund)
+  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase, onMarkReturned, onAddMembers, onReviewRefund, onSyncMember)
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     tabletop ->
@@ -369,11 +372,11 @@ internal fun AdjustmentGrid(
       }
     } else {
       if (state.rows.any { it.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO }) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "claim-tip") {
-          Text(
-            stringResource(R.string.claim_tip),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        item(span = { GridItemSpan(maxLineSpan) }, key = "sync-status") {
+          ReceiptSyncStatus(
+            members = state.accounts.filter { it.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO },
+            showNames = state.multipleAccounts,
+            onSync = extra.onSyncMember,
           )
         }
       }
@@ -393,6 +396,13 @@ internal fun AdjustmentGrid(
           onHowToClaim = { extra.onHowToClaim(row.store) },
           onMarkReturned = { extra.onMarkReturned(row) },
           onReviewRefund = { extra.onReviewRefund(row) },
+          receiptSync =
+            if (row.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO) {
+              receiptSyncOf(state.accountsById[row.accountId] ?: state.accounts.firstOrNull())
+            } else {
+              null
+            },
+          onSyncToCheck = { extra.onSyncMember(row.accountId) },
         )
       }
     }
@@ -484,6 +494,8 @@ fun AdjustmentCard(
   onHowToClaim: () -> Unit = {},
   onMarkReturned: () -> Unit = {},
   onReviewRefund: () -> Unit = {},
+  receiptSync: ReceiptSync? = null,
+  onSyncToCheck: () -> Unit = {},
 ) {
   val rebuy = policy?.kind == AdjustmentKind.RETURN_AND_REBUY
   val daysLeft = row.daysLeft(today)
@@ -722,9 +734,27 @@ fun AdjustmentCard(
           }
         }
         TextButton(onClick = onDismiss) { Text(dismissLabel, maxLines = 1) }
-        FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) {
-          Text(if (rebuy) stringResource(R.string.action_mark_rebought) else adjustLabel, maxLines = 1)
+        if (receiptSync != null && !receiptSync.fresh && !rebuy) {
+          // Receipts are old: syncing is the way to know whether it was already claimed.
+          TextButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) { Text(adjustLabel, maxLines = 1) }
+          FilledTonalButton(onClick = onSyncToCheck) { Text(stringResource(R.string.sync_to_check), maxLines = 1) }
+        } else {
+          FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) {
+            Text(if (rebuy) stringResource(R.string.action_mark_rebought) else adjustLabel, maxLines = 1)
+          }
         }
+      }
+      if (receiptSync?.fresh == true && receiptSync.syncedOn != null) {
+        Text(
+          if (receiptSync.syncedOn == today) {
+            stringResource(R.string.not_claimed_today)
+          } else {
+            stringResource(R.string.not_claimed_as_of, receiptSync.syncedOn.compact())
+          },
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.align(Alignment.End),
+        )
       }
     }
   }
@@ -785,7 +815,63 @@ data class GridExtras(
   val onMarkReturned: (AdjustmentRow) -> Unit = {},
   val onAddMembers: () -> Unit = {},
   val onReviewRefund: (AdjustmentRow) -> Unit = {},
+  val onSyncMember: (Long) -> Unit = {},
 )
+
+/** A Costco member's receipt sync, for "Not claimed as of today" and "Sync to check". */
+data class ReceiptSync(
+  /** The last successful sync is under 24 hours old. */
+  val fresh: Boolean,
+  val syncedOn: LocalDate?,
+)
+
+fun receiptSyncOf(
+  member: AccountEntity?,
+  now: java.time.Instant = java.time.Instant.now(),
+): ReceiptSync {
+  val at = member?.lastSyncAt?.takeIf { member.lastSyncOk }
+  return ReceiptSync(
+    fresh = at != null && java.time.Duration.between(at, now) < java.time.Duration.ofHours(24),
+    syncedOn = at?.atZone(java.time.ZoneId.systemDefault())?.toLocalDate(),
+  )
+}
+
+/** Under the total: when each Costco member's receipts were last synced, with Sync now. */
+@Composable
+internal fun ReceiptSyncStatus(
+  members: List<AccountEntity>,
+  showNames: Boolean,
+  onSync: (Long) -> Unit,
+  now: java.time.Instant = java.time.Instant.now(),
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+    members.forEach { m ->
+      val at = m.lastSyncAt
+      val text =
+        when {
+          at == null -> stringResource(R.string.receipts_never_synced)
+          !m.lastSyncOk -> stringResource(R.string.receipts_sync_failed)
+          java.time.Duration.between(at, now) < java.time.Duration.ofHours(1) -> stringResource(R.string.receipts_synced_just_now)
+          java.time.Duration.between(at, now) < java.time.Duration.ofHours(24) ->
+            pluralStringResource(
+              R.plurals.receipts_synced_hours,
+              java.time.Duration.between(at, now).toHours().toInt(),
+              java.time.Duration.between(at, now).toHours().toInt(),
+            )
+          else -> stringResource(R.string.receipts_not_synced_since, at.atZone(java.time.ZoneId.systemDefault()).toLocalDate().compact())
+        }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          if (showNames) "${m.label}: $text" else text,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { onSync(m.id) }) { Text(stringResource(R.string.sync_now)) }
+      }
+    }
+  }
+}
 
 /** "What was this refund?": a refund for the item that couldn't be classified on its own. */
 @Composable

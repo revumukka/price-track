@@ -44,21 +44,35 @@ data class ImportSummary(
   val claimed: Int = 0,
   /** Refunds the user needs to classify. */
   val review: Int = 0,
+  /** Receipts in this sync that carry refunds (refund receipts or negative lines). */
+  val refundReceipts: Int = 0,
+  /** Privacy-safe refund details for Copy diagnostics. */
+  val refundDiagnostics: RefundDiagnostics = RefundDiagnostics(),
 ) {
   val message: String
     get() =
       buildString {
         append(if (imported == 1) "Imported 1 receipt" else "Imported $imported receipts")
-        append(" ($items items)")
-        if (duplicates > 0) append(", skipped $duplicates already saved")
-        if (shared > 0) append(", $shared also seen under another member")
-        if (reassigned > 0) append(" ($reassigned moved to this member by membership card)")
-        if (returned > 0) append(", $returned returned item${if (returned == 1) "" else "s"} marked")
-        append('.')
-        if (claimed > 0) append(" Found $claimed price adjustment${if (claimed == 1) "" else "s"} you already claimed, moved to History.")
-        if (review > 0) append(" $review refund${if (review == 1) "" else "s"} to review.")
+        append(" ($refundReceipts refund${if (refundReceipts == 1) "" else "s"}).")
+        if (duplicates > 0) append(" $duplicates already saved.")
+        if (claimed > 0) {
+          append(" Moved $claimed claimed item${if (claimed == 1) "" else "s"} to History.")
+        } else if (refundReceipts == 0) {
+          append(" No refunds found.")
+        }
+        if (returned > 0) append(" $returned returned.")
+        if (review > 0) append(" $review to review.")
+        if (shared > 0) append(" $shared also under another member.")
       }
 }
+
+/** What Copy diagnostics shows about refunds after a sync. No names, barcodes or full item lists. */
+data class RefundDiagnostics(
+  /** "receiptType/documentType/documentSubType/transactionType" -> count. */
+  val documentTypes: Map<String, Int> = emptyMap(),
+  val negativeLines: Int = 0,
+  val lines: List<RefundLineDiag> = emptyList(),
+)
 
 @Singleton
 class ReceiptRepository
@@ -150,15 +164,26 @@ class ReceiptRepository
       var returned = 0
       var claimed = 0
       var review = 0
+      val lineDiags = mutableListOf<RefundLineDiag>()
+      // Suggestions for newly imported purchases exist before their refunds are classified.
+      if (pendingReturns.isNotEmpty() && imported > 0) matching.recompute()
       for ((origin, requests) in pendingReturns) {
         val r = returns.applyRefunds(requests, origin, recompute = false)
         returned += r.returnedUnits
         claimed += r.claimed
         review += r.review
+        lineDiags += r.lines
       }
+      val diagnostics =
+        RefundDiagnostics(
+          documentTypes = result.receipts.groupingBy { it.documentType.ifBlank { "(none)" } }.eachCount(),
+          negativeLines = result.receipts.sumOf { it.returns.size },
+          lines = lineDiags.take(MAX_DIAG_LINES),
+        )
+      val refundReceipts = result.receipts.count { it.isRefund || it.returns.isNotEmpty() }
       if (imported > 0 || claimed > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
-      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned, returned, claimed, review)
+      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned, returned, claimed, review, refundReceipts, diagnostics)
     }
 
     private suspend fun insert(
@@ -306,3 +331,5 @@ class ReceiptRepository
       expiresOn = expires,
     )
   }
+
+private const val MAX_DIAG_LINES = 40

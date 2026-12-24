@@ -8,6 +8,7 @@ import com.revanthmukka.pricetrack.domain.returns.RefundKind
 import com.revanthmukka.pricetrack.domain.returns.ReturnCandidate
 import com.revanthmukka.pricetrack.domain.returns.ReturnMatcher
 import com.revanthmukka.pricetrack.domain.returns.ReturnRequest
+import kotlinx.coroutines.flow.first
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -36,6 +37,21 @@ data class RefundResult(
   val claimedCents: Long = 0,
   /** Refunds the user needs to classify (Return or Price adjustment). */
   val review: Int = 0,
+  /** Privacy-safe notes per refund line, for Copy diagnostics. */
+  val lines: List<RefundLineDiag> = emptyList(),
+)
+
+/** One refund line in Copy diagnostics: last 3 digits of the item number only, never names or barcodes. */
+data class RefundLineDiag(
+  val itemTail: String,
+  val amountCents: Long,
+  val qty: Int,
+  /** ADJ, PA, RETURN... or "none". */
+  val keywords: String,
+  /** adjustment, return, review or unmatched. */
+  val result: String,
+  val reason: String,
+  val openSuggestion: Boolean,
 )
 
 data class ReturnResult(
@@ -110,8 +126,32 @@ class ReturnsRepository
       var claimed = 0
       var claimedCents = 0L
       var review = 0
+      val diags = mutableListOf<RefundLineDiag>()
       db.withTransaction {
         for (request in requests) {
+          val keywords = RefundClassifier.keywordsOf(request.name)
+
+          fun note(
+            result: String,
+            reason: String,
+            open: Boolean,
+          ) {
+            diags += RefundLineDiag(request.itemNumber.takeLast(3), request.amountCents, request.qty, keywords, result, reason, open)
+          }
+          // No item number on the credit: only an exact, single match on the amount counts.
+          if (request.itemNumber.isBlank()) {
+            val hit = soleOpenSuggestionFor(request)
+            if (hit == null) {
+              unmatched += request.qty
+              note("unmatched", "no item number; amount matched zero or several open suggestions", false)
+            } else {
+              claimItem(hit, request.amountCents, request.date.atStartOfDay(ZoneId.systemDefault()).toInstant(), now, "detected:$source")
+              claimed++
+              claimedCents += request.amountCents
+              note("adjustment", "no item number; amount equals the one open suggestion", true)
+            }
+            continue
+          }
           val rows = db.receiptDao().returnCandidates(request.store)
           val candidates =
             rows.map {
@@ -129,19 +169,37 @@ class ReturnsRepository
           val first = withOpen?.first ?: matchedRows.firstOrNull()
           if (first == null) {
             unmatched += request.qty
+            note("unmatched", "no purchase of this item on or before the refund date", false)
             continue
           }
           val open = withOpen?.second
           val discount = open?.let { db.dealDao().get(it.dealId)?.discountCents }
+          // The difference for several units at once ("$4 x 2") also counts as the suggestion's savings.
+          val units = open?.let { minOf(first.qty - first.returnedQty, db.dealDao().get(it.dealId)?.quantityLimit ?: Int.MAX_VALUE).coerceAtLeast(1) } ?: 1
+          val matchesSavings =
+            open != null &&
+              (1..units).any { k -> kotlin.math.abs(request.amountCents - open.savingsPerUnitCents * k) <= RefundClassifier.MATCH_TOLERANCE_CENTS * k }
           val kind =
-            RefundClassifier.classify(
-              amountCents = request.amountCents,
-              qty = request.qty,
-              hint = request.hint,
-              paidUnitCents = first.netUnitCents.takeIf { it > 0 },
-              openSavingsPerUnitCents = open?.savingsPerUnitCents,
-              dealDiscountPerUnitCents = discount,
-            )
+            if (matchesSavings && request.hint != RefundKind.RETURN) {
+              RefundKind.PRICE_ADJUSTMENT
+            } else {
+              RefundClassifier.classify(
+                amountCents = request.amountCents,
+                qty = request.qty,
+                hint = request.hint,
+                paidUnitCents = first.netUnitCents.takeIf { it > 0 },
+                openSavingsPerUnitCents = open?.savingsPerUnitCents,
+                dealDiscountPerUnitCents = discount,
+              )
+            }
+          val why =
+            when {
+              request.hint != null -> "line says ${request.hint.name.lowercase()}"
+              matchesSavings -> "amount equals the open suggestion's savings"
+              kind == RefundKind.RETURN -> "amount is about the price paid"
+              kind == RefundKind.PRICE_ADJUSTMENT -> "partial refund while a suggestion was open"
+              else -> "partial refund, no open suggestion"
+            }
           when (kind) {
             RefundKind.RETURN -> {
               var covered = 0
@@ -152,6 +210,7 @@ class ReturnsRepository
               }
               returned += covered
               unmatched += (request.qty - covered).coerceAtLeast(0)
+              note("return", why, open != null)
             }
             RefundKind.PRICE_ADJUSTMENT -> {
               if (first.claimedAt == null) {
@@ -159,17 +218,41 @@ class ReturnsRepository
                 claimItem(first.itemId, request.amountCents, at, now, "detected:$source")
                 claimed++
                 claimedCents += request.amountCents
+                note("adjustment", why, open != null)
+              } else {
+                note("adjustment", "$why (already claimed)", open != null)
               }
             }
             RefundKind.REVIEW -> {
               db.receiptDao().setReviewRefund(first.itemId, request.amountCents, request.qty, source)
               review++
+              note("review", why, open != null)
             }
           }
         }
       }
       if (recompute && (returned > 0 || claimed > 0)) matching.recompute()
-      return RefundResult(returned, unmatched, claimed, claimedCents, review)
+      return RefundResult(returned, unmatched, claimed, claimedCents, review, diags)
+    }
+
+    /**
+     * The receipt item of the one open suggestion (same store and member, bought on or before the
+     * refund, window still open on that day) whose savings equal [request]'s amount for 1..n units.
+     * Null when none or several match.
+     */
+    private suspend fun soleOpenSuggestionFor(request: RefundRequest): Long? {
+      val open = db.adjustmentDao().observeOpen().first()
+      val matches =
+        open.filter { row ->
+          row.store == request.store &&
+            (request.accountId == null || row.accountId == request.accountId) &&
+            !row.purchaseDate.isAfter(request.date) &&
+            !row.expiresOn.isBefore(request.date) &&
+            (1..minOf(row.qty, row.quantityLimit ?: row.qty).coerceAtLeast(1)).any { k ->
+              kotlin.math.abs(request.amountCents - row.savingsPerUnitCents * k) <= RefundClassifier.MATCH_TOLERANCE_CENTS * k
+            }
+        }
+      return matches.map { it.receiptItemId }.distinct().singleOrNull()
     }
 
     /**

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import javax.inject.Inject
 
 sealed interface SyncPhase {
@@ -137,6 +138,7 @@ class CostcoSyncViewModel
     val navigationFlow = navigations.receiveAsFlow()
 
     private var retryAfterNavigation = false
+    private var lastRefunds: com.revanthmukka.pricetrack.data.repo.RefundDiagnostics? = null
 
     /** Diagnostics of every importer run in this import (attempt 1 before navigating, attempt 2 after). */
     private val diagHistory = ArrayDeque<JsonElement>()
@@ -273,6 +275,8 @@ class CostcoSyncViewModel
           }
         }
         is BridgeMessage.Error -> {
+          // Never silent: the member's sync status shows the failure on Home too.
+          _state.value.account?.let { a -> viewModelScope.launch { accounts.recordSync(a.id, false, "Sync failed") } }
           // Keep whatever arrived before the failure so the user does not lose it.
           if (collected.isNotEmpty()) {
             finish(BridgeProtocol.friendlyError(msg.message))
@@ -300,6 +304,7 @@ class CostcoSyncViewModel
           val account = _state.value.account
           val accountId = account?.id ?: AccountEntity.DEFAULT_ID
           val summary = receipts.importJson(payload, ReceiptSources.COSTCO_SYNC, accountId)
+          lastRefunds = summary.refundDiagnostics
           val extra =
             buildString {
               if (detailFailures > 0) append(" $detailFailures receipt(s) had no item details.")
@@ -379,6 +384,31 @@ class CostcoSyncViewModel
           put("importer", diagHistory.lastOrNull() ?: JsonPrimitive("none yet (run Import receipts first)"))
           if (diagHistory.size > 1) put("importerEarlierRuns", kotlinx.serialization.json.JsonArray(diagHistory.toList().dropLast(1)))
           lastStrategy?.let { put("importStrategy", JsonPrimitive(it)) }
+          lastRefunds?.let { r ->
+            put(
+              "refunds",
+              buildJsonObject {
+                put("documentTypes", kotlinx.serialization.json.JsonObject(r.documentTypes.mapValues { JsonPrimitive(it.value) }))
+                put("negativeLines", JsonPrimitive(r.negativeLines))
+                put(
+                  "lines",
+                  kotlinx.serialization.json.JsonArray(
+                    r.lines.map { l ->
+                      buildJsonObject {
+                        put("item", JsonPrimitive("…" + l.itemTail))
+                        put("amountCents", JsonPrimitive(l.amountCents))
+                        put("qty", JsonPrimitive(l.qty))
+                        put("keywords", JsonPrimitive(l.keywords))
+                        put("result", JsonPrimitive(l.result))
+                        put("reason", JsonPrimitive(l.reason))
+                        put("openSuggestion", JsonPrimitive(l.openSuggestion))
+                      }
+                    },
+                  ),
+                )
+              },
+            )
+          }
           put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
         }.toString()
 

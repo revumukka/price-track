@@ -192,6 +192,71 @@ class ReturnsRepositoryTest {
       assertEquals(null, after.reviewRefundCents)
     }
 
+  private fun laterReceipt(
+    barcode: String,
+    lines: String,
+  ) = """
+    [{"warehouseName": "SAMPLE TOWN", "warehouseNumber": "1001", "transactionDate": "2026-12-17",
+      "transactionBarcode": "$barcode", "total": 1.00, "itemArray": [$lines]}]
+    """.trimIndent()
+
+  @Test
+  fun `a counter adjustment on an ordinary later receipt, with no keywords, is claimed`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      // A normal receipt with another purchase and -$10.00 for the air fryer (its open saving).
+      val s =
+        receipts.importJson(
+          laterReceipt(
+            "21000100000002612170201",
+            """{"itemNumber": "5555555", "itemDescription01": "SAMPLE BREAD", "unit": 1, "amount": 4.99},
+               {"itemNumber": "1234567", "itemDescription01": "SAMPLE AIR FRYER", "unit": -1, "amount": -10.00}""",
+          ),
+          "test",
+        )
+      assertEquals(1, s.claimed)
+      assertEquals(1, s.refundReceipts)
+      assertTrue(s.message.contains("Moved 1 claimed item to History"))
+      assertEquals(setOf("7654321"), openSavings().keys)
+      val line = s.refundDiagnostics.lines.single()
+      assertEquals("567", line.itemTail)
+      assertEquals("adjustment", line.result)
+      assertTrue(line.openSuggestion)
+    }
+
+  @Test
+  fun `the difference for several units matches the per unit saving`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      // $5 off per towel, $10 back with one line: two towels' worth.
+      val s = receipts.importJson(laterReceipt("21000100000002612170202", """{"itemNumber": "7654321", "itemDescription01": "SAMPLE TOWELS", "unit": -1, "amount": -10.00}"""), "test")
+      assertEquals(1, s.claimed)
+      assertEquals(0, s.returned)
+    }
+
+  @Test
+  fun `a credit without an item number is matched only when one suggestion fits`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      // $10: the air fryer ($10) and two towels ($5 x 2) both fit, so nothing is guessed.
+      val ambiguous = receipts.importJson(laterReceipt("21000100000002612170203", """{"itemDescription01": "PA", "unit": -1, "amount": -10.00}"""), "test")
+      assertEquals(0, ambiguous.claimed)
+      assertEquals("unmatched", ambiguous.refundDiagnostics.lines.single().result)
+      // $15: only three towels ($5 x 3) fit.
+      val single = receipts.importJson(laterReceipt("21000100000002612170204", """{"itemDescription01": "PA", "unit": -1, "amount": -15.00}"""), "test")
+      assertEquals(1, single.claimed)
+      assertEquals(setOf("1234567"), openSavings().keys)
+    }
+
+  @Test
+  fun `a sync without refunds says so`() =
+    runTest {
+      val s = receipts.importJson(purchase, "test")
+      assertEquals(0, s.refundReceipts)
+      assertTrue(s.message.contains("No refunds found."))
+      assertEquals(mapOf("/////" to 1).size, s.refundDiagnostics.documentTypes.size)
+    }
+
   @Test
   fun `manual return and undo`() =
     runTest {

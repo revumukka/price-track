@@ -954,6 +954,40 @@
     trail('wait-capture', 'timeout', WAIT_MS + ' ms');
   }
 
+  /* Every array of receipt-like objects in a response (not only "receipts"), with the key it sits under. */
+  function arraysIn(json) {
+    var out = [];
+    (function visit(v, depth, key) {
+      if (!v || typeof v !== 'object' || depth > 6) { return; }
+      if (Array.isArray(v)) {
+        if (v.some(receiptLike)) { out.push({ key: key, list: v }); return; }
+        v.forEach(function (x) { visit(x, depth + 1, key); });
+        return;
+      }
+      Object.keys(v).forEach(function (k) {
+        if (k === 'itemArray' || k === 'tenderArray' || k === 'couponArray') { return; }
+        visit(v[k], depth + 1, k);
+      });
+    })(json && json.data !== undefined ? json.data : json, 0, '');
+    return out;
+  }
+  /* Other transaction lists the Orders page loaded (refunds or adjustments may live outside receiptsWithCounts). */
+  async function extraLists() {
+    var lists = [];
+    diag.listsSeen = [];
+    capResponses().forEach(function (resp) {
+      arraysIn(resp.json).forEach(function (a) {
+        if (diag.listsSeen.length < 12) {
+          diag.listsSeen.push({ op: redactKey(resp.operationName || '(anonymous)'), key: redactKey(a.key || '(root)'), count: a.list.length });
+        }
+        lists.push(a.list);
+      });
+    });
+    var before = total;
+    for (var i = 0; i < lists.length; i++) { await ingest(lists[i]); }
+    if (total > before) { trail('extra-lists', 'ok', (total - before) + ' receipt(s)'); }
+  }
+
   function captureSummary() {
     var cap = capStore();
     if (!cap) { return { requests: 0, responses: 0 }; }
@@ -1046,6 +1080,7 @@
         }
       }
       if (!used) { throw new Error(finalError(storage)); }
+      await extraLists();
       sendDiag();
       post({ type: 'done', count: total, mode: used, strategy: used, detailFailures: detailFailures });
     } catch (e) {

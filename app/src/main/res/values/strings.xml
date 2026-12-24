@@ -514,7 +514,6 @@
     <string name="learn_more">Learn more</string>
     <string name="show_less">Show less</string>
     <string name="privacy_details">Coupon books are read on the phone. Prices are checked with one polite request per item, or by you on the store\'s page. Update checks contact only GitHub.</string>
-    <string name="claim_tip">Claimed at the counter? Sync Costco and it moves to History.</string>
     <string name="refund_review">Refund found, review</string>
     <string name="refund_review_title">What was this refund?</string>
     <string name="refund_review_body">%1$s back for %2$s.</string>
@@ -546,4 +545,18 @@
     <string name="warehouse_may_differ">Warehouse price may differ.</string>
     <string name="not_on_costco">Not on costco.com</string>
     <string name="add_price_hint">Type the shelf price if Costco.com doesn\'t have it.</string>
+
+    <!-- 2.3.3 -->
+    <string name="receipts_never_synced">Receipts never synced</string>
+    <string name="receipts_sync_failed">Last receipt sync failed</string>
+    <string name="receipts_synced_just_now">Receipts synced just now</string>
+    <plurals name="receipts_synced_hours">
+        <item quantity="one">Receipts synced %d h ago</item>
+        <item quantity="other">Receipts synced %d h ago</item>
+    </plurals>
+    <string name="receipts_not_synced_since">Receipts not synced since %1$s</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_to_check">Sync to check</string>
+    <string name="not_claimed_today">Not claimed as of today</string>
+    <string name="not_claimed_as_of">Not claimed as of %1$s</string>
 </resources>
