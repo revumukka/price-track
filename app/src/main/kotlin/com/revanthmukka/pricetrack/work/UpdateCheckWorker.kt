@@ -10,7 +10,11 @@ import com.revanthmukka.pricetrack.notifications.Notifier
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 
-/** Daily (and on app start when due) check of GitHub Releases; notifies once per new version. Never crashes. */
+/**
+ * Background check of GitHub Releases every 6 hours. With "Install updates automatically" on, it also
+ * downloads, verifies and installs the new version (silently when Android allows); otherwise it
+ * notifies once per new version. Never crashes.
+ */
 @HiltWorker
 class UpdateCheckWorker
   @AssistedInject
@@ -22,7 +26,10 @@ class UpdateCheckWorker
   ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
       val outcome = runCatching { updates.check() }.getOrNull()
-      if (outcome is CheckOutcome.Available && updates.offers(outcome.release) && updates.claimNotification(outcome.release)) {
+      val auto = runCatching { updates.maybeAutoUpdate() }.getOrNull()
+      if (auto != null) {
+        runCatching { auto.join() }
+      } else if (outcome is CheckOutcome.Available && updates.offers(outcome.release) && updates.claimNotification(outcome.release)) {
         runCatching { notifier.notifyUpdate(outcome.release.version.toString()) }
       }
       return Result.success()

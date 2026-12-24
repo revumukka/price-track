@@ -184,14 +184,17 @@ are left in the return window.
 
 ### Updates inside the app
 
-From 2.3.0, Price Track checks this repository's GitHub Releases once a day (and when you open it,
-if the last check was over 12 hours ago). When a new version is out you see a banner on Home and a
-notification; tap it to read the release notes, then **Update now**. Price Track downloads the APK to
-its private storage and only installs it after checking that it matches the published SHA-256
-checksum, that it is Price Track, newer than what you have, and signed with the same key. Android
-asks once for **Install unknown apps** permission for Price Track, then shows its own install
-confirmation. You can turn automatic checks off, or limit downloads to Wi-Fi, in Settings, About and
-updates. If Komi Store installs an update first, the banner simply disappears.
+Price Track checks this repository's GitHub Releases each time you open it (if the last check is over
+15 minutes old), when you pull to refresh Home or Settings, and every 6 hours in the background.
+With **Install updates automatically** (on by default, any network unless you pick Wi-Fi only) it
+downloads the new APK to its private storage and installs it only after checking the published SHA-256,
+that it is Price Track, newer, and signed with the same key. It never interrupts you: while the app is
+open you see "Update ready" with **Restart**; otherwise it installs when you leave the app. After the
+first in-app update, Android 12+ installs later ones without a prompt; before that (or when Komi Store
+or a browser installed the app) a notification "Price Track x is ready. Tap to install" opens Android's
+confirmation. Settings, About and updates shows the status and has **Copy update diagnostics**. Price
+Track doesn't take update ownership, so Komi Store can keep updating it too; if Komi installs first,
+the banner simply disappears.
 
 Price Track installs next to Costco Price Watch (it has its own app id). To bring your Costco data
 over, update Costco Price Watch to 1.2.0, tap Settings, **Export data for Price Track**, then in Price

@@ -4,7 +4,7 @@ import java.time.Duration
 import java.time.Instant
 
 /** What a pull-to-refresh refreshes. */
-enum class RefreshScope { DEALS, HOME, PURCHASES, HISTORY, RECEIPT }
+enum class RefreshScope { DEALS, HOME, PURCHASES, HISTORY, RECEIPT, SETTINGS }
 
 /** A pull by the user, or an automatic refresh the app started itself. */
 enum class RefreshSource { PULL, AUTO }
@@ -25,6 +25,8 @@ data class RefreshPlan(
   val recompute: Boolean,
   /** Members whose receipts sync in the hidden page, receipts first on Purchases. */
   val receiptMembers: List<Long>,
+  /** Ask GitHub for a newer Price Track (Home and Settings). */
+  val updateCheck: Boolean = false,
 )
 
 /** How one member's hidden receipt sync ended. */
@@ -77,7 +79,14 @@ object RefreshPolicy {
     return when (scope) {
       RefreshScope.DEALS -> RefreshPlan(dealSync = true, priceLookup = true, recompute = true, receiptMembers = emptyList())
       RefreshScope.HOME, RefreshScope.PURCHASES ->
-        RefreshPlan(dealSync = true, priceLookup = false, recompute = true, receiptMembers = members.filter(due).map { it.id })
+        RefreshPlan(
+          dealSync = true,
+          priceLookup = false,
+          recompute = true,
+          receiptMembers = members.filter(due).map { it.id },
+          updateCheck = scope == RefreshScope.HOME,
+        )
+      RefreshScope.SETTINGS -> RefreshPlan(dealSync = false, priceLookup = false, recompute = false, receiptMembers = emptyList(), updateCheck = true)
       RefreshScope.HISTORY -> RefreshPlan(dealSync = false, priceLookup = false, recompute = true, receiptMembers = emptyList())
       RefreshScope.RECEIPT ->
         RefreshPlan(

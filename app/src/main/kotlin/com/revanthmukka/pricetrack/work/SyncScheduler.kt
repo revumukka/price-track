@@ -11,6 +11,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.data.update.UpdateStore
+import com.revanthmukka.pricetrack.domain.update.UpdateSchedule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
@@ -37,7 +38,7 @@ class SyncScheduler
       applyUpdateSchedule()
     }
 
-    /** Daily update check (on Wi-Fi only when "Download updates on Wi-Fi only" is on), or none when turned off. */
+    /** Update check every 6 hours (on Wi-Fi only when "Wi-Fi only" is on), or none when turned off. */
     fun applyUpdateSchedule() {
       val prefs = updates.current()
       if (!prefs.autoCheck) {
@@ -45,7 +46,7 @@ class SyncScheduler
         return
       }
       val request =
-        PeriodicWorkRequestBuilder<UpdateCheckWorker>(1, TimeUnit.DAYS)
+        PeriodicWorkRequestBuilder<UpdateCheckWorker>(UpdateSchedule.BACKGROUND_INTERVAL.toHours(), TimeUnit.HOURS)
           .setConstraints(updateConstraints(prefs.wifiOnly))
           .addTag(UPDATE_TAG)
           .build()

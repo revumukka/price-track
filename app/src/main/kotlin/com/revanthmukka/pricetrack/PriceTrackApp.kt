@@ -50,9 +50,9 @@ class PriceTrackApp :
     // Finish deleting WebView profiles of signed-out or removed accounts (only possible before any WebView runs).
     runCatching { sessions.purgePendingDeletes() }
     appScope.launch { runCatching { scheduler.applySettings() } }
-    // In-app updates: delete leftover downloads, and check now if the last check is over 12 hours old.
+    // In-app updates: delete leftover downloads (a verified one still on offer is kept). Checks run on
+    // every app open or resume (15 min rule), on pull to refresh, and every 6 hours in the background.
     updates.cleanUpOnStart()
-    if (updates.isCheckDue()) runCatching { scheduler.checkForUpdateSoon() }
     // Keep the home-screen widget in step with what the app shows.
     appScope.launch {
       adjustments

@@ -22,6 +22,16 @@ data class UpdatePrefs(
   val dismissedVersion: String? = null,
   val notifiedVersion: String? = null,
   val explainedInstallPermission: Boolean = false,
+  /** Download, verify and install new versions on their own (default on). */
+  val autoInstall: Boolean = true,
+  /** versionCode seen on the last open, for "Updated to 2.4.2" once after an update. 0 = never opened. */
+  val lastSeenVersionCode: Long = 0,
+  /** For Copy update diagnostics. */
+  val lastEtagHit: String = "",
+  val lastError: String = "",
+  val lastInstallNeededUserAction: Boolean = false,
+  /** The last install was started by Price Track's own updater (so the next open can say "Updated"). */
+  val installedByUpdater: Boolean = false,
 )
 
 @Singleton
@@ -57,6 +67,12 @@ class UpdateStore
         dismissedVersion = p.getString(K_DISMISSED, null),
         notifiedVersion = p.getString(K_NOTIFIED, null),
         explainedInstallPermission = p.getBoolean(K_EXPLAINED, false),
+        autoInstall = p.getBoolean(K_AUTO_INSTALL, true),
+        lastSeenVersionCode = p.getLong(K_SEEN, 0),
+        lastEtagHit = p.getString(K_ETAG_HIT, "").orEmpty(),
+        lastError = p.getString(K_ERROR, "").orEmpty(),
+        lastInstallNeededUserAction = p.getBoolean(K_USER_ACTION, false),
+        installedByUpdater = p.getBoolean(K_BY_UPDATER, false),
       )
     }
 
@@ -72,6 +88,12 @@ class UpdateStore
         putString(K_DISMISSED, u.dismissedVersion)
         putString(K_NOTIFIED, u.notifiedVersion)
         putBoolean(K_EXPLAINED, u.explainedInstallPermission)
+        putBoolean(K_AUTO_INSTALL, u.autoInstall)
+        putLong(K_SEEN, u.lastSeenVersionCode)
+        putString(K_ETAG_HIT, u.lastEtagHit)
+        putString(K_ERROR, u.lastError)
+        putBoolean(K_USER_ACTION, u.lastInstallNeededUserAction)
+        putBoolean(K_BY_UPDATER, u.installedByUpdater)
       }
     }
 
@@ -87,5 +109,11 @@ class UpdateStore
       const val K_DISMISSED = "dismissed_version"
       const val K_NOTIFIED = "notified_version"
       const val K_EXPLAINED = "explained_install_permission"
+      const val K_AUTO_INSTALL = "auto_install"
+      const val K_SEEN = "last_seen_version_code"
+      const val K_ETAG_HIT = "last_etag_hit"
+      const val K_ERROR = "last_error"
+      const val K_USER_ACTION = "last_install_needed_user_action"
+      const val K_BY_UPDATER = "installed_by_updater"
     }
   }

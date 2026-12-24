@@ -177,12 +177,46 @@ class Notifier
       )
     }
 
+    /**
+     * A verified update waits for one tap: [confirm] is Android's own install confirmation (tapping
+     * it is the system prompt); without it the tap opens Price Track to finish (install permission).
+     */
+    fun notifyUpdateReady(
+      version: String,
+      confirm: Intent?,
+      needsPermission: Boolean = false,
+    ) {
+      val content =
+        confirm?.let {
+          PendingIntent.getActivity(
+            context,
+            ID_UPDATE,
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+          )
+        }
+      post(
+        ID_UPDATE,
+        CHANNEL_UPDATES,
+        context.getString(R.string.update_ready_notif_title, version),
+        context.getString(if (needsPermission) R.string.update_ready_notif_permission else R.string.update_ready_notif_body),
+        open = OPEN_UPDATE,
+        content = content,
+      )
+    }
+
+    /** After a background install: the app isn't running, so say it once in a notification. */
+    fun notifyUpdated(version: String) {
+      post(ID_UPDATE, CHANNEL_UPDATES, context.getString(R.string.updated_to, version), context.getString(R.string.update_installed_body))
+    }
+
     private fun post(
       id: Int,
       channel: String,
       title: String,
       body: String,
       open: String? = null,
+      content: PendingIntent? = null,
     ) {
       if (!canNotify()) return
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -195,7 +229,7 @@ class Notifier
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
           if (open != null) putExtra(EXTRA_OPEN, open)
         }
-      val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      val pending = content ?: PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val notification =
         NotificationCompat
           .Builder(context, channel)

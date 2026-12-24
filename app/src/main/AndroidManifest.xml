@@ -70,6 +70,15 @@
             android:name=".data.update.UpdateInstallReceiver"
             android:exported="false" />
 
+        <!-- After an update installed in the background: a quiet "Updated to x" notification. -->
+        <receiver
+            android:name=".data.update.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".widget.SavingsWidgetReceiver"
             android:exported="true"

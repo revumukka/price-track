@@ -495,11 +495,9 @@
     <string name="update_no_notes">No release notes.</string>
     <string name="settings_about_updates">About and updates</string>
     <string name="update_check_now">Check for updates</string>
-    <string name="update_last_checked">Last checked %1$s</string>
-    <string name="update_never_checked">Not checked yet</string>
     <string name="update_to">Update to %1$s</string>
     <string name="update_auto">Automatically check for updates</string>
-    <string name="update_auto_help">Daily check of GitHub. Nothing about you is sent.</string>
+    <string name="update_auto_help">Checks GitHub often. Nothing about you is sent.</string>
     <string name="update_wifi_only">Download updates on Wi-Fi only</string>
     <string name="update_wifi_only_help">Wait for Wi-Fi to check and download.</string>
     <string name="update_up_to_date">Price Track is up to date.</string>
@@ -613,4 +611,43 @@
         <item quantity="one">Moved %d to History.</item>
         <item quantity="other">Moved %d to History.</item>
     </plurals>
+    <!-- 2.4.2: instant updates -->
+    <string name="update_auto_install">Install updates automatically</string>
+    <string name="update_auto_install_help">In the background, when you\'re not using the app.</string>
+    <string name="update_status_up_to_date">You\'re up to date (%1$s), checked %2$s</string>
+    <string name="update_status_up_to_date_never">You\'re up to date (%1$s)</string>
+    <string name="update_status_checking">Checking for updates…</string>
+    <string name="update_status_available">%1$s is available</string>
+    <string name="update_status_downloading">%1$s downloading %2$d%%</string>
+    <string name="update_status_verifying">%1$s checking the download</string>
+    <string name="update_status_ready">%1$s ready</string>
+    <string name="update_status_installing">%1$s installing</string>
+    <string name="update_status_permission">%1$s needs install permission</string>
+    <string name="update_status_failed">Update failed: %1$s</string>
+    <string name="ago_just_now">just now</string>
+    <plurals name="ago_minutes">
+        <item quantity="one">%d min ago</item>
+        <item quantity="other">%d min ago</item>
+    </plurals>
+    <plurals name="ago_hours">
+        <item quantity="one">%d h ago</item>
+        <item quantity="other">%d h ago</item>
+    </plurals>
+    <plurals name="ago_days">
+        <item quantity="one">%d day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
+    <string name="action_install_now">Install now</string>
+    <string name="action_retry">Retry</string>
+    <string name="update_copy_diagnostics">Copy update diagnostics</string>
+    <string name="update_diagnostics_copied">Update diagnostics copied</string>
+    <string name="update_ready_title">Update ready</string>
+    <string name="action_restart">Restart</string>
+    <string name="update_ready_notif_title">Price Track %1$s is ready</string>
+    <string name="update_ready_notif_body">Tap to install.</string>
+    <string name="update_ready_notif_permission">Tap to allow the install.</string>
+    <string name="updated_to">Updated to %1$s</string>
+    <string name="update_installed_body">Tap to open.</string>
+    <string name="action_whats_new">What\'s new</string>
+    <string name="whats_new_title">What\'s new in %1$s</string>
 </resources>

@@ -264,6 +264,36 @@ fun AppRoot(instanceId: String = "") {
   // In-app updates: the sheet opens from the Home banner, the notification and Settings.
   val updateViewModel: com.revanthmukka.pricetrack.ui.update.UpdateViewModel = hiltViewModel()
   val update by updateViewModel.state.collectAsStateWithLifecycle()
+  // Check for updates on every open or resume (15 min rule); a ready update installs once the app is in the background.
+  val updateLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+  androidx.compose.runtime.DisposableEffect(updateLifecycle, updateViewModel) {
+    val observer =
+      androidx.lifecycle.LifecycleEventObserver { _, event ->
+        when (event) {
+          androidx.lifecycle.Lifecycle.Event.ON_START -> updateViewModel.onStart()
+          androidx.lifecycle.Lifecycle.Event.ON_STOP -> updateViewModel.onStop()
+          else -> Unit
+        }
+      }
+    updateLifecycle.lifecycle.addObserver(observer)
+    onDispose { updateLifecycle.lifecycle.removeObserver(observer) }
+  }
+  // "Updated to 2.4.2" once, with the release notes behind "What's new".
+  var whatsNew by rememberSaveable { mutableStateOf<String?>(null) }
+  val updatedResources = androidx.compose.ui.platform.LocalResources.current
+  LaunchedEffect(updateViewModel) {
+    val version = updateViewModel.consumeUpdatedVersion() ?: return@LaunchedEffect
+    val result =
+      snackbar.showSnackbar(
+        updatedResources.getString(R.string.updated_to, version),
+        actionLabel = updatedResources.getString(R.string.action_whats_new),
+        duration = androidx.compose.material3.SnackbarDuration.Long,
+      )
+    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) whatsNew = version
+  }
+  whatsNew?.let { v ->
+    com.revanthmukka.pricetrack.ui.update.WhatsNewDialog(version = v, notes = updateViewModel.notesForCurrent(), onDismiss = { whatsNew = null })
+  }
   if (showUpdate && update.release != null) {
     com.revanthmukka.pricetrack.ui.update.UpdateSheet(
       state = update,
@@ -359,7 +389,14 @@ fun AppRoot(instanceId: String = "") {
           onShowBarcode = { value, title, subtitle -> navController.navigate(BarcodeRoute(value, title, subtitle)) },
           topBanner = {
             val release = update.release
-            if (update.showBanner && release != null) {
+            val ready = update.phase as? com.revanthmukka.pricetrack.data.update.UpdatePhase.Ready
+            if (ready != null) {
+              com.revanthmukka.pricetrack.ui.update.UpdateReadyBanner(
+                version = ready.version,
+                onRestart = updateViewModel::installReady,
+                modifier = Modifier.padding(horizontal = com.revanthmukka.pricetrack.ui.theme.Spacing.lg, vertical = com.revanthmukka.pricetrack.ui.theme.Spacing.xs),
+              )
+            } else if (update.showBanner && release != null) {
               com.revanthmukka.pricetrack.ui.update.UpdateBanner(
                 version = release.version.toString(),
                 onOpen = { showUpdate = true },

@@ -43,8 +43,8 @@ android {
     applicationId = "com.revanthmukka.pricetrack"
     minSdk = 29
     targetSdk = 37
-    versionCode = versionCodeOverride ?: 12
-    versionName = versionNameOverride ?: "2.4.1"
+    versionCode = versionCodeOverride ?: 13
+    versionName = versionNameOverride ?: "2.4.2"
     buildConfigField("String", "UPDATE_LATEST_URL", "\"$updateUrl\"")
     manifestPlaceholders["networkSecurityConfig"] =
       if (e2eLocalCleartext) "@xml/network_security_config_e2e" else "@xml/network_security_config"

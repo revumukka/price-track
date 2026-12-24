@@ -104,6 +104,7 @@ class RefreshCoordinator
     private val lookups: CostcoPriceLookups,
     private val accounts: AccountRepository,
     private val clock: Clock,
+    private val updates: com.revanthmukka.pricetrack.data.update.UpdateRepository,
   ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val busy = AtomicBoolean(false)
@@ -138,6 +139,7 @@ class RefreshCoordinator
               MemberRefreshInfo(it.id, accounts.isCostcoConnected(it), started[it.id], finished[it.id])
             }
           val plan = RefreshPolicy.plan(what, members, Instant.now(clock), running = false, source, memberId) ?: return@launch
+          if (plan.updateCheck) updates.checkIfDue(com.revanthmukka.pricetrack.domain.update.CheckTrigger.PULL_REFRESH)
           if (plan.dealSync) scheduler.syncNow()
           if (plan.recompute) matching.recompute()
           if (plan.receiptMembers.isNotEmpty()) syncReceipts(plan.receiptMembers)

@@ -43,6 +43,11 @@ class RefreshPolicyTest {
     val receipt = RefreshPolicy.plan(RefreshScope.RECEIPT, listOf(member(1), member(3)), now, false, onlyMember = 3)!!
     assertEquals(listOf(3L), receipt.receiptMembers)
     assertFalse(receipt.dealSync)
+    // Home and Settings also check for a newer Price Track.
+    assertTrue(home.updateCheck)
+    assertFalse(RefreshPolicy.plan(RefreshScope.PURCHASES, members, now, false)!!.updateCheck)
+    val settings = RefreshPolicy.plan(RefreshScope.SETTINGS, members, now, false)!!
+    assertTrue(settings.updateCheck && !settings.dealSync && settings.receiptMembers.isEmpty())
   }
 
   @Test

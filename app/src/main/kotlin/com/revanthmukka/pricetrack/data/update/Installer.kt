@@ -12,6 +12,8 @@ import android.content.pm.Signature
 import android.os.Build
 import androidx.core.content.IntentCompat
 import com.revanthmukka.pricetrack.domain.update.ArchiveFacts
+import com.revanthmukka.pricetrack.domain.update.AutoInstallPolicy
+import com.revanthmukka.pricetrack.domain.update.ConfirmRoute
 import com.revanthmukka.pricetrack.domain.update.InstalledFacts
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -92,8 +94,26 @@ class ApkInstaller
   ) {
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    /** Who installed the current version (Price Track itself after its first in-app update, or Komi, a browser...). */
+    fun installerOfRecord(): String? =
+      runCatching {
+        val pm = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          pm.getInstallSourceInfo(context.packageName).installingPackageName
+        } else {
+          @Suppress("DEPRECATION")
+          pm.getInstallerPackageName(context.packageName)
+        }
+      }.getOrNull()
+
+    fun installerIsSelf(): Boolean = installerOfRecord() == context.packageName
+
     @SuppressLint("RequestInstallPackagesPolicy")
-    suspend fun install(file: File) =
+    suspend fun install(
+      file: File,
+      automatic: Boolean = false,
+      version: String = "",
+    ) =
       withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val params =
@@ -112,7 +132,11 @@ class ApkInstaller
             }
           }
           val status =
-            Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_STATUS).setPackage(context.packageName)
+            Intent(context, UpdateInstallReceiver::class.java)
+              .setAction(ACTION_STATUS)
+              .setPackage(context.packageName)
+              .putExtra(EXTRA_AUTOMATIC, automatic)
+              .putExtra(EXTRA_VERSION, version)
           // The installer fills in status extras, so this PendingIntent must be mutable.
           val pending =
             PendingIntent.getBroadcast(context, sessionId, status, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -122,6 +146,8 @@ class ApkInstaller
 
     companion object {
       const val ACTION_STATUS = "com.revanthmukka.pricetrack.UPDATE_INSTALL_STATUS"
+      const val EXTRA_AUTOMATIC = "automatic"
+      const val EXTRA_VERSION = "version"
       private const val BUFFER = 64 * 1024
     }
   }
@@ -139,12 +165,20 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
       PackageInstaller.STATUS_PENDING_USER_ACTION -> {
         val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-        if (confirm != null) {
-          confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          runCatching { context.startActivity(confirm) }
-            .onFailure { updates.onInstallOutcome(InstallOutcome.Failure("Couldn't open the install confirmation.")) }
+        val automatic = intent.getBooleanExtra(ApkInstaller.EXTRA_AUTOMATIC, false)
+        updates.onUserActionRequired()
+        when (AutoInstallPolicy.onUserActionRequired(automatic)) {
+          // Never pops up over what the user is doing: one tap on the notification is the system prompt.
+          ConfirmRoute.NOTIFY -> updates.notifyReady(intent.getStringExtra(ApkInstaller.EXTRA_VERSION).orEmpty(), confirm)
+          ConfirmRoute.SHOW_NOW -> {
+            if (confirm != null) {
+              confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              runCatching { context.startActivity(confirm) }
+                .onFailure { updates.onInstallOutcome(InstallOutcome.Failure("Couldn't open the install confirmation.")) }
+            }
+            updates.onConfirmationShown()
+          }
         }
-        updates.onConfirmationShown()
       }
       PackageInstaller.STATUS_SUCCESS -> updates.onInstallOutcome(InstallOutcome.Success)
       else -> {
@@ -167,5 +201,22 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         updates.onInstallOutcome(InstallOutcome.Failure(text))
       }
     }
+  }
+}
+
+/**
+ * Runs in the new version right after it replaced the old one. When Price Track's own updater
+ * installed it while the app wasn't open, a quiet notification says so (it can't reopen itself).
+ */
+@AndroidEntryPoint
+class UpdatedReceiver : BroadcastReceiver() {
+  @Inject lateinit var updates: UpdateRepository
+
+  override fun onReceive(
+    context: Context,
+    intent: Intent,
+  ) {
+    if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+    updates.onPackageReplaced()
   }
 }
