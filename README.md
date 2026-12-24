@@ -102,6 +102,11 @@ the site loads it. If it still can't be read, cards bought before that refund as
 (**Yes, claimed** or **Not yet**) and stay out of the total until you answer. Receipts saved earlier
 without lines get them on the next sync; each refund line is applied only once.
 
+## Savings
+
+Tap the total in History (or Savings in the rail on wide screens) to see what you recovered all time and
+this year, a 12 month chart, best claims, value per trip and totals by store and member.
+
 ## Cards and barcodes
 
 - **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
