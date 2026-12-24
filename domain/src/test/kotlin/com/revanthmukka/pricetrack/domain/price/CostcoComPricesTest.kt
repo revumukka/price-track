@@ -84,6 +84,57 @@ class CostcoComPricesTest {
     assertEquals(CostcoLookup.Challenge, CostcoComPrices.parse(CostcoPageScan("u", challenge = true), listOf("1896208")))
   }
 
+  /** The site's own `products` response (synthetic): costco.com online entry plus one warehouse entry. */
+  private val productsJson =
+    """
+    {"data":{"products":{
+      "catalogData":[{"itemNumber":"1896208","itemId":"100000001","published":true,"locale":"en-us",
+        "priceData":{"price":"14.99","listPrice":"14.99"},"description":{"shortDescription":"Sample Cotton Swabs"}}],
+      "fulfillmentData":[
+        {"itemNumber":"1896208","warehouseNumber":"847_0-wm","channel":"online","price":14.99,"listPrice":14.99},
+        {"itemNumber":"1111111","warehouseNumber":"115","channel":"warehouse","price":3.49,"listPrice":3.49},
+        {"itemNumber":"1896208","warehouseNumber":"115","channel":"warehouse","price":12.49,"listPrice":12.49}
+      ]}}}
+    """.trimIndent()
+
+  @Test
+  fun `warehouse price from the site's products response wins over costco dot com`() {
+    val r = CostcoComPrices.parse(CostcoPageScan("u", apiTexts = listOf(searchJson, productsJson)), listOf("1896208")) as CostcoLookup.Found
+    assertTrue(r.warehouse)
+    assertEquals(1249L, r.onlineCents)
+    assertNull(r.siteFinalCents)
+    assertEquals(1049L, r.finalCents(bookDiscountCents = 200))
+  }
+
+  @Test
+  fun `warehouse price objects and fields on the item`() {
+    val nested = """{"items":[{"itemNumber":"1896208","price":"14.99","warehouse":{"warehouseNumber":"115","price":"11.99"}}]}"""
+    val r = CostcoComPrices.parse(CostcoPageScan("u", apiTexts = listOf(nested)), listOf("1896208")) as CostcoLookup.Found
+    assertTrue(r.warehouse)
+    assertEquals(1199L, r.onlineCents)
+    val field = """{"itemNumber":"1896208","price":"14.99","warehousePrice":"13.49"}"""
+    assertEquals(1349L, (CostcoComPrices.parse(CostcoPageScan("u", apiTexts = listOf(field)), listOf("1896208")) as CostcoLookup.Found).onlineCents)
+  }
+
+  @Test
+  fun `online-only, other items and costco dot com locations are never a warehouse price`() {
+    val online =
+      """{"fulfillmentData":[{"itemNumber":"1896208","warehouseNumber":"847_0-wm","price":14.99},""" +
+        """{"itemNumber":"1111111","warehouseNumber":"115","channel":"warehouse","price":3.49}]}"""
+    val r = CostcoComPrices.parse(CostcoPageScan("u", apiTexts = listOf(online)), listOf("1896208")) as CostcoLookup.Found
+    assertEquals(false, r.warehouse)
+    assertEquals(1499L, r.onlineCents)
+    assertNull(CostcoComPrices.warehousePrice(searchJson, setOf("1896208")))
+  }
+
+  @Test
+  fun `warehouse label in the price ranking`() {
+    assertEquals(
+      DealPrice.FromCostcoCom(1049, 1249, 200, warehouse = true),
+      DealPricing.describe(PromoType.AMOUNT_OFF, 200, null, null, null, null, null, 1249, null, onlineIsWarehouse = true),
+    )
+  }
+
   @Test
   fun `ranking book, shelf, costco dot com, then paid`() {
     assertEquals(DealPrice.FromCostcoCom(1299, 1499, 200), DealPricing.describe(PromoType.AMOUNT_OFF, 200, null, null, null, 1599, null, 1499, 1299))

@@ -33,6 +33,9 @@ class AccountSessions
     /** Account whose cookies currently live in the shared (non-isolated) session, if any. */
     @Volatile private var sharedSessionOwner: Long? = null
 
+    /** Account whose cookies are in the shared session (only meaningful when not [isolated]). */
+    val sharedOwner: Long? get() = sharedSessionOwner
+
     private companion object {
       const val PREFS = "webview_profiles"
       const val KEY_PENDING = "pending_delete"

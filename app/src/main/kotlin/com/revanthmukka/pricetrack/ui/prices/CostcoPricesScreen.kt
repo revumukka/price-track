@@ -50,10 +50,9 @@ import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AccountSessions
 import com.revanthmukka.pricetrack.data.repo.DealRepository
-import com.revanthmukka.pricetrack.domain.price.CostcoComPrices
+import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.domain.price.AutoPricePolicy
 import com.revanthmukka.pricetrack.domain.price.CostcoLookup
-import com.revanthmukka.pricetrack.domain.price.CostcoPageScan
-import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.ui.CostcoPricesRoute
 import com.revanthmukka.pricetrack.ui.common.DocumentReader
 import com.revanthmukka.pricetrack.ui.sync.BridgeProtocol
@@ -65,15 +64,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
 import java.time.Clock
 import java.time.LocalDate
 import javax.inject.Inject
@@ -112,6 +109,8 @@ class CostcoPricesViewModel
     private val accounts: AccountRepository,
     private val sessions: AccountSessions,
     private val documents: DocumentReader,
+    private val settings: SettingsRepository,
+    private val lookups: CostcoPriceLookups,
     private val clock: Clock,
     savedState: SavedStateHandle,
   ) : ViewModel() {
@@ -131,8 +130,10 @@ class CostcoPricesViewModel
     private val json = Json { ignoreUnknownKeys = true }
 
     init {
+      // Hidden lookups wait while this page is open.
+      lookups.visibleStarted()
       viewModelScope.launch {
-        memberId = accounts.all().firstOrNull { it.store == StoreIds.COSTCO }?.id
+        memberId = costcoLookupMember(accounts, sessions)
         val ids = route.dealIds.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet().ifEmpty { null }
         val jobs =
           deals
@@ -180,20 +181,11 @@ class CostcoPricesViewModel
     }
 
     fun onMessage(raw: String) {
-      val o = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return
-      if ((o["type"] as? JsonPrimitive)?.contentOrNull != "prices") return
       val job = _state.value.current ?: return
       if (_state.value.phase != PricesPhase.RUNNING) return
-      val scan =
-        CostcoPageScan(
-          url = o.str("url"),
-          title = o.str("title"),
-          apiTexts = (o["apiTexts"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
-          pageText = o.str("pageText"),
-          jsonLd = (o["jsonLd"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
-          challenge = (o["challenge"] as? JsonPrimitive)?.booleanOrNull == true,
-        )
-      when (val r = CostcoComPrices.parse(scan, listOf(job.itemNumber))) {
+      val reading = readPricesMessage(json, raw, job.itemNumber) ?: return
+      val url = reading.url
+      when (val r = reading.lookup) {
         CostcoLookup.Challenge -> {
           watchdog?.cancel()
           _state.update { it.copy(phase = PricesPhase.NEEDS_USER) }
@@ -201,7 +193,8 @@ class CostcoPricesViewModel
         is CostcoLookup.Found -> {
           watchdog?.cancel()
           viewModelScope.launch {
-            deals.saveOnlinePrice(job.dealId, r.onlineCents, r.finalCents(job.discountCents), scan.url, found = true)
+            gotThrough()
+            deals.saveOnlinePrice(job.dealId, r.onlineCents, r.finalCents(job.discountCents), url, found = true, warehouse = r.warehouse)
             _state.update { it.copy(found = it.found + 1) }
             next()
           }
@@ -212,12 +205,18 @@ class CostcoPricesViewModel
             viewModelScope.launch {
               delay(NOT_FOUND_GRACE_MS)
               watchdog?.cancel()
-              deals.saveOnlinePrice(job.dealId, null, null, scan.url, found = false)
+              gotThrough()
+              deals.saveOnlinePrice(job.dealId, null, null, url, found = false)
               _state.update { it.copy(notFound = it.notFound + 1) }
               next()
             }
         }
       }
+    }
+
+    /** A lookup on this visible page got past any challenge: automatic lookups may run again. */
+    private suspend fun gotThrough() {
+      settings.setCostcoPricesPausedUntil(AutoPricePolicy.pausedUntilAfterVisibleLookup(settings.costcoPricesPausedUntil.first(), challenge = false))
     }
 
     private fun next() {
@@ -239,14 +238,16 @@ class CostcoPricesViewModel
 
     fun cancel() = finish()
 
+    override fun onCleared() {
+      lookups.visibleEnded()
+    }
+
     private fun finish() {
       pendingNotFound?.cancel()
       watchdog?.cancel()
       injectJob?.cancel()
       _state.update { it.copy(phase = PricesPhase.DONE) }
     }
-
-    private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
     companion object {
       const val MAX_ITEMS = 40

@@ -8,6 +8,7 @@ import com.revanthmukka.pricetrack.domain.DateRange
 import com.revanthmukka.pricetrack.domain.MatchMode
 import com.revanthmukka.pricetrack.domain.PromoType
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import com.revanthmukka.pricetrack.domain.price.PriceCandidate
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -17,6 +18,33 @@ import java.time.Instant
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** deals.onlineStatus values (no schema change: a warehouse price is a status, not a column). */
+object OnlineStatus {
+  const val FOUND = "found"
+  const val WAREHOUSE = "warehouse"
+  const val NOT_FOUND = "not_found"
+}
+
+internal fun onlineStatusOf(
+  found: Boolean,
+  warehouse: Boolean,
+): String =
+  when {
+    !found -> OnlineStatus.NOT_FOUND
+    warehouse -> OnlineStatus.WAREHOUSE
+    else -> OnlineStatus.FOUND
+  }
+
+/** An active Costco deal with an exact item number and no printed or typed price: costco.com can fill it in. */
+fun DealEntity.wantsCostcoPrice(today: LocalDate): Boolean =
+  store == StoreIds.COSTCO &&
+    matchMode == MatchMode.EXACT &&
+    promoType == PromoType.AMOUNT_OFF &&
+    finalPriceCents == null &&
+    shelfPriceCents == null &&
+    normalizeItemNumber(itemNumber).length >= 4 &&
+    (promoEnd == null || !promoEnd.isBefore(today))
 
 /** A deal ready to be stored (from OCR, post text or the manual form). */
 data class NewDeal(
@@ -80,14 +108,17 @@ class DealRepository
         .all()
         .filter { d ->
           (ids == null || d.id in ids) &&
-            d.store == StoreIds.COSTCO &&
-            d.matchMode == MatchMode.EXACT &&
-            d.promoType == PromoType.AMOUNT_OFF &&
-            d.finalPriceCents == null &&
-            d.shelfPriceCents == null &&
-            (d.promoEnd == null || !d.promoEnd.isBefore(today)) &&
+            d.wantsCostcoPrice(today) &&
             (ids != null || d.onlineCheckedAt == null || d.onlineCheckedAt.isBefore(now.minus(java.time.Duration.ofDays(7))))
         }.sortedBy { it.promoEnd ?: LocalDate.MAX }
+
+    /** Every Costco deal that can get a costco.com price, with its last lookup (the auto lookup policy picks). */
+    suspend fun costcoPriceCandidates(today: LocalDate): List<PriceCandidate> =
+      dao
+        .all()
+        .filter { it.wantsCostcoPrice(today) }
+        .sortedBy { it.promoEnd ?: LocalDate.MAX }
+        .map { PriceCandidate(it.id, it.itemNumber, it.onlineCheckedAt, it.onlinePriceCents != null, it.discountCents) }
 
     suspend fun saveOnlinePrice(
       dealId: Long,
@@ -95,7 +126,8 @@ class DealRepository
       finalCents: Long?,
       url: String,
       found: Boolean,
-    ) = dao.setOnlinePrice(dealId, onlineCents, finalCents, url.take(500), Instant.now(clock), if (found) "found" else "not_found")
+      warehouse: Boolean = false,
+    ) = dao.setOnlinePrice(dealId, onlineCents, finalCents, url.take(500), Instant.now(clock), onlineStatusOf(found, warehouse))
 
     /** The shelf price the user typed for a deal (null clears it). */
     suspend fun setShelfPrice(

@@ -34,6 +34,8 @@ sealed interface CostcoLookup {
     val siteFinalCents: Long?,
     val name: String = "",
     val url: String = "",
+    /** The price is the one for a warehouse (from the site's own product data), not costco.com's. */
+    val warehouse: Boolean = false,
   ) : CostcoLookup {
     /** Final price: costco.com's own discounted price, else the online price minus the book discount. */
     fun finalCents(bookDiscountCents: Long?): Long =
@@ -70,6 +72,14 @@ object CostcoComPrices {
   private val AFTER_OFF = Regex("""(?i)\$\s?(\d{1,3}(?:,\d{3})+|\d{1,6})\.(\d{2})\s*(?:\*\s*)?after\s*\$\s?(\d{1,4}(?:\.\d{2})?)\s*off""")
   private val OFF = Regex("""(?i)\$\s?(\d{1,4}(?:\.\d{2})?)\s*off""")
   private const val WINDOW = 400
+  private val WAREHOUSE_NUMBER_KEY = Regex("""(?i)^(?:warehouse_?(?:number|nbr|no|num|id)|whs_?(?:number|nbr|no|num|id)?|wh_?(?:number|nbr|id))$""")
+  private val WAREHOUSE_KEY = Regex("""(?i)warehouse""")
+
+  /** costco.com's own online fulfilment locations ("847_0-wm", "9847-wcs") and other online markers. */
+  private val ONLINE_LOCATION = Regex("""(?i)^(?:9?847\b|9?847_|online|ecom|web|dotcom)""")
+  private val CHANNEL_KEY = Regex("""(?i)^(?:channel|sales_?channel|fulfil+ment_?(?:type|channel)|price_?channel)$""")
+  private val WAREHOUSE_CHANNEL = Regex("""(?i)^(?:warehouse|in_?warehouse|in_?store|store|bm|brick.*)$""")
+  private val ONLINE_CHANNEL = Regex("""(?i)online|ecom|web|delivery|ship|dotcom""")
 
   /** True when a page (URL, title or text) is a challenge, queue or sign-in wall. */
   fun isChallenge(
@@ -85,6 +95,8 @@ object CostcoComPrices {
     if (scan.challenge || isChallenge(scan.url, scan.title, scan.pageText)) return CostcoLookup.Challenge
     val wanted = itemNumbers.map(::normalizeItemNumber).filter { it.length >= 4 }.toSet()
     if (wanted.isEmpty()) return CostcoLookup.NotFound
+    // A warehouse price in what the site loaded wins over the costco.com price.
+    for (text in scan.apiTexts) warehousePrice(text, wanted, scan.url)?.let { return it }
     for (text in scan.apiTexts) fromJson(text, wanted, scan.url)?.let { return it }
     for (text in scan.jsonLd) fromJsonLd(text, wanted, scan.url)?.let { return it }
     fromText(scan.pageText, wanted, scan.url)?.let { return it }
@@ -131,6 +143,89 @@ object CostcoComPrices {
       else -> Unit
     }
     return null
+  }
+
+  /**
+   * A warehouse-specific price in the site's own product data (its `products` response): an entry
+   * for the item tied to a warehouse number that is not costco.com's online location, an entry whose
+   * channel is the warehouse, or a "warehouse" price object or field on the item. Never guesses:
+   * entries for other items or for costco.com online are ignored.
+   */
+  fun warehousePrice(
+    text: String,
+    wanted: Set<String>,
+    url: String = "",
+  ): CostcoLookup.Found? {
+    if (!WAREHOUSE_KEY.containsMatchIn(text) && !text.contains("whs", ignoreCase = true)) return null
+    val root = runCatching { json.parseToJsonElement(text) }.getOrNull() ?: return null
+    return walkWarehouse(root, wanted, url, context = null, depth = 0)
+  }
+
+  private fun itemNumberOf(
+    o: JsonObject,
+    wanted: Set<String>,
+  ): String? =
+    o.entries.firstNotNullOfOrNull { (k, v) ->
+      if (!ITEM_KEY.matches(k) || WAREHOUSE_NUMBER_KEY.matches(k)) return@firstNotNullOfOrNull null
+      val raw = (v as? JsonPrimitive)?.contentOrNull ?: (v as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
+      raw?.let { normalizeItemNumber(it) }?.takeIf { it in wanted }
+    }
+
+  private fun JsonObject.text(key: Regex): String? =
+    entries.firstNotNullOfOrNull { (k, v) -> if (key.matches(k)) (v as? JsonPrimitive)?.contentOrNull?.trim() else null }
+
+  private fun walkWarehouse(
+    e: JsonElement,
+    wanted: Set<String>,
+    url: String,
+    context: String?,
+    depth: Int,
+  ): CostcoLookup.Found? {
+    if (depth > 12) return null
+    when (e) {
+      is JsonObject -> {
+        val number = itemNumberOf(e, wanted) ?: context
+        if (number != null) {
+          warehouseEntry(e)?.let { (online, final) -> return CostcoLookup.Found(number, online, final, url = url, warehouse = true) }
+        }
+        for (v in e.values) walkWarehouse(v, wanted, url, number, depth + 1)?.let { return it }
+      }
+      is JsonArray -> for (v in e) walkWarehouse(v, wanted, url, context, depth + 1)?.let { return it }
+      else -> Unit
+    }
+    return null
+  }
+
+  /** (price, final or null) when [o] is a warehouse price entry or carries a warehouse price. */
+  private fun warehouseEntry(o: JsonObject): Pair<Long, Long?>? {
+    val location = o.text(WAREHOUSE_NUMBER_KEY)
+    val channel = o.text(CHANNEL_KEY)
+    if (channel != null && ONLINE_CHANNEL.containsMatchIn(channel)) return null
+    if (location != null && (location.isEmpty() || ONLINE_LOCATION.containsMatchIn(location))) return null
+    if (location != null || (channel != null && WAREHOUSE_CHANNEL.matches(channel))) {
+      ownPrices(o)?.let { return it }
+    }
+    // "warehousePrice": 12.49, or "warehouse": { "price": 12.49 } on the item.
+    for ((k, v) in o) {
+      if (!WAREHOUSE_KEY.containsMatchIn(k) || WAREHOUSE_NUMBER_KEY.matches(k)) continue
+      when (v) {
+        is JsonPrimitive -> if (k.contains("price", ignoreCase = true)) cents(v)?.let { return it to null }
+        is JsonObject -> {
+          val loc = v.text(WAREHOUSE_NUMBER_KEY)
+          if (loc != null && (loc.isEmpty() || ONLINE_LOCATION.containsMatchIn(loc))) continue
+          ownPrices(v)?.let { return it }
+        }
+        else -> Unit
+      }
+    }
+    return null
+  }
+
+  /** Like [prices], but only from the object's own fields (a warehouse entry, not its parent product). */
+  private fun ownPrices(o: JsonObject): Pair<Long, Long?>? {
+    val flat = JsonObject(o.filterValues { it !is JsonObject && it !is JsonArray || (it is JsonArray && it.firstOrNull() is JsonPrimitive) })
+    val priceObjects = o.filter { (k, v) -> v is JsonObject && k.contains("price", ignoreCase = true) }
+    return prices(JsonObject(flat + priceObjects))
   }
 
   /** (online, site final or null) from price-like fields of an object (and its direct children). */

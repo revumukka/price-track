@@ -30,7 +30,19 @@ var SEARCH = JSON.stringify({ response: { docs: [
   { item_number: '1111111', item_product_name: 'Other item', item_location_pricing_salePrice: 9.99 },
   { item_number: '1896208', item_product_name: 'Sample Cotton Swabs', item_location_pricing_listPrice: 14.99, item_location_pricing_salePrice: 12.99 }
 ] } });
+var fetchCalls = [];
+/* The site's own `products` op response (synthetic): costco.com online entry plus one warehouse entry. */
+var PRODUCTS = JSON.stringify({ data: { products: {
+  catalogData: [{ itemNumber: '1896208', itemId: '100000001', published: true, locale: 'en-us',
+    priceData: { price: '14.99', listPrice: '14.99' }, description: { shortDescription: 'Sample Cotton Swabs' } }],
+  fulfillmentData: [
+    { itemNumber: '1896208', warehouseNumber: '847_0-wm', channel: 'online', price: 14.99, listPrice: 14.99 },
+    { itemNumber: '1111111', warehouseNumber: '115', channel: 'warehouse', price: 3.49, listPrice: 3.49 },
+    { itemNumber: '1896208', warehouseNumber: '115', channel: 'warehouse', price: 12.49, listPrice: 12.49 }
+  ] } } });
 window.fetch = function (url) {
+  fetchCalls.push(String(url));
+  if (/products\/graphql/.test(url)) { return Promise.resolve(response(200, PRODUCTS)); }
   if (/search/.test(url)) { return Promise.resolve(response(200, SEARCH)); }
   if (/signin/.test(url)) { return Promise.resolve(response(200, '{"price": 1, "x": " 1896208 "}')); }
   return Promise.resolve(response(404, '{}'));
@@ -47,6 +59,15 @@ function sitePage() {
     LD = ['{"@type":"Product","sku":"1896208","offers":{"price":"14.99"}}', '{"@type":"Organization","name":"Costco"}'];
   }
   if (SCENARIO === 'prices-challenge') { window.document.title = 'Access Denied'; }
+  if (SCENARIO === 'prices-warehouse') {
+    /* The product page's own scripts ask for the item with the member's warehouse. */
+    window.fetch('https://ecom-api.costco.com/ebusiness/product/v1/products/graphql', {
+      method: 'POST',
+      body: JSON.stringify({ query: 'query products($itemNumbers: [String]) { products(itemNumbers: $itemNumbers) { catalogData { itemNumber } } }',
+        variables: { itemNumbers: ['1896208'], clientId: 'synthetic-client', locale: ['en-US'], warehouseNumber: '115', channel: 'warehouse' } })
+    });
+    PAGE_TEXT = 'Sample Cotton Swabs\nItem 1896208\n$14.99';
+  }
   if (SCENARIO === 'prices-notfound') { PAGE_TEXT = 'We were not able to find a match for 1896208. Results for other items: Item 2222222 $5.99'; }
 }
 
@@ -68,6 +89,19 @@ function results() {
     check(now - 1767000000000 < 9000, 'reported as soon as the item showed');
   }
   if (SCENARIO === 'prices-challenge') { check(p.challenge === true, 'challenge reported'); }
+  if (SCENARIO === 'prices-warehouse') {
+    var api = p.apiTexts || [];
+    check(api.length === 1, 'the site\'s products response captured, got ' + api.length);
+    var parsed = null;
+    try { parsed = JSON.parse(api[0] || ''); } catch (e) { parsed = null; }
+    var entries = parsed && parsed.data && parsed.data.products && parsed.data.products.fulfillmentData || [];
+    var wh = entries.filter(function (x) { return x.itemNumber === '1896208' && x.warehouseNumber === '115'; });
+    check(wh.length === 1 && wh[0].price === 12.49, 'warehouse entry for the item is in the captured response');
+    check(p.challenge === false, 'no challenge');
+    /* Only the page itself called the products API: the reader never makes requests. */
+    check(fetchCalls.filter(function (u) { return /products\/graphql/.test(u); }).length === 1, 'products API called once, by the site');
+    check(fetchCalls.length === 1, 'no other requests');
+  }
   if (SCENARIO === 'prices-notfound') {
     check((p.apiTexts || []).length === 0 && !p.challenge, 'nothing captured, no challenge');
     check(now - 1767000000000 >= 9000, 'waited the full time before giving up');
