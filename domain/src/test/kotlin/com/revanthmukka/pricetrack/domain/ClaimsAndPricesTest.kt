@@ -89,6 +89,27 @@ class ClaimsAndPricesTest {
   }
 
   @Test
+  fun `positive lines on a refund document are refunds, and refunds without lines are counted`() {
+    val raw =
+      """
+      [{"warehouseNumber": "1227", "transactionDate": "2026-12-22", "transactionBarcode": "21000100000002612220302",
+        "receiptType": "In-Warehouse", "documentType": "WarehouseReceiptDetail", "transactionType": "Refund", "total": 4.00,
+        "itemArray": [{"itemNumber": "2039306", "itemDescription01": "JS JEAN", "unit": 1, "amount": 4.00}]},
+       {"warehouseNumber": "1227", "transactionDate": "2026-12-21", "transactionBarcode": "21000100000002612210303",
+        "receiptType": "In-Warehouse", "documentType": "WarehouseReceiptDetail", "transactionType": "Refund", "total": -7.99}]
+      """.trimIndent()
+    val result = ReceiptJsonParser.parse(raw, fallback)
+    val receipt = result.receipts.single()
+    assertTrue(receipt.isRefund)
+    assertTrue(receipt.items.isEmpty())
+    assertEquals(400L, receipt.returns.single().amountCents)
+    assertEquals("2039306", receipt.returns.single().itemNumber)
+    assertEquals("In-Warehouse/WarehouseReceiptDetail//Refund", receipt.documentType)
+    // The second refund came without lines (its details failed): counted, not silently dropped.
+    assertEquals(1, result.unreadRefunds)
+  }
+
+  @Test
   fun `price adjustment emails are told apart from returns`() {
     val text =
       """

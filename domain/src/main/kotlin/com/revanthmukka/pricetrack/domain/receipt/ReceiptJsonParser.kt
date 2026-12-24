@@ -60,6 +60,7 @@ object ReceiptJsonParser {
     val warnings = mutableListOf<String>()
     val receipts = mutableListOf<ParsedReceipt>()
     var skipped = 0
+    var unreadRefunds = 0
     for (obj in objects) {
       if (isNonMerchandise(obj)) {
         skipped++
@@ -68,14 +69,18 @@ object ReceiptJsonParser {
       val parsed = parseOne(obj, fallbackDate)
       // Refund receipts have no purchases but their returned lines still matter.
       if (parsed.items.isEmpty() && parsed.returns.isEmpty()) {
-        warnings += "Skipped a receipt from ${parsed.purchaseDate} with no purchasable items."
+        if (parsed.isRefund) {
+          unreadRefunds++
+        } else {
+          warnings += "Skipped a receipt from ${parsed.purchaseDate} with no purchasable items."
+        }
         continue
       }
       receipts += parsed
     }
     if (objects.isEmpty()) warnings += "No receipts were found in this JSON."
     if (skipped > 0) warnings += "Skipped $skipped gas station / car wash receipt(s)."
-    return ReceiptParseResult(receipts, warnings, skipped)
+    return ReceiptParseResult(receipts, warnings, skipped, unreadRefunds)
   }
 
   /** Finds receipt objects inside any of the supported wrappers. */
@@ -128,6 +133,8 @@ object ReceiptJsonParser {
         .trim()
 
     val rawItems = (data["items"] as? JsonArray) ?: (data["itemArray"] as? JsonArray) ?: JsonArray(emptyList())
+    // On a refund document every item line is money back, even when Costco prints it positive.
+    val refundDocument = typeKeys.any { refundTypeRegex.containsMatchIn(data.str(it)) }
     val items = mutableListOf<MutableItem>()
     val returns = mutableListOf<MutableReturn>()
     val pendingModifiers = mutableListOf<Pair<String, Long>>()
@@ -162,7 +169,7 @@ object ReceiptJsonParser {
       val rawQty = entry.dec("qty") ?: entry.dec("unit") ?: BigDecimal.ONE
       val hasUnitPrice = entry["unit_price_paid"].isPresent()
       val price = (if (hasUnitPrice) entry.dec("unit_price_paid") else entry.dec("amount")) ?: BigDecimal.ZERO
-      if (rawQty.signum() < 0 || price.signum() < 0) {
+      if (rawQty.signum() < 0 || price.signum() < 0 || (refundDocument && price.signum() > 0)) {
         val returnedQty = rawQty.abs().setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1)
         val lineCents = Money.toCents(price.abs())
         val amount = if (hasUnitPrice) lineCents * returnedQty else lineCents

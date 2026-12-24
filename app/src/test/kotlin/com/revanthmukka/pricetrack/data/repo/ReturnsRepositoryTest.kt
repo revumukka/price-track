@@ -249,6 +249,25 @@ class ReturnsRepositoryTest {
     }
 
   @Test
+  fun `a refund document with a positive line equal to the saving is a claimed adjustment`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      val refund =
+        """
+        [{"warehouseNumber": "1001", "transactionDate": "2026-12-17", "transactionBarcode": "21000100000002612170301",
+          "receiptType": "In-Warehouse", "documentType": "WarehouseReceiptDetail", "transactionType": "Refund", "total": 10.00,
+          "itemArray": [{"itemNumber": "1234567", "itemDescription01": "SAMPLE AIR FRYER", "unit": 1, "amount": 10.00}]},
+         {"warehouseNumber": "1001", "transactionDate": "2026-12-16", "transactionBarcode": "21000100000002612160302",
+          "receiptType": "In-Warehouse", "documentType": "WarehouseReceiptDetail", "transactionType": "Refund", "total": -3.00}]
+        """.trimIndent()
+      val s = receipts.importJson(refund, "test")
+      assertEquals(1, s.claimed)
+      assertEquals(1, s.unreadRefunds)
+      assertTrue(s.message, s.message.contains("Couldn't read 1 refund receipt"))
+      assertEquals(setOf("7654321"), openSavings().keys)
+    }
+
+  @Test
   fun `a sync without refunds says so`() =
     runTest {
       val s = receipts.importJson(purchase, "test")

@@ -27,6 +27,7 @@ let scenarios: [(String, Int, Bool, Bool)] = [
   ("replay-us-unpadded", 1, true, true),
   ("friend-no-azure", 1, true, true),
   ("refunds", 1, true, false),
+  ("detail400-refund", 1, true, false),
 ]
 
 func importer(_ attempt: Int) -> String {

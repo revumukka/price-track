@@ -70,7 +70,8 @@
   var listFields = fieldSet();
   var siteListFields = fieldSet(SITE_RECEIPT_FIELDS, SITE_ITEM_FIELDS);
   var legacyFields = fieldSet();
-  var detailFields = fieldSet();
+  // WarehouseReceiptType (the detail query) has no documentSubType (Costco rejects it with HTTP 400).
+  var detailFields = fieldSet(RECEIPT_FIELDS.filter(function (f) { return f !== 'documentSubType'; }));
   // Our own request variants, tried in order when Costco's gateway rejects the request shape.
   var HARD_VARIANTS = [
     { name: 'full fields, MM/DD/YYYY', format: 'MM/DD/YYYY', fields: listFields },
@@ -78,7 +79,9 @@
     { name: 'site fields, YYYY-MM-DD', format: 'YYYY-MM-DD', fields: siteListFields }
   ];
   // Extra list requests that make sure refund documents are included; dropped once Costco rejects them.
-  var REFUND_VARIANTS = [{ name: 'documentSubType=refund', vars: { documentSubType: 'refund' } }];
+  // No extra refund requests: "all/refund" is an invalid combination, and refund documents already
+  // come back in the all/all list.
+  var REFUND_VARIANTS = [];
   var rejectedVariants = {};
   var credentialsMode = null;
 
@@ -483,7 +486,7 @@
       } else if (diag.gatewayErrors.length < 8) {
         diag.gatewayErrors.push({ via: via, status: resp.status, statusCode: info.statusCode, errorCode: info.errorCode, descr: info.descr });
       }
-      throw errorWith('HTTP_' + resp.status, [info.statusCode, info.descr].filter(Boolean).join(' ').slice(0, 200), { status: resp.status });
+      throw errorWith('HTTP_' + resp.status, [info.statusCode, info.descr].filter(Boolean).join(' ').slice(0, 200), { status: resp.status, body: String(text || '').slice(0, 8000) });
     }
     if (!json) { throw errorWith('BAD_RESPONSE', 'HTTP ' + resp.status + ' returned non-JSON: ' + scrub(text).slice(0, 160)); }
     return json;
@@ -592,22 +595,55 @@
     }
   }
 
-  /* Runs a query; when Costco's schema no longer has a field, drop it and retry. */
+  /* Gateway errors arrive as JSON inside JSON inside JSON: undo the escaping before reading them. */
+  function unescapeDeep(text) {
+    var t = String(text || '');
+    for (var i = 0; i < 4; i++) {
+      var next = t.replace(/\\+u0027/g, "'").replace(/\\u0027/g, "'").replace(/\\+"/g, '"').replace(/\\+'/g, "'");
+      if (next === t) { break; }
+      t = next;
+    }
+    return t.replace(/\u0027/g, "'");
+  }
+  /* Every "Cannot query field 'X' on type 'Y'" in an error text, as field names. */
+  function missingFields(text) {
+    var out = [];
+    var re = /Cannot query field\s*["']?(\w+)["']?(?:\s*on type\s*["']?(\w+)["']?)?/gi;
+    var t = unescapeDeep(text);
+    var m;
+    while ((m = re.exec(t)) !== null) { if (out.indexOf(m[1]) < 0) { out.push(m[1]); } }
+    return out;
+  }
+  function dropFields(fields, names, tried) {
+    var removed = false;
+    names.forEach(function (f) {
+      if (tried[f]) { return; }
+      tried[f] = true;
+      if (f === 'itemArray') { fields.item = []; removed = true; return; }
+      var i = fields.receipt.indexOf(f);
+      if (i >= 0) { fields.receipt.splice(i, 1); removed = true; }
+      var j = fields.item.indexOf(f);
+      if (j >= 0) { fields.item.splice(j, 1); removed = true; }
+    });
+    return removed;
+  }
+
+  /* Runs a query; when Costco's schema no longer has a field, drop it and retry (also for HTTP 400 gateway faults). */
   async function gqlAdaptive(build, variables, fields, via) {
+    var tried = {};
     for (var attempt = 0; attempt < 15; attempt++) {
-      var json = await gql(build(fields), variables, via);
+      var json;
+      try {
+        json = await gql(build(fields), variables, via);
+      } catch (e) {
+        if (e && e.status === 400 && dropFields(fields, missingFields(e.body || e.message), tried)) {
+          log((via || 'query') + ': dropped a field Costco does not have, retrying.');
+          continue;
+        }
+        throw e;
+      }
       if (!json.errors || !json.errors.length) { return json; }
-      var removed = false;
-      json.errors.forEach(function (err) {
-        var m = /Cannot query field ["']?(\w+)["']?/i.exec((err && err.message) || '');
-        if (!m) { return; }
-        var f = m[1];
-        if (f === 'itemArray') { fields.item = []; removed = true; return; }
-        var i = fields.receipt.indexOf(f);
-        if (i >= 0) { fields.receipt.splice(i, 1); removed = true; }
-        var j = fields.item.indexOf(f);
-        if (j >= 0) { fields.item.splice(j, 1); removed = true; }
-      });
+      var removed = dropFields(fields, missingFields(JSON.stringify(json.errors)), tried);
       noteGraphqlErrors(json);
       if (!removed) {
         if (hasData(json)) { return json; }
@@ -757,8 +793,13 @@
       : 'k:' + [r.transactionDateTime, r.transactionDate, r.warehouseNumber, r.registerNumber, r.transactionNumber, r.total].join('|');
   }
   /* Posts new receipts untouched (refunds, negative and price adjustment lines included). */
+  function isRefundDoc(r) {
+    return /refund|return/i.test([r && r.transactionType, r && r.documentType, r && r.documentSubType, r && r.receiptType].join(' '));
+  }
   async function ingest(list) {
     var batch = [];
+    // Refund receipts first: their details are what shows claimed adjustments.
+    list = (list || []).slice().sort(function (a, b) { return (isRefundDoc(b) ? 1 : 0) - (isRefundDoc(a) ? 1 : 0); });
     for (var k = 0; k < (list || []).length; k++) {
       var r = list[k];
       if (!r || typeof r !== 'object') { continue; }

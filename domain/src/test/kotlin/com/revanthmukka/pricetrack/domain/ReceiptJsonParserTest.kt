@@ -219,6 +219,11 @@ class ReceiptJsonParserTest {
     val raw = """{"transactionDate":"2026-12-17","documentType":"Refund","itemArray":[]}"""
     val result = ReceiptJsonParser.parse(raw, fallback)
     assertTrue(result.receipts.isEmpty())
-    assertTrue(result.warnings.any { it.contains("no purchasable items") })
+    // An empty refund document means its details couldn't be read; it is counted, not warned.
+    assertEquals(1, result.unreadRefunds)
+    val sale = """{"transactionDate":"2026-12-17","itemArray":[]}"""
+    val saleResult = ReceiptJsonParser.parse(sale, fallback)
+    assertTrue(saleResult.receipts.isEmpty())
+    assertTrue(saleResult.warnings.any { it.contains("no purchasable items") })
   }
 }

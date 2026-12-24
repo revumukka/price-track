@@ -48,6 +48,8 @@ data class ImportSummary(
   val refundReceipts: Int = 0,
   /** Privacy-safe refund details for Copy diagnostics. */
   val refundDiagnostics: RefundDiagnostics = RefundDiagnostics(),
+  /** Refund receipts whose lines couldn't be read (details failed). */
+  val unreadRefunds: Int = 0,
 ) {
   val message: String
     get() =
@@ -57,9 +59,10 @@ data class ImportSummary(
         if (duplicates > 0) append(" $duplicates already saved.")
         if (claimed > 0) {
           append(" Moved $claimed claimed item${if (claimed == 1) "" else "s"} to History.")
-        } else if (refundReceipts == 0) {
+        } else if (refundReceipts == 0 && unreadRefunds == 0) {
           append(" No refunds found.")
         }
+        if (unreadRefunds > 0) append(" Couldn't read $unreadRefunds refund receipt${if (unreadRefunds == 1) "" else "s"}.")
         if (returned > 0) append(" $returned returned.")
         if (review > 0) append(" $review to review.")
         if (shared > 0) append(" $shared also under another member.")
@@ -183,7 +186,20 @@ class ReceiptRepository
       val refundReceipts = result.receipts.count { it.isRefund || it.returns.isNotEmpty() }
       if (imported > 0 || claimed > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
-      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned, returned, claimed, review, refundReceipts, diagnostics)
+      return ImportSummary(
+        imported,
+        duplicates,
+        items,
+        warnings.distinct(),
+        shared,
+        reassigned,
+        returned,
+        claimed,
+        review,
+        refundReceipts,
+        diagnostics,
+        result.unreadRefunds,
+      )
     }
 
     private suspend fun insert(

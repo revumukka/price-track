@@ -127,4 +127,6 @@ data class ReceiptParseResult(
   val receipts: List<ParsedReceipt>,
   val warnings: List<String>,
   val skippedNonMerchandise: Int = 0,
+  /** Refund receipts that came without any lines (their details couldn't be read). */
+  val unreadRefunds: Int = 0,
 )

@@ -68,7 +68,9 @@ var NEW = {
   'replay-daterange-iso': { azure: true, format: 'iso-range', siteSpan: 60, siteResponse: 'null', siteDetail: false, trigger: 'navigate', data: 'shop' },
   'replay-us-unpadded': { azure: false, format: 'us-unpad', siteSpan: 30, siteResponse: 'null', siteDetail: false, trigger: 'navigate', data: 'shop' },
   'friend-no-azure': { azure: false, format: 'us-pad', siteSpan: 90, siteResponse: 'full', siteDetail: false, trigger: 'tab', data: 'shop' },
-  'refunds': { azure: true, format: 'us-pad', acceptsHardcoded: true, refundVariant: 'accept', data: 'refunds' }
+  'refunds': { azure: true, format: 'us-pad', acceptsHardcoded: true, refundVariant: 'accept', data: 'refunds' },
+  /* 2.3.3 field report: list without itemArray, detail 400 for documentSubType (escaped error), Refund with a +$4.00 line. */
+  'detail400-refund': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailRejectsSubType: true, data: 'detail400' }
 };
 var CFG = NEW[SCENARIO] || null;
 
@@ -99,7 +101,19 @@ DETAILS[S1.transactionBarcode] = { transactionBarcode: S1.transactionBarcode, it
 DETAILS[S2.transactionBarcode] = { transactionBarcode: S2.transactionBarcode, itemArray: [{ itemNumber: '782796', itemDescription01: 'KS WATER', unit: 1, amount: 3.99 }] };
 DETAILS[RF3.transactionBarcode] = { transactionBarcode: RF3.transactionBarcode, transactionType: 'Sales', total: 15.00,
   itemArray: [{ itemNumber: '3333333', itemDescription01: 'KS BATTERIES', unit: -1, amount: -15.00 }] };
-var DATA = CFG && CFG.data === 'refunds' ? [RF1, PA1, AMB1, PA2, RF2, RF3] : [S1, S2, RF1, OLD1];
+var J1 = { transactionBarcode: '21000100000002612100301', transactionDate: iso(daysAgo(14)), _d: daysAgo(14), warehouseNumber: 1227, receiptType: 'In-Warehouse',
+  documentType: 'WarehouseReceiptDetail', transactionType: 'Sales', total: 17.99, totalItemCount: 1 };
+var JR = { transactionBarcode: '21000100000002612220302', transactionDate: iso(daysAgo(2)), _d: daysAgo(2), warehouseNumber: 1227, receiptType: 'In-Warehouse',
+  documentType: 'WarehouseReceiptDetail', transactionType: 'Refund', total: 4.00, totalItemCount: 1 };
+DETAILS[J1.transactionBarcode] = { transactionBarcode: J1.transactionBarcode, itemArray: [{ itemNumber: '2039306', itemDescription01: 'JS JEAN', unit: 1, amount: 17.99 }] };
+DETAILS[JR.transactionBarcode] = { transactionBarcode: JR.transactionBarcode, itemArray: [{ itemNumber: '2039306', itemDescription01: 'JS JEAN', unit: 1, amount: 4.00 }] };
+/* Costco's real gateway text: JSON escaped inside JSON, apostrophes as \\u0027. */
+var SUBTYPE_FAULT = JSON.stringify({ context: { statusMessage: { statusCode: 'APIGATEWAY.BACKEND.FAULT', errorCode: '400',
+  descr: JSON.stringify(JSON.stringify({ errors: [{ errorMessage: "Cannot query field 'documentSubType' on type 'WarehouseReceiptType'. Did you mean 'documentType'?" }] })).replace(/'/g, '\\\\u0027') } } });
+var ITEMID_FAULT = SUBTYPE_FAULT.replace('documentSubType', 'itemIdentifier').replace('WarehouseReceiptType', 'WarehouseReceiptItemType');
+var subtypeRejections = 0;
+var itemIdRejections = 0;
+var DATA = CFG && CFG.data === 'refunds' ? [RF1, PA1, AMB1, PA2, RF2, RF3] : CFG && CFG.data === 'detail400' ? [J1, JR] : [S1, S2, RF1, OLD1];
 var REFUND_ONLY = [RF4];
 function strip(r) { var o = {}; Object.keys(r).forEach(function (k) { if (k[0] !== '_') { o[k] = r[k]; } }); return o; }
 
@@ -232,6 +246,9 @@ function strictServer(body, headers) {
   if (!CFG.acceptsHardcoded && hget(headers, 'client-identifier') !== SITE_IDENT) { return response(400, FAULT_TEXT); }
   var v = body.variables || {};
   if (v.barcode !== undefined) {
+    if (CFG.detailRejectsSubType && /documentSubType/.test(body.query)) { subtypeRejections++; return response(400, SUBTYPE_FAULT); }
+    // The same escaped gateway format for another unknown field: pruning must read it and retry once.
+    if (CFG.detailRejectsSubType && /itemIdentifier/.test(body.query)) { itemIdRejections++; return response(400, ITEMID_FAULT); }
     var d = DETAILS[v.barcode];
     return response(200, { data: { receiptsWithCounts: { receipts: d ? [d] : [] } } });
   }
@@ -411,6 +428,18 @@ function newScenarioChecks(check, r) {
     return (c.query === SITE_LIST_QUERY || c.query === SITE_RANGE_QUERY) && !(c.variables && c.variables.documentSubType === 'refund');
   });
 
+  if (SCENARIO === 'detail400-refund') {
+    var jr = receipt(JR);
+    var j1 = receipt(J1);
+    check(jr && line(jr, 'JS JEAN') && line(jr, 'JS JEAN').amount === 4.00, 'refund detail (+4.00 JS JEAN) not read after dropping documentSubType');
+    check(j1 && line(j1, 'JS JEAN') && line(j1, 'JS JEAN').amount === 17.99, 'sales detail not read');
+    check(r.receipts[0] && r.receipts[0].transactionBarcode === JR.transactionBarcode, 'refund receipts should be read first');
+    check(subtypeRejections === 0, 'the detail query still asks for documentSubType (' + subtypeRejections + ')');
+    check(itemIdRejections === 1, 'escaped "Cannot query field" not pruned and retried exactly once (' + itemIdRejections + ')');
+    check(!calls.some(function (c) { return c.variables && c.variables.documentSubType === 'refund'; }), 'the invalid all/refund request was sent');
+    check(r.done && r.done.detailFailures === 0, 'detail failures: ' + (r.done && r.done.detailFailures));
+    return;
+  }
   if (SCENARIO === 'refunds') {
     check(r.diag.strategies.indexOf('hardcoded') >= 0, 'expected the hardcoded strategy to import refunds');
     var rf1 = receipt(RF1);
@@ -429,10 +458,9 @@ function newScenarioChecks(check, r) {
     var rf3 = receipt(RF3);
     check(rf3 && rf3.total === -15.00 && rf3.transactionType === 'Refund', 'refund detail overwrote the refund identity');
     check(line(rf3, 'KS BATTERIES') && line(rf3, 'KS BATTERIES').amount === -15.00, 'refund detail lines missing');
-    check(!!receipt(RF4), 'refund-only document (documentSubType=refund) not imported');
-    var rv = r.diag.refundVariants['documentSubType=refund'];
-    check(rv && rv.status === 'accepted', 'refund variant not reported as accepted: ' + JSON.stringify(rv));
-    check(r.receipts.length === 7, 'expected 7 receipts, got ' + r.receipts.length);
+    // 2.3.4: no extra refund request (all/refund is invalid); refunds come back in the all/all list.
+    check(!calls.some(function (c) { return c.variables && c.variables.documentSubType === 'refund'; }), 'the invalid all/refund request was sent');
+    check(r.receipts.length === 6, 'expected 6 receipts, got ' + r.receipts.length);
     return;
   }
 
