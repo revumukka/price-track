@@ -1,28 +1,35 @@
 /*
- * Costco Price Watch receipt importer. Runs INSIDE the costco.com page the user signed in to,
- * using that page's own session (no credentials are read, stored or automated).
+ * Price Track receipt importer. Runs INSIDE the costco.com page the user signed in to, using that
+ * page's own session (no credentials are read, stored or automated).
  *
- * It calls the same GraphQL endpoint the costco.com "Orders & Purchases" page uses:
+ * Costco's "Orders & Purchases" page loads receipts from a GraphQL endpoint:
  *   POST https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql
  *   headers: costco-x-authorization: Bearer <id token>, costco-x-wcs-clientId, client-identifier,
  *            costco.env, costco.service
+ * Costco changes the exact request shape from time to time, so the importer prefers to copy what the
+ * site itself does. costco_capture.js (a document-start script) records the site's own API requests
+ * (URL, method, headers, GraphQL body) and receipt responses inside the page. Strategies, in order:
+ *   1. passive:   a captured site response already contains receipts: use it. Missing item details
+ *                 are fetched by replaying the site's own captured detail request (only the barcode
+ *                 changes) or, failing that, our detail query.
+ *   2. replay:    replay the site's captured list request with its exact headers, variable names,
+ *                 date format and chunk size, changing only the dates, paging back over the lookback
+ *                 period (also used after passive for the older months the site did not load).
+ *   3. hardcoded: our own receiptsWithCounts query (then the legacy receipts query), with the token
+ *                 the site actually sends (captured costco-x-authorization) or, failing that, a token
+ *                 found in localStorage / sessionStorage (raw JWTs or MSAL cache entries).
+ * ANY failure (HTTP 400 gateway faults included) moves on to the next strategy. When everything fails
+ * on the first run, the importer asks the app to open Orders & Purchases (link read from the page),
+ * and on the second run it waits up to 20 s for the site's own API calls (clicking the Warehouse tab if
+ * needed) and tries again. Signed-out is only reported for real signed-out cues.
  *
- * Session discovery is layered, because Costco has moved its session around over time:
- *   1. storage: scan every localStorage / sessionStorage key (and readable cookies) for JWTs, raw or
- *      nested in JSON (MSAL / Azure AD B2C cache entries with credentialType + secret); pick a
- *      non-expired Costco / B2C token, preferring id tokens like the original scripts.
- *   2. captured: headers the site itself sent, recorded by costco_capture.js (document-start script).
- *   3. navigate: if the page looks signed in but nothing was found, ask the app to open Orders &
- *      Purchases (link read from the page), then wait up to 20 s for the site's own API call.
- *   4. cookie: last resort, call the endpoint with credentials: 'include' and no bearer.
- * Signed-out is only reported when the page shows signed-out cues (sign-in form, LogonForm URL,
- * "Sign In / Register" in the header). Privacy-safe diagnostics (key names only, never values) are
- * posted with every result.
- *   query:   receiptsWithCounts(startDate, endDate, documentType: "all", documentSubType: "all")
- *            (falls back to the legacy receipts(startDate, endDate) query)
- *   detail:  receiptsWithCounts(barcode, documentType: "warehouse") when a list entry has no items
+ * Refunds: the list asks for documentType/documentSubType "all" and also probes a refund sub type
+ * (pruned for the rest of the run when Costco rejects it). Refund receipts, negative lines and price
+ * adjustment lines ("PRICE ADJ", "P/A", "ADJ") are passed through untouched.
  *
- * Results are posted back to the app with PriceTrackBridge.postMessage(JSON).
+ * Results are posted back to the app with PriceTrackBridge.postMessage(JSON). Privacy-safe
+ * diagnostics (key and header names, variable names, date formats; never token, cookie, email, name
+ * or membership values) are posted with every result.
  * Placeholders replaced by the app: __LOOKBACK_MONTHS__, __ATTEMPT__
  */
 (function () {
@@ -41,6 +48,10 @@
   var ENDPOINT = 'https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql';
   var CLIENT_IDENTIFIER = '481b1aec-aa3b-454b-b81b-48187e28f205';
   var NON_MERCH = /gas|fuel|car\s*wash/i;
+  var FORBIDDEN_HEADER = /^(content-length|host|cookie|cookie2|origin|referer|user-agent|accept-encoding|connection|keep-alive|te|trailer|transfer-encoding|upgrade|via|sec-|proxy-)/i;
+  var WAIT_MS = 20000;
+  var MAX_REPLAY_PAGES = 40;
+  var rawFetch = typeof window.__cpwRawFetch === 'function' ? window.__cpwRawFetch : window.fetch;
 
   // documentType, documentSubType, transactionType and a negative total identify refund (return) receipts.
   var RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'documentSubType', 'transactionDateTime', 'transactionDate',
@@ -49,41 +60,105 @@
     'taxes', 'instantSavings', 'membershipNumber'];
   var ITEM_FIELDS = ['itemNumber', 'itemDescription01', 'frenchItemDescription1', 'itemDescription02',
     'frenchItemDescription2', 'itemIdentifier', 'unit', 'amount', 'taxFlag'];
+  // The field set the costco.com Orders page itself is known to request.
+  var SITE_RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'transactionDateTime', 'transactionDate',
+    'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber', 'transactionNumber',
+    'transactionType', 'transactionBarcode', 'total', 'subTotal', 'taxes', 'totalItemCount'];
+  var SITE_ITEM_FIELDS = ['itemNumber', 'itemDescription01', 'itemDescription02', 'unit', 'amount', 'taxFlag', 'itemUnitPriceAmount'];
 
-  function fieldSet() { return { receipt: RECEIPT_FIELDS.slice(), item: ITEM_FIELDS.slice() }; }
+  function fieldSet(r, i) { return { receipt: (r || RECEIPT_FIELDS).slice(), item: (i || ITEM_FIELDS).slice() }; }
   var listFields = fieldSet();
+  var siteListFields = fieldSet(SITE_RECEIPT_FIELDS, SITE_ITEM_FIELDS);
   var legacyFields = fieldSet();
   var detailFields = fieldSet();
-  var mode = 'counts';
+  // Our own request variants, tried in order when Costco's gateway rejects the request shape.
+  var HARD_VARIANTS = [
+    { name: 'full fields, MM/DD/YYYY', format: 'MM/DD/YYYY', fields: listFields },
+    { name: 'site fields, M/DD/YYYY', format: 'M/DD/YYYY', fields: siteListFields },
+    { name: 'site fields, YYYY-MM-DD', format: 'YYYY-MM-DD', fields: siteListFields }
+  ];
+  // Extra list requests that make sure refund documents are included; dropped once Costco rejects them.
+  var REFUND_VARIANTS = [{ name: 'documentSubType=refund', vars: { documentSubType: 'refund' } }];
+  var rejectedVariants = {};
   var credentialsMode = null;
-  var useIso = false;
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function fmt(d) {
-    return useIso
-      ? d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
-      : pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + '/' + d.getFullYear();
+  function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function daysBetween(a, b) { return Math.round((dayStart(b).getTime() - dayStart(a).getTime()) / 86400000); }
+  function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+  function fmtDate(d, format, suffix) {
+    var y = d.getFullYear();
+    var m = d.getMonth() + 1;
+    var day = d.getDate();
+    if (format === 'YYYY-MM-DD') { return y + '-' + pad(m) + '-' + pad(day) + (suffix || ''); }
+    var mm = format.indexOf('MM') === 0 ? pad(m) : String(m);
+    var dd = format.indexOf('/DD/') > 0 ? pad(day) : String(day);
+    return mm + '/' + dd + '/' + y;
   }
-  /* ---------- diagnostics (names and metadata only, never token or cookie values) ---------- */
-  var diag = {
-    path: (function () { try { return location.pathname + (location.hash ? '#' + location.hash.split('?')[0].slice(1, 80) : ''); } catch (e) { return ''; } })(),
-    attempt: ATTEMPT,
-    captureInstalled: !!window.__cpwCaptureInstalled,
-    capturedHeaders: [],
-    storage: [],
-    strategies: [],
-    signedOutCues: [],
-    http: [],
-    graphqlErrors: []
-  };
-  function sendDiag() { post({ type: 'diag', data: diag }); }
+
+  /* ---------- privacy helpers ---------- */
+  function scrub(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/Bearer\s+\S+/gi, 'Bearer <token>')
+      .replace(/[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '<jwt>')
+      .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>')
+      .replace(/\d{8,}/g, '<number>');
+  }
   function redactKey(k) {
     return String(k)
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
       .replace(/[A-Za-z0-9_.@-]{24,}/g, '<id>')
       .slice(0, 120);
   }
+  function log(message) { post({ type: 'log', message: scrub(message).slice(0, 300) }); }
+
+  /* ---------- diagnostics (names and metadata only, never token or cookie values) ---------- */
+  var diag = {
+    importer: 2,
+    path: (function () { try { return location.pathname + (location.hash ? '#' + location.hash.split('?')[0].slice(1, 80) : ''); } catch (e) { return ''; } })(),
+    attempt: ATTEMPT,
+    captureInstalled: !!window.__cpwCaptureInstalled,
+    capturedHeaders: [],
+    storage: [],
+    tokenKey: null,
+    strategies: [],
+    trail: [],
+    signedOutCues: [],
+    http: [],
+    graphqlErrors: [],
+    gatewayErrors: [],
+    request: null,
+    replay: null,
+    capture: null,
+    refundVariants: {},
+    siteReceiptsSeen: false
+  };
+  var mainStatuses = [];
+  function trail(strategy, result, detail) {
+    if (diag.strategies[diag.strategies.length - 1] !== strategy) { diag.strategies.push(strategy); }
+    var entry = { s: strategy, r: result };
+    if (detail) { entry.d = scrub(detail).slice(0, 300); }
+    if (diag.trail.length < 60) { diag.trail.push(entry); }
+  }
+  function describeValue(v, depth) {
+    if (v === null || v === undefined) { return v === null ? null : '<undefined>'; }
+    if (typeof v === 'boolean') { return v; }
+    if (typeof v === 'number') { return '<number>'; }
+    if (typeof v === 'string') {
+      if (detectDate(v)) { return v.slice(0, 40); }
+      return /^[A-Za-z_ -]{1,24}$/.test(v) ? v : '<string>';
+    }
+    if (Array.isArray(v)) { return '<array>'; }
+    if (typeof v === 'object' && depth < 2) {
+      var out = {};
+      Object.keys(v).slice(0, 20).forEach(function (k) { out[redactKey(k)] = describeValue(v[k], depth + 1); });
+      return out;
+    }
+    return '<object>';
+  }
+  function describeVars(vars) { return describeValue(vars && typeof vars === 'object' ? vars : {}, 0); }
 
   /* ---------- 1. storage discovery ---------- */
   var JWT_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/;
@@ -120,7 +195,7 @@
       if (!looksCostco && !/idtoken|accesstoken/i.test(kind)) { return; }
       var score = 0;
       if (keyName === 'idToken') { score = 5; } else if (/idtoken/i.test(kind)) { score = 4; } else if (/idtoken/i.test(keyName)) { score = 3; } else if (/accesstoken/i.test(kind)) { score = 1; }
-      cands.push({ token: token, payload: payload, score: score, clientId: clientId || '' });
+      cands.push({ token: token, payload: payload, score: score, clientId: clientId || '', key: entry.store + ':' + entry.key + (kind ? ' (' + kind + ')' : '') });
     }
     function walk(value, keyName, depth, ctx, entry) {
       if (depth > 6 || value === null || value === undefined) { return; }
@@ -143,12 +218,12 @@
     }
     [['localStorage', function () { return localStorage; }], ['sessionStorage', function () { return sessionStorage; }]].forEach(function (pair) {
       try {
-        var store = pair[1]();
-        for (var i = 0; i < store.length; i++) {
-          var key = store.key(i);
+        var st = pair[1]();
+        for (var i = 0; i < st.length; i++) {
+          var key = st.key(i);
           var entry = { store: pair[0], key: redactKey(key), jwt: false };
           diag.storage.push(entry);
-          walk(store.getItem(key), key, 0, { kind: '', clientId: '' }, entry);
+          walk(st.getItem(key), key, 0, { kind: '', clientId: '' }, entry);
         }
       } catch (e) { diag.storage.push({ store: pair[0], error: String(e && e.name || e).slice(0, 40) }); }
     });
@@ -172,29 +247,138 @@
     var found = collectCandidates();
     if (!found.best) { return null; }
     var clientId = safeGet('clientID') || found.best.clientId || found.msalClientId || String(audOf(found.best.payload) || '');
-    return { auth: 'Bearer ' + found.best.token, clientId: clientId, source: 'storage', payload: found.best.payload };
+    return { auth: 'Bearer ' + found.best.token, clientId: clientId, source: 'storage', payload: found.best.payload, tokenKey: found.best.key };
   }
 
-  /* ---------- 2. headers captured from the site's own requests ---------- */
+  /* ---------- 2. what the site itself sent (recorded by costco_capture.js) ---------- */
+  function capStore() { var c = window.__cpwCaptured; return c && typeof c === 'object' ? c : null; }
+  function capRequests() { var c = capStore(); return c && Array.isArray(c.requests) ? c.requests.slice() : []; }
+  function capResponses() { var c = capStore(); return c && Array.isArray(c.responses) ? c.responses.slice() : []; }
+  function headerGet(headers, name) {
+    if (!headers) { return undefined; }
+    var keys = Object.keys(headers);
+    for (var i = 0; i < keys.length; i++) { if (keys[i].toLowerCase() === name) { return headers[keys[i]]; } }
+    return undefined;
+  }
+  function isReceiptOp(req) {
+    return !!(req && req.gql && /receipt/i.test(String(req.gql.operationName || '') + ' ' + String(req.gql.query || '')));
+  }
   function capturedSession() {
-    var cap = window.__cpwCaptured;
-    if (!cap || !cap.headers) { return null; }
-    diag.capturedHeaders = Object.keys(cap.headers);
-    var auth = cap.headers['costco-x-authorization'];
+    var cap = capStore();
+    if (!cap) { return null; }
+    var flat = cap.headers || {};
+    diag.capturedHeaders = Object.keys(flat);
+    var reqs = capRequests().reverse();
+    var best = reqs.filter(function (r) { return isReceiptOp(r) && headerGet(r.headers, 'costco-x-authorization'); })[0] ||
+      reqs.filter(function (r) { return r.gql && headerGet(r.headers, 'costco-x-authorization'); })[0] || null;
+    var h = best ? best.headers : {};
+    var auth = headerGet(h, 'costco-x-authorization') || flat['costco-x-authorization'];
     if (!auth) { return null; }
     return {
       auth: auth,
-      clientId: cap.headers['costco-x-wcs-clientid'] || safeGet('clientID'),
-      identifier: cap.headers['client-identifier'],
-      env: cap.headers['costco.env'],
-      service: cap.headers['costco.service'],
-      source: 'captured'
+      clientId: headerGet(h, 'costco-x-wcs-clientid') || flat['costco-x-wcs-clientid'] || safeGet('clientID'),
+      identifier: headerGet(h, 'client-identifier') || flat['client-identifier'],
+      env: headerGet(h, 'costco.env') || flat['costco.env'],
+      service: headerGet(h, 'costco.service') || flat['costco.service'],
+      extraHeaders: best ? best.headers : null,
+      source: 'captured',
+      tokenKey: 'captured:costco-x-authorization'
     };
+  }
+
+  /* ---------- dates inside the site's variables ---------- */
+  function detectDate(s) {
+    if (typeof s !== 'string' || s.length > 40) { return null; }
+    var m = /^(\d{4})-(\d{2})-(\d{2})([T ].*)?$/.exec(s);
+    if (m) { return { date: new Date(+m[1], +m[2] - 1, +m[3]), kind: 'iso', suffix: m[4] || '' }; }
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+    if (m && +m[1] >= 1 && +m[1] <= 12 && +m[2] >= 1 && +m[2] <= 31) {
+      return { date: new Date(+m[3], +m[1] - 1, +m[2]), kind: 'us', month: m[1], day: m[2], suffix: '' };
+    }
+    return null;
+  }
+  function getPath(obj, path) { return path.reduce(function (o, k) { return o && o[k]; }, obj); }
+  function setPath(obj, path, value) {
+    var o = obj;
+    for (var i = 0; i < path.length - 1; i++) { o = o[path[i]]; }
+    o[path[path.length - 1]] = value;
+  }
+  /* Finds the start/end date variables (any names, top level or one object deep) and their format. */
+  function dateSlots(vars) {
+    var slots = [];
+    (function visit(obj, path, depth) {
+      Object.keys(obj).forEach(function (k) {
+        var v = obj[k];
+        var p = path.concat([k]);
+        if (typeof v === 'string') {
+          var d = detectDate(v);
+          if (d) { slots.push({ path: p, name: p.join('.'), info: d }); }
+        } else if (v && typeof v === 'object' && !Array.isArray(v) && depth < 2) {
+          visit(v, p, depth + 1);
+        }
+      });
+    })(vars && typeof vars === 'object' ? vars : {}, [], 0);
+    if (slots.length < 2) { return null; }
+    var startRe = /start|from|begin|min|after|since/i;
+    var endRe = /end|(^|\.)to$|until|max|before|through|thru/i;
+    var start = slots.filter(function (s) { return startRe.test(s.path[s.path.length - 1]); })[0];
+    var end = slots.filter(function (s) { return s !== start && endRe.test(s.path[s.path.length - 1]); })[0];
+    if (!start || !end) {
+      var sorted = slots.slice(0, 2).sort(function (a, b) { return a.info.date.getTime() - b.info.date.getTime(); });
+      start = sorted[0];
+      end = sorted[1];
+    }
+    if (end.info.date.getTime() < start.info.date.getTime()) { var t = start; start = end; end = t; }
+    var format;
+    if (start.info.kind === 'iso') {
+      format = { kind: 'iso', label: 'YYYY-MM-DD' + (start.info.suffix ? start.info.suffix.replace(/\d/g, '0') : '') };
+    } else {
+      format = { kind: 'us', monthPad: padding([start.info.month, end.info.month]), dayPad: padding([start.info.day, end.info.day]) };
+    }
+    return { start: start, end: end, format: format, spanDays: Math.max(1, daysBetween(start.info.date, end.info.date) + 1) };
+  }
+  /* Padding is only certain when a sample has a 1-digit value (unpadded) or a leading zero (padded). */
+  function padding(list) {
+    if (list.some(function (x) { return x.length === 1; })) { return false; }
+    if (list.some(function (x) { return x[0] === '0'; })) { return true; }
+    return null;
+  }
+  function formatLabel(f) {
+    if (f.kind === 'iso') { return f.label; }
+    return (f.monthPad === false ? 'M' : 'MM') + '/' + (f.dayPad === false ? 'D' : 'DD') + '/YYYY' +
+      (f.monthPad === null || f.dayPad === null ? ' (padding inferred)' : '');
+  }
+
+  /* ---------- receipts inside any response ---------- */
+  function receiptLike(o) {
+    return !!(o && typeof o === 'object' && !Array.isArray(o) &&
+      (o.transactionBarcode || o.transactionDateTime || o.transactionDate || Array.isArray(o.itemArray)));
+  }
+  /* Returns every receipts array found (null when the response has no receipts list at all). */
+  function findReceipts(json) {
+    var found = null;
+    (function visit(v, depth) {
+      if (!v || typeof v !== 'object' || depth > 6) { return; }
+      if (Array.isArray(v)) { v.forEach(function (x) { visit(x, depth + 1); }); return; }
+      Object.keys(v).forEach(function (k) {
+        var x = v[k];
+        if (/^receipts?(list|array)?$/i.test(k) && (Array.isArray(x) || x === null)) {
+          found = (found || []).concat((x || []).filter(function (r) { return r && typeof r === 'object'; }));
+          return;
+        }
+        if (k === 'itemArray' || k === 'tenderArray' || k === 'couponArray') { return; }
+        visit(x, depth + 1);
+      });
+    })(json && json.data !== undefined ? json.data : json, 0);
+    return found;
+  }
+  function hasData(json) {
+    return !!(json && json.data && typeof json.data === 'object' && Object.keys(json.data).some(function (k) { return json.data[k]; }));
   }
 
   /* ---------- membership card hint (used only to pick the owner of shared household receipts) ---------- */
   var CARD_RE = /^\d{10,14}$/;
-  function memberHint() {
+  function memberHint(storage) {
     function fromObject(obj, depth) {
       if (!obj || typeof obj !== 'object' || depth > 4) { return null; }
       var keys = Object.keys(obj);
@@ -205,7 +389,7 @@
       }
       return null;
     }
-    if (session && session.payload) { var fromToken = fromObject(session.payload, 0); if (fromToken) { return fromToken; } }
+    if (storage && storage.payload) { var fromToken = fromObject(storage.payload, 0); if (fromToken) { return fromToken; } }
     var stores = [];
     try { stores.push(localStorage); } catch (e) { /* ignore */ }
     try { stores.push(sessionStorage); } catch (e) { /* ignore */ }
@@ -223,7 +407,7 @@
     return null;
   }
 
-  /* ---------- signed-out cues and the Orders link ---------- */
+  /* ---------- page cues: signed out, the Orders link, the Warehouse tab ---------- */
   function signedOutCues() {
     var cues = [];
     try {
@@ -238,40 +422,143 @@
   function ordersLink() {
     try {
       var links = document.querySelectorAll ? document.querySelectorAll('a[href]') : [];
+      var byText = null;
       for (var i = 0; i < links.length; i++) {
-        var href = links[i].href || links[i].getAttribute('href') || '';
-        if (/ordersandpurchases|orderstatuscmd/i.test(href)) { return href; }
+        var href = links[i].href || (links[i].getAttribute && links[i].getAttribute('href')) || '';
+        if (/ordersandpurchases|orders-and-purchases|orderstatuscmd/i.test(href)) { return href; }
+        var text = String(links[i].innerText || links[i].textContent || '');
+        if (!byText && /^https:\/\/www\.costco\.com\//.test(href) && /orders\s*(&|and)\s*purchases/i.test(text)) { byText = href; }
       }
+      if (byText) { return byText; }
     } catch (e) { /* ignore */ }
     return null;
   }
+  function clickWarehouseTab() {
+    try {
+      var els = document.querySelectorAll ? document.querySelectorAll('[role="tab"], [role="tablist"] button, [role="tablist"] a, button') : [];
+      for (var i = 0; i < els.length; i++) {
+        var text = String(els[i].innerText || els[i].textContent || '').replace(/\s+/g, ' ').trim();
+        if (text.length < 40 && /^(in[-\s]?)?warehouse( receipts| purchases)?$/i.test(text) && typeof els[i].click === 'function') {
+          els[i].click();
+          return true;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
 
+  /* ---------- HTTP ---------- */
+  function errorWith(code, message, extra) {
+    var e = new Error(code + ': ' + message);
+    e.code = code;
+    if (extra) { Object.keys(extra).forEach(function (k) { e[k] = extra[k]; }); }
+    return e;
+  }
+  function gatewayInfo(json, text) {
+    var sm = json && json.context && json.context.statusMessage;
+    var descr = sm && (sm.descr || sm.description || sm.message);
+    if (!descr && json && typeof json === 'object') {
+      descr = json.descr || json.description || json.message || json.error || (json.errors && json.errors[0] && json.errors[0].message);
+    }
+    if (descr && typeof descr !== 'string') { descr = JSON.stringify(descr); }
+    return {
+      statusCode: sm && sm.statusCode ? scrub(sm.statusCode).slice(0, 80) : undefined,
+      errorCode: sm && sm.errorCode ? scrub(sm.errorCode).slice(0, 40) : undefined,
+      descr: scrub(descr || text || '').slice(0, 500)
+    };
+  }
+  async function send(url, init, via) {
+    var resp = await rawFetch.call(window, url, init);
+    if (diag.http.length < 60) { diag.http.push(resp.status); }
+    if (via !== 'refund-variant') { mainStatuses.push(resp.status); }
+    var text = await resp.text();
+    var json = null;
+    try { json = JSON.parse(text); } catch (e) { json = null; }
+    if (resp.status < 200 || resp.status >= 300) {
+      var info = gatewayInfo(json, text);
+      var prev = diag.gatewayErrors[diag.gatewayErrors.length - 1];
+      if (prev && prev.status === resp.status && prev.statusCode === info.statusCode && prev.descr === info.descr) {
+        prev.count = (prev.count || 1) + 1;
+        if (prev.via.indexOf(via) < 0) { prev.via += ',' + via; }
+      } else if (diag.gatewayErrors.length < 8) {
+        diag.gatewayErrors.push({ via: via, status: resp.status, statusCode: info.statusCode, errorCode: info.errorCode, descr: info.descr });
+      }
+      throw errorWith('HTTP_' + resp.status, [info.statusCode, info.descr].filter(Boolean).join(' ').slice(0, 200), { status: resp.status });
+    }
+    if (!json) { throw errorWith('BAD_RESPONSE', 'HTTP ' + resp.status + ' returned non-JSON: ' + scrub(text).slice(0, 160)); }
+    return json;
+  }
+  function noteGraphqlErrors(json) {
+    (json.errors || []).forEach(function (x) {
+      if (diag.graphqlErrors.length < 10) { diag.graphqlErrors.push(scrub((x && x.message) || '').slice(0, 200)); }
+    });
+  }
+
+  /* ---------- the site's own requests, replayed ---------- */
+  function replayHeaders(req) {
+    var headers = {};
+    Object.keys(req.headers || {}).forEach(function (k) { if (!FORBIDDEN_HEADER.test(k)) { headers[k] = req.headers[k]; } });
+    return headers;
+  }
+  async function sendCaptured(req, vars, via) {
+    var body;
+    try { body = JSON.parse(req.body); } catch (e) { body = { query: req.gql.query, operationName: req.gql.operationName }; }
+    body.variables = vars;
+    var init = { method: req.method || 'POST', headers: replayHeaders(req), body: JSON.stringify(body) };
+    if (req.credentials) { init.credentials = req.credentials; }
+    var json = await send(req.url, init, via);
+    if (json.errors && json.errors.length) {
+      noteGraphqlErrors(json);
+      if (!hasData(json)) { throw errorWith('GRAPHQL', json.errors.map(function (x) { return x && x.message; }).join('; ').slice(0, 300)); }
+    }
+    return json;
+  }
+  function capturedListRequest() {
+    var reqs = capRequests().reverse();
+    for (var i = 0; i < reqs.length; i++) {
+      var r = reqs[i];
+      if (!isReceiptOp(r) || !r.body) { continue; }
+      var slots = dateSlots(r.gql.variables);
+      if (slots) { return { req: r, slots: slots }; }
+    }
+    return null;
+  }
+  function capturedDetailRequest() {
+    var reqs = capRequests().reverse();
+    for (var i = 0; i < reqs.length; i++) {
+      var r = reqs[i];
+      if (!isReceiptOp(r) || !r.body) { continue; }
+      var vars = r.gql.variables || {};
+      var keys = Object.keys(vars);
+      for (var k = 0; k < keys.length; k++) {
+        var v = vars[keys[k]];
+        if (typeof v === 'string' && (/barcode/i.test(keys[k]) || /^\d{15,}$/.test(v))) { return { req: r, path: [keys[k]] }; }
+      }
+    }
+    return null;
+  }
+
+  /* ---------- our own (hardcoded) queries ---------- */
   var session = null;
-  async function resolveSession() {
-    session = storageSession();
-    if (session) { diag.strategies.push('storage'); return true; }
-    session = capturedSession();
-    if (session) { diag.strategies.push('captured'); return true; }
-    diag.signedOutCues = signedOutCues();
-    if (diag.signedOutCues.length) {
-      throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.');
+  var storageCached = null;
+  function hardHeaders() {
+    var headers = {
+      'Content-Type': 'application/json-patch+json',
+      'Costco.Env': session.env || 'ecom',
+      'Costco.Service': session.service || 'restOrders',
+      'Costco-X-Wcs-Clientid': session.clientId || '',
+      'Client-Identifier': session.identifier || CLIENT_IDENTIFIER
+    };
+    if (session.auth) { headers['Costco-X-Authorization'] = session.auth; }
+    // Copy the rest of the site's own receipts request headers (its values win, our names stay).
+    if (session.extraHeaders) {
+      Object.keys(session.extraHeaders).forEach(function (k) {
+        if (FORBIDDEN_HEADER.test(k)) { return; }
+        var existing = Object.keys(headers).filter(function (h) { return h.toLowerCase() === k.toLowerCase(); })[0];
+        headers[existing || k] = session.extraHeaders[k];
+      });
     }
-    if (ATTEMPT < 2) {
-      diag.strategies.push('navigate');
-      post({ type: 'navigate', url: ordersLink() || DEFAULT_ORDERS_URL });
-      return false;
-    }
-    diag.strategies.push('wait-capture');
-    for (var waited = 0; waited <= 20000; waited += 1000) {
-      session = capturedSession() || storageSession();
-      if (session) { diag.strategies.push(session.source); return true; }
-      if (waited % 5000 === 0) { post({ type: 'progress', message: 'Waiting for Costco to load your orders…' }); }
-      await sleep(1000);
-    }
-    diag.strategies.push('cookie');
-    session = { auth: null, clientId: safeGet('clientID'), source: 'cookie' };
-    credentialsMode = 'include';
-    return true;
+    return headers;
   }
   function selection(fields) {
     return fields.receipt.join(' ') + (fields.item.length ? ' itemArray { ' + fields.item.join(' ') + ' }' : '');
@@ -290,52 +577,25 @@
       '{ receiptsWithCounts(barcode: $barcode, documentType: $documentType) { receipts { ' + selection(f) + ' } } }';
   }
 
-  async function gql(query, variables) {
-    var headers = {
-      'Content-Type': 'application/json-patch+json',
-      'Costco.Env': session.env || 'ecom',
-      'Costco.Service': session.service || 'restOrders',
-      'Costco-X-Wcs-Clientid': session.clientId || '',
-      'Client-Identifier': session.identifier || CLIENT_IDENTIFIER
-    };
-    if (session.auth) { headers['Costco-X-Authorization'] = session.auth; }
-    var init = { method: 'POST', headers: headers, body: JSON.stringify({ query: query, variables: variables }) };
+  async function gql(query, variables, via) {
+    var init = { method: 'POST', headers: hardHeaders(), body: JSON.stringify({ query: query, variables: variables }) };
     if (credentialsMode) { init.credentials = credentialsMode; }
-    var resp;
     try {
-      resp = await fetch(ENDPOINT, init);
-    } catch (netErr) {
-      /* Same request the Orders page makes; if CORS rejects the cookie-less form, retry once with cookies. */
-      if (!credentialsMode) {
+      return await send(ENDPOINT, init, via || 'hardcoded');
+    } catch (e) {
+      /* A network (CORS) failure of the cookie-less form: retry once with cookies, like the Orders page. */
+      if (!e.code && !credentialsMode) {
         credentialsMode = 'include';
-        return gql(query, variables);
+        return gql(query, variables, via);
       }
-      throw netErr;
+      throw e;
     }
-    if (diag.http.length < 40) { diag.http.push(resp.status); }
-    if (resp.status === 401 || resp.status === 403) {
-      if (session.source === 'storage') {
-        var captured = capturedSession();
-        if (captured && captured.auth !== session.auth) { session = captured; diag.strategies.push('captured-after-' + resp.status); return gql(query, variables); }
-      }
-      if (session.source === 'cookie') {
-        throw new Error('NO_SESSION: The page looks signed in, but Costco rejected the request (HTTP ' + resp.status + ').');
-      }
-      throw new Error('AUTH_EXPIRED: Costco did not accept the session (HTTP ' + resp.status + '). Please sign in again.');
-    }
-    var text = await resp.text();
-    var json;
-    try { json = JSON.parse(text); } catch (e) {
-      throw new Error('BAD_RESPONSE: HTTP ' + resp.status + ' returned non-JSON: ' + text.slice(0, 160));
-    }
-    if (!resp.ok && !(json && json.errors)) { throw new Error('HTTP_' + resp.status + ': ' + text.slice(0, 160)); }
-    return json;
   }
 
   /* Runs a query; when Costco's schema no longer has a field, drop it and retry. */
-  async function gqlAdaptive(build, variables, fields) {
+  async function gqlAdaptive(build, variables, fields, via) {
     for (var attempt = 0; attempt < 15; attempt++) {
-      var json = await gql(build(fields), variables);
+      var json = await gql(build(fields), variables, via);
       if (!json.errors || !json.errors.length) { return json; }
       var removed = false;
       json.errors.forEach(function (err) {
@@ -348,103 +608,448 @@
         var j = fields.item.indexOf(f);
         if (j >= 0) { fields.item.splice(j, 1); removed = true; }
       });
-      json.errors.forEach(function (x) { if (diag.graphqlErrors.length < 10) { diag.graphqlErrors.push(String((x && x.message) || '').slice(0, 200)); } });
+      noteGraphqlErrors(json);
       if (!removed) {
-        var hasData = json.data && Object.keys(json.data).some(function (k) { return json.data[k]; });
-        if (hasData) { return json; }
-        throw new Error('GRAPHQL: ' + json.errors.map(function (x) { return x && x.message; }).join('; ').slice(0, 300));
+        if (hasData(json)) { return json; }
+        throw errorWith('GRAPHQL', json.errors.map(function (x) { return x && x.message; }).join('; ').slice(0, 300));
       }
     }
-    throw new Error('GRAPHQL: Too many schema mismatches; Costco may have changed its receipts API.');
+    throw errorWith('GRAPHQL', 'Too many schema mismatches; Costco may have changed its receipts API.');
+  }
+  function countsList(json) {
+    var rwc = json.data && json.data.receiptsWithCounts;
+    if (!rwc || !Array.isArray(rwc.receipts)) {
+      if (rwc && rwc.receipts === null) { return []; }
+      throw errorWith('SHAPE', 'data.receiptsWithCounts.receipts is missing.');
+    }
+    return rwc.receipts;
   }
 
-  async function fetchRange(start, end) {
-    var vars = { startDate: fmt(start), endDate: fmt(end), documentType: 'all', documentSubType: 'all' };
-    if (mode === 'counts') {
+  /* Extra requests for refund documents; a variant Costco rejects is never asked again. */
+  async function refundExtras(baseVars, run) {
+    var out = [];
+    if (!baseVars || typeof baseVars !== 'object' || !Object.prototype.hasOwnProperty.call(baseVars, 'documentSubType')) { return out; }
+    for (var i = 0; i < REFUND_VARIANTS.length; i++) {
+      var v = REFUND_VARIANTS[i];
+      if (rejectedVariants[v.name]) { continue; }
+      var vars = Object.assign({}, baseVars, v.vars);
       try {
-        var json = await gqlAdaptive(listQueryWithCounts, vars, listFields);
-        var rwc = json.data && json.data.receiptsWithCounts;
-        if (!rwc || !Array.isArray(rwc.receipts)) {
-          if (rwc && rwc.receipts === null) { return []; }
-          throw new Error('SHAPE: data.receiptsWithCounts.receipts is missing.');
-        }
-        return rwc.receipts;
+        var list = await run(vars);
+        out = out.concat(list || []);
+        var prev = diag.refundVariants[v.name];
+        var count = (prev && prev.receipts) || 0;
+        diag.refundVariants[v.name] = { status: 'accepted', receipts: count + (list || []).length };
+      } catch (e) {
+        rejectedVariants[v.name] = true;
+        diag.refundVariants[v.name] = { status: 'rejected', reason: scrub(String(e && e.message || e)).slice(0, 160) };
+      }
+    }
+    return out;
+  }
+
+  function noteOurRequest(variant, vars) {
+    var r = diag.request || { operation: 'receiptsWithCounts', variantsTried: [] };
+    r.variableNames = Object.keys(vars);
+    r.dateFormat = variant ? variant.format : r.dateFormat;
+    r.example = describeVars(vars);
+    r.headerNames = Object.keys(hardHeaders());
+    r.tokenKey = session.tokenKey || session.source;
+    if (variant && r.variantsTried.indexOf(variant.name) < 0) { r.variantsTried.push(variant.name); }
+    diag.request = r;
+  }
+
+  function makeHardState() { return { mode: 'counts', variant: 0, ok: false }; }
+  async function hardRange(state, start, end) {
+    while (state.mode === 'counts') {
+      var variant = HARD_VARIANTS[state.variant];
+      var vars = { startDate: fmtDate(start, variant.format), endDate: fmtDate(end, variant.format), documentType: 'all', documentSubType: 'all' };
+      noteOurRequest(variant, vars);
+      try {
+        var list = countsList(await gqlAdaptive(listQueryWithCounts, vars, variant.fields));
+        state.ok = true;
+        var extras = await refundExtras(vars, async function (v) {
+          return countsList(await gqlAdaptive(listQueryWithCounts, v, variant.fields, 'refund-variant'));
+        });
+        return list.concat(extras);
       } catch (e) {
         var msg = String((e && e.message) || e);
-        if (/NOT_SIGNED_IN|AUTH_EXPIRED|NO_SESSION/.test(msg)) { throw e; }
-        if (!useIso && /date/i.test(msg)) {
-          useIso = true;
-          post({ type: 'log', message: 'Retrying with ISO dates: ' + msg.slice(0, 120) });
-          return fetchRange(start, end);
-        }
-        post({ type: 'log', message: 'receiptsWithCounts failed (' + msg.slice(0, 160) + '); trying the legacy receipts query.' });
-        mode = 'legacy';
+        if (state.ok || e.status === 401 || e.status === 403 || /NOT_SIGNED_IN|NO_SESSION/.test(msg)) { throw e; }
+        state.variant++;
+        log('receiptsWithCounts (' + variant.name + ') failed: ' + msg.slice(0, 200));
+        if (state.variant >= HARD_VARIANTS.length) { state.mode = 'legacy'; }
       }
     }
-    var legacy = await gqlAdaptive(listQueryLegacy, { startDate: vars.startDate, endDate: vars.endDate }, legacyFields);
+    var lvars = { startDate: fmtDate(start, 'MM/DD/YYYY'), endDate: fmtDate(end, 'MM/DD/YYYY') };
+    if (diag.request) { diag.request.legacy = true; }
+    var legacy = await gqlAdaptive(listQueryLegacy, lvars, legacyFields);
     if (!legacy.data || !Array.isArray(legacy.data.receipts)) {
-      throw new Error('SHAPE: Neither receiptsWithCounts nor receipts returned a list. Costco may have changed its site.');
+      throw errorWith('SHAPE', 'Neither receiptsWithCounts nor receipts returned a list.');
     }
+    state.ok = true;
     return legacy.data.receipts;
   }
-
-  async function fetchDetail(barcode) {
-    var json = await gqlAdaptive(detailQuery, { barcode: barcode, documentType: 'warehouse' }, detailFields);
-    var rwc = json.data && json.data.receiptsWithCounts;
-    return (rwc && Array.isArray(rwc.receipts) && rwc.receipts[0]) || null;
+  /* Our own query, month by month from fromEnd back to the start of the lookback period. */
+  async function hardcodedAll(fromEnd) {
+    var state = makeHardState();
+    var base = dayStart(fromEnd || new Date());
+    var now = new Date();
+    var lookbackStart = new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+    var count = 0;
+    for (var i = 0; i <= LOOKBACK_MONTHS; i++) {
+      var end = new Date(base.getFullYear(), base.getMonth() - i, base.getDate());
+      if (end.getTime() <= lookbackStart.getTime()) { break; }
+      var start = new Date(base.getFullYear(), base.getMonth() - i - 1, base.getDate() + 1);
+      if (start.getTime() < lookbackStart.getTime()) { start = lookbackStart; }
+      post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: i + 1, steps: LOOKBACK_MONTHS });
+      count += await ingest(await hardRange(state, start, end));
+      await sleep(300);
+    }
+    return { ok: true, count: count };
   }
 
+  /* ---------- receipt details ---------- */
+  async function fetchDetail(r) {
+    var barcode = r.transactionBarcode;
+    var det = capturedDetailRequest();
+    if (det) {
+      try {
+        var vars = clone(det.req.gql.variables) || {};
+        setPath(vars, det.path, String(barcode));
+        var list = findReceipts(await sendCaptured(det.req, vars, 'detail-replay')) || [];
+        var hit = list.filter(function (x) { return x && x.transactionBarcode === barcode; })[0] || list[0];
+        if (hit) { return hit; }
+      } catch (e) {
+        log('Site detail request failed for ' + barcode + ': ' + String(e.message || e).slice(0, 120));
+      }
+    }
+    if (!session) { session = capturedSession() || storageCached; }
+    if (!session) { return null; }
+    var json = await gqlAdaptive(detailQuery, { barcode: barcode, documentType: 'warehouse' }, detailFields, 'detail');
+    var rwc = json.data && json.data.receiptsWithCounts;
+    var receipts = (rwc && Array.isArray(rwc.receipts) && rwc.receipts) || [];
+    return receipts.filter(function (x) { return x && x.transactionBarcode === barcode; })[0] || receipts[0] || null;
+  }
   function needsDetail(r) {
     if (NON_MERCH.test([r.receiptType, r.documentType].join(' '))) { return false; }
-    return !Array.isArray(r.itemArray) || (r.itemArray.length === 0 && (r.totalItemCount || 0) > 0);
+    if (!Array.isArray(r.itemArray)) { return true; }
+    if (r.itemArray.length === 0) { return (Number(r.totalItemCount) || 0) !== 0; }
+    // The site's list query may ask for item numbers only.
+    return r.itemArray.some(function (it) {
+      return it && typeof it === 'object' && it.amount === undefined && it.itemDescription01 === undefined;
+    });
+  }
+  /* Detail adds lines; the list entry keeps its identity (refunds stay refunds, negative totals stay). */
+  var IDENTITY = ['transactionBarcode', 'total', 'transactionType', 'documentType', 'documentSubType', 'receiptType',
+    'transactionDate', 'transactionDateTime', 'warehouseNumber'];
+  function mergeDetail(r, d) {
+    var merged = Object.assign({}, r, d);
+    IDENTITY.forEach(function (k) { if (r[k] !== undefined && r[k] !== null && r[k] !== '') { merged[k] = r[k]; } });
+    if (!Array.isArray(d.itemArray) && Array.isArray(r.itemArray)) { merged.itemArray = r.itemArray; }
+    return merged;
+  }
+
+  /* ---------- posting ---------- */
+  var seen = {};
+  var total = 0;
+  var detailFailures = 0;
+  function receiptKey(r) {
+    return r.transactionBarcode ? 'b:' + r.transactionBarcode
+      : 'k:' + [r.transactionDateTime, r.transactionDate, r.warehouseNumber, r.registerNumber, r.transactionNumber, r.total].join('|');
+  }
+  /* Posts new receipts untouched (refunds, negative and price adjustment lines included). */
+  async function ingest(list) {
+    var batch = [];
+    for (var k = 0; k < (list || []).length; k++) {
+      var r = list[k];
+      if (!r || typeof r !== 'object') { continue; }
+      var key = receiptKey(r);
+      if (seen[key]) { continue; }
+      seen[key] = true;
+      if (needsDetail(r) && r.transactionBarcode) {
+        try {
+          var detail = await fetchDetail(r);
+          if (detail) { r = mergeDetail(r, detail); }
+          await sleep(250);
+        } catch (de) {
+          detailFailures++;
+          log('Detail failed for ' + r.transactionBarcode + ': ' + String(de.message || de).slice(0, 160));
+        }
+      }
+      batch.push(r);
+    }
+    total += batch.length;
+    if (batch.length) { post({ type: 'receipts', receipts: batch }); }
+    return batch.length;
+  }
+
+  /* ---------- strategies ---------- */
+  async function passive() {
+    var resps = capResponses();
+    var lists = [];
+    var earliest = null;
+    resps.forEach(function (resp) {
+      var list = findReceipts(resp.json);
+      if (!list || !list.some(receiptLike)) { return; }
+      lists.push(list);
+      var req = capRequests().filter(function (q) { return q.id === resp.requestId; })[0];
+      var slots = req && req.gql ? dateSlots(req.gql.variables) : null;
+      if (slots && (!earliest || slots.start.info.date.getTime() < earliest.getTime())) { earliest = slots.start.info.date; }
+    });
+    if (!lists.length) { throw errorWith('SKIP', resps.length ? resps.length + ' captured response(s) without receipts' : 'no captured site response'); }
+    diag.siteReceiptsSeen = true;
+    post({ type: 'progress', message: 'Reading the receipts Costco already loaded…' });
+    var count = await ingest([].concat.apply([], lists));
+    return { ok: true, count: count, coveredFrom: earliest };
+  }
+
+  async function replay(fromEnd) {
+    var found = capturedListRequest();
+    if (!found) { throw errorWith('SKIP', 'no captured list request with date variables'); }
+    var req = found.req;
+    var slots = found.slots;
+    var f = slots.format;
+    var now = new Date();
+    var lookbackStart = new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+    var end = dayStart(fromEnd || now);
+    var chunk = slots.spanDays;
+    var totalDays = Math.max(1, daysBetween(lookbackStart, end) + 1);
+    if (Math.ceil(totalDays / chunk) > MAX_REPLAY_PAGES) { chunk = Math.ceil(totalDays / MAX_REPLAY_PAGES); }
+    // US date padding: ambiguous dimensions (null) start padded and are flipped only when Costco rejects a page.
+    var pads = f.kind === 'us'
+      ? { mp: f.monthPad === null ? true : f.monthPad, dp: f.dayPad === null ? true : f.dayPad, mAmb: f.monthPad === null, dAmb: f.dayPad === null }
+      : null;
+    function usLabel() {
+      return (pads.mp ? 'MM' : 'M') + '/' + (pads.dp ? 'DD' : 'D') + '/YYYY' + (pads.mAmb || pads.dAmb ? ' (padding inferred)' : '');
+    }
+    diag.replay = {
+      operationName: redactKey(req.gql.operationName || '(anonymous)'),
+      host: (function () { try { return new URL(req.url).hostname || ''; } catch (e) { return ''; } })(),
+      variableNames: Object.keys(req.gql.variables || {}).map(redactKey),
+      dateVariables: [slots.start.name, slots.end.name],
+      dateFormat: pads ? usLabel() : f.label,
+      siteChunkDays: slots.spanDays,
+      chunkDays: chunk,
+      headerNames: Object.keys(replayHeaders(req)),
+      pages: 0
+    };
+    function build(start, end, p) {
+      var v = clone(req.gql.variables) || {};
+      [[slots.start, start], [slots.end, end]].forEach(function (pair) {
+        var slot = pair[0];
+        var d = pair[1];
+        setPath(v, slot.path, pads
+          ? fmtDate(d, (p.mp ? 'MM' : 'M') + '/' + (p.dp ? 'DD' : 'D') + '/YYYY')
+          : fmtDate(d, 'YYYY-MM-DD', slot.info.suffix));
+      });
+      return v;
+    }
+    var count = 0;
+    var steps = Math.max(1, Math.ceil(totalDays / chunk));
+    for (var page = 0; end.getTime() >= lookbackStart.getTime() && page < MAX_REPLAY_PAGES; page++) {
+      var start = addDays(end, -(chunk - 1));
+      if (start.getTime() < lookbackStart.getTime()) { start = lookbackStart; }
+      post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: page + 1, steps: steps });
+      var vars = build(start, end, pads);
+      var json = null;
+      try {
+        json = await sendCaptured(req, vars, 'replay');
+      } catch (e) {
+        // "11/24" tells nothing about "9/24" vs "09/24": when Costco rejects a page, try the other padding.
+        var candidates = [];
+        if (pads && pads.mAmb) { candidates.push({ mp: !pads.mp, dp: pads.dp }); }
+        if (pads && pads.dAmb) { candidates.push({ mp: pads.mp, dp: !pads.dp }); }
+        if (pads && pads.mAmb && pads.dAmb) { candidates.push({ mp: !pads.mp, dp: !pads.dp }); }
+        for (var c = 0; c < candidates.length && !json; c++) {
+          var alt = build(start, end, candidates[c]);
+          if (JSON.stringify(alt) === JSON.stringify(vars)) { continue; }
+          try {
+            json = await sendCaptured(req, alt, 'replay');
+            if (candidates[c].mp !== pads.mp) { pads.mAmb = false; }
+            if (candidates[c].dp !== pads.dp) { pads.dAmb = false; }
+            pads.mp = candidates[c].mp;
+            pads.dp = candidates[c].dp;
+            vars = alt;
+            log('Replay switched to ' + usLabel() + ' dates after: ' + String(e.message || e).slice(0, 120));
+          } catch (e2) { /* try the next candidate */ }
+        }
+        if (!json) { throw e; }
+      }
+      // An accepted page with a 1-digit month or day confirms the padding.
+      if (pads) {
+        if (start.getMonth() < 9 || end.getMonth() < 9) { pads.mAmb = false; }
+        if (start.getDate() < 10 || end.getDate() < 10) { pads.dAmb = false; }
+        diag.replay.dateFormat = usLabel();
+      }
+      var list = findReceipts(json);
+      if (list === null) { throw errorWith('SHAPE', 'the site query answered without a receipts list'); }
+      var extras = await refundExtras(vars, async function (v) {
+        return findReceipts(await sendCaptured(req, v, 'refund-variant')) || [];
+      });
+      count += await ingest(list.concat(extras));
+      diag.replay.pages = page + 1;
+      end = addDays(start, -1);
+      await sleep(300);
+    }
+    return { ok: true, count: count };
+  }
+
+  async function tryStrategy(name, fn) {
+    var before = total;
+    try {
+      var result = await fn();
+      trail(name, 'ok', (total - before) + ' receipt(s)');
+      return { ok: true, result: result || {} };
+    } catch (e) {
+      var msg = String((e && e.message) || e);
+      if (e && e.code === 'SKIP') { trail(name, 'skip', msg.replace(/^SKIP: /, '')); } else { trail(name, 'fail', msg); }
+      if (e && e.code !== 'SKIP') { log(name + ' failed: ' + msg.slice(0, 200)); }
+      return { ok: false, error: e, posted: total - before };
+    }
+  }
+
+  /* passive, then replay (also for the older months after passive), then our own query. */
+  async function runStrategies(storage) {
+    var p = await tryStrategy('passive', passive);
+    var olderFrom = p.ok && p.result.coveredFrom ? addDays(p.result.coveredFrom, -1) : null;
+    var now = new Date();
+    var lookbackStart = new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+    if (p.ok && (!p.result.coveredFrom || olderFrom.getTime() < lookbackStart.getTime())) { return 'passive'; }
+    var r = await tryStrategy('replay', function () { return replay(olderFrom); });
+    if (r.ok) { return p.ok ? 'passive+replay' : 'replay'; }
+    var sessions = [capturedSession(), storage].filter(Boolean);
+    for (var i = 0; i < sessions.length; i++) {
+      if (i > 0 && sessions[i].auth === sessions[i - 1].auth) { continue; }
+      session = sessions[i];
+      diag.tokenKey = session.tokenKey;
+      var h = await tryStrategy('hardcoded', function () { return hardcodedAll(olderFrom); });
+      if (h.ok) { return p.ok ? 'passive+hardcoded' : 'hardcoded'; }
+      var status = h.error && h.error.status;
+      if (status !== 401 && status !== 403) { break; } // another token will not fix a request shape problem
+    }
+    if (p.ok) {
+      log('Only the receipts the Orders page showed could be imported; older ones failed.');
+      return 'passive';
+    }
+    return null;
+  }
+
+  /* Second run: give the Orders page time to make its own receipts call. */
+  async function waitForSite() {
+    trail('wait-capture', 'start');
+    var listSeenAt = -1;
+    var clicks = 0;
+    for (var waited = 0; waited <= WAIT_MS; waited += 1000) {
+      var hasResponse = capResponses().some(function (r) { var l = findReceipts(r.json); return l && l.some(receiptLike); });
+      if (hasResponse) { trail('wait-capture', 'site receipts seen', waited + ' ms'); return; }
+      if (capturedListRequest()) {
+        if (listSeenAt < 0) { listSeenAt = waited; }
+        if (waited - listSeenAt >= 3000) { trail('wait-capture', 'site request seen', waited + ' ms'); return; }
+      } else if ((waited === 3000 || waited === 10000) && clicks < 2) {
+        if (clickWarehouseTab()) { clicks++; trail('warehouse-tab', 'clicked'); }
+      }
+      if (listSeenAt < 0 && waited >= 10000 && capturedSession()) { trail('wait-capture', 'site token seen', waited + ' ms'); return; }
+      if (waited % 5000 === 0) { post({ type: 'progress', message: 'Waiting for Costco to load your orders…' }); }
+      await sleep(1000);
+    }
+    trail('wait-capture', 'timeout', WAIT_MS + ' ms');
+  }
+
+  function captureSummary() {
+    var cap = capStore();
+    if (!cap) { return { requests: 0, responses: 0 }; }
+    var reqs = capRequests();
+    var resps = capResponses();
+    var ops = [];
+    reqs.forEach(function (r) { var n = r.gql && (r.gql.operationName || '(anonymous)'); if (n && ops.indexOf(n) < 0) { ops.push(redactKey(n)); } });
+    return {
+      requests: reqs.length,
+      responses: resps.length,
+      receiptResponse: resps.some(function (r) { var l = findReceipts(r.json); return !!(l && l.some(receiptLike)); }),
+      operations: ops,
+      headerNames: Object.keys(cap.headers || {}),
+      sites: reqs.slice(-8).map(function (r) {
+        var host = '';
+        var path = '';
+        try { var u = new URL(r.url); host = u.hostname || ''; path = u.pathname || ''; } catch (e) { host = ''; }
+        if (!path) { path = String(r.url || '').split('?')[0].replace(/^https?:\/\/[^/]+/, ''); }
+        var slots = r.gql ? dateSlots(r.gql.variables) : null;
+        return {
+          op: r.gql ? redactKey(r.gql.operationName || '(anonymous)') : null,
+          host: redactKey(host),
+          path: scrub(redactKey(path)),
+          method: r.method,
+          via: r.via,
+          status: r.status,
+          variables: r.gql ? describeVars(r.gql.variables) : null,
+          dateVariables: slots ? [slots.start.name, slots.end.name] : null,
+          dateFormat: slots ? formatLabel(slots.format) : null,
+          chunkDays: slots ? slots.spanDays : null,
+          headerNames: Object.keys(r.headers || {})
+        };
+      })
+    };
+  }
+  function sendDiag() {
+    try { diag.capture = captureSummary(); } catch (e) { diag.capture = { error: String(e && e.name || e).slice(0, 40) }; }
+    post({ type: 'diag', data: diag });
+  }
+
+  function finalError(storage) {
+    diag.signedOutCues = signedOutCues();
+    if (diag.signedOutCues.length) {
+      return 'NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.';
+    }
+    if (mainStatuses.length && mainStatuses.every(function (s) { return s === 401 || s === 403; }) && (storage || capturedSession())) {
+      return 'AUTH_EXPIRED: Costco did not accept the session (HTTP ' + mainStatuses[mainStatuses.length - 1] + '). Please sign in again.';
+    }
+    var last = diag.trail.filter(function (t) { return t.r === 'fail'; }).pop();
+    return 'RECEIPTS_CHANGED: Costco changed how receipts load.' + (last ? ' Last error (' + last.s + '): ' + last.d : '');
   }
 
   (async function main() {
-    var total = 0;
-    var seen = {};
-    var detailFailures = 0;
     try {
       post({ type: 'progress', message: 'Checking your Costco session…' });
-      if (!(await resolveSession())) { sendDiag(); return; }
-      var hint = memberHint();
+      var storage = storageSession();
+      storageCached = storage;
+      trail('storage', storage ? 'found' : 'none', storage ? storage.tokenKey : '');
+      if (storage) { diag.tokenKey = storage.tokenKey; }
+      var hint = memberHint(storage);
       diag.memberHint = !!hint;
       if (hint) { post({ type: 'account', membershipNumber: hint }); }
-      var now = new Date();
-      for (var i = 0; i < LOOKBACK_MONTHS; i++) {
-        var end = new Date(now.getFullYear(), now.getMonth() - i, now.getDate());
-        var start = new Date(now.getFullYear(), now.getMonth() - i - 1, now.getDate() + 1);
-        post({ type: 'progress', message: 'Fetching receipts ' + fmt(start) + ' to ' + fmt(end) + '…', step: i + 1, steps: LOOKBACK_MONTHS });
-        var list = await fetchRange(start, end);
-        var batch = [];
-        for (var k = 0; k < list.length; k++) {
-          var r = list[k];
-          if (!r) { continue; }
-          var key = r.transactionBarcode || [r.transactionDateTime, r.transactionDate, r.warehouseNumber, r.total].join('|');
-          if (seen[key]) { continue; }
-          seen[key] = true;
-          if (needsDetail(r) && r.transactionBarcode) {
-            try {
-              var detail = await fetchDetail(r.transactionBarcode);
-              if (detail) { r = Object.assign({}, r, detail); }
-              await sleep(250);
-            } catch (de) {
-              detailFailures++;
-              post({ type: 'log', message: 'Detail failed for ' + r.transactionBarcode + ': ' + String(de.message || de).slice(0, 120) });
-            }
-          }
-          batch.push(r);
+      if (!storage && !capturedSession()) {
+        diag.signedOutCues = signedOutCues();
+        if (diag.signedOutCues.length) {
+          throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.');
         }
-        total += batch.length;
-        if (batch.length) { post({ type: 'receipts', receipts: batch }); }
-        await sleep(300);
       }
+      if (ATTEMPT >= 2) { await waitForSite(); }
+      var used = await runStrategies(storage);
+      if (!used && ATTEMPT < 2 && total === 0) {
+        diag.signedOutCues = signedOutCues();
+        if (diag.signedOutCues.length) {
+          throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.');
+        }
+        trail('navigate', 'requested');
+        post({ type: 'navigate', url: ordersLink() || DEFAULT_ORDERS_URL });
+        sendDiag();
+        return;
+      }
+      if (!used && total === 0 && !storage && !capturedSession()) {
+        session = { auth: null, clientId: safeGet('clientID'), source: 'cookie', tokenKey: 'none (cookies only)' };
+        credentialsMode = 'include';
+        var c = await tryStrategy('cookie', function () { return hardcodedAll(null); });
+        if (c.ok) {
+          used = 'cookie';
+        } else {
+          var st = c.error && c.error.status;
+          throw new Error('NO_SESSION: The page looks signed in, but Costco rejected the request' + (st ? ' (HTTP ' + st + ').' : ' (' + scrub(c.error && c.error.message).slice(0, 160) + ').'));
+        }
+      }
+      if (!used) { throw new Error(finalError(storage)); }
       sendDiag();
-      post({ type: 'done', count: total, mode: mode, dateFormat: useIso ? 'iso' : 'us', detailFailures: detailFailures });
+      post({ type: 'done', count: total, mode: used, strategy: used, detailFailures: detailFailures });
     } catch (e) {
-      var message = String((e && e.message) || e);
-      if (session && session.source === 'cookie' && !/^(NO_SESSION|NOT_SIGNED_IN)/.test(message)) {
-        message = 'NO_SESSION: The page looks signed in, but the session could not be used (' + message.slice(0, 160) + ')';
-      }
+      var message = scrub(String((e && e.message) || e));
       sendDiag();
       post({ type: 'error', message: message, partialCount: total });
     } finally {

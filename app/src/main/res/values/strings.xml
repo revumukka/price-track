@@ -188,6 +188,7 @@
     <string name="action_see_adjustments">See adjustments</string>
     <string name="action_try_again">Try again</string>
     <string name="action_copy_diagnostics">Copy diagnostics</string>
+    <string name="action_import_receipts_file">Import a receipts file</string>
 
     <!-- Notifications -->
     <string name="channel_adjustments">Price adjustments</string>

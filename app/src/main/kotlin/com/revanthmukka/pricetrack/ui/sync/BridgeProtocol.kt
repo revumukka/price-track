@@ -29,6 +29,8 @@ sealed interface BridgeMessage {
   data class Done(
     val count: Int,
     val detailFailures: Int,
+    /** Which importer strategy delivered the receipts (passive, replay, hardcoded, cookie, or a combination). */
+    val strategy: String = "",
   ) : BridgeMessage
 
   data class Error(
@@ -45,7 +47,12 @@ sealed interface BridgeMessage {
     val membershipNumber: String,
   ) : BridgeMessage
 
-  /** Privacy-safe diagnostics (storage key names, strategies, HTTP codes; never token values). */
+  /**
+   * Privacy-safe diagnostics: storage key names, token key name, strategy trail, HTTP codes, the first
+   * 500 characters of gateway error descriptions, our request's variable names and date format, and the
+   * site's captured operation names, variable names, date formats and header names. Never token,
+   * cookie, email, name or membership values.
+   */
   data class Diag(
     val data: JsonElement,
   ) : BridgeMessage
@@ -92,7 +99,7 @@ object BridgeProtocol {
       "progress" -> BridgeMessage.Progress(str("message"), int("step"), int("steps"))
       "receipts" -> BridgeMessage.Receipts((obj["receipts"] as? JsonArray)?.toList().orEmpty())
       "log" -> BridgeMessage.Log(str("message"))
-      "done" -> BridgeMessage.Done(int("count"), int("detailFailures"))
+      "done" -> BridgeMessage.Done(int("count"), int("detailFailures"), str("strategy").take(MAX_STRATEGY_LENGTH))
       "error" -> BridgeMessage.Error(str("message"))
       "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
       "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
@@ -110,7 +117,7 @@ object BridgeProtocol {
           put("receiptsWithCounts", buildJsonObject { put("receipts", JsonArray(receipts)) })
         },
       )
-      put("exportedBy", "Costco Price Watch")
+      put("exportedBy", "Price Track")
     }.toString()
 
   /** Turns importer error codes into plain-language guidance. */
@@ -121,6 +128,7 @@ object BridgeProtocol {
       message.startsWith("AUTH_EXPIRED") ->
         "Your Costco sign-in expired. Sign in again, then retry the import."
       message.startsWith("NO_SESSION") -> NO_SESSION_MESSAGE
+      message.startsWith("RECEIPTS_CHANGED") -> RECEIPTS_CHANGED_MESSAGE
       message.startsWith("BUSY") -> "An import is already running."
       message.contains("Failed to fetch", ignoreCase = true) || message.contains("NetworkError", ignoreCase = true) ->
         "Couldn't reach Costco's receipts service. Check your connection and try again."
@@ -129,6 +137,11 @@ object BridgeProtocol {
           "You can still import a receipts .json file from the Receipts tab. Details: ${message.take(220)}"
       else -> "Import failed: ${message.take(240)}"
     }
+
+  /** Every importer strategy (the site's own response, replaying its request, our query) failed. */
+  const val RECEIPTS_CHANGED_MESSAGE = "Costco changed how receipts load. Tap Copy diagnostics and send it."
+
+  private const val MAX_STRATEGY_LENGTH = 40
 
   const val NO_SESSION_MESSAGE =
     "You're signed in, but Price Track couldn't read your Costco sign-in. Tap Copy diagnostics and send it to the developer."

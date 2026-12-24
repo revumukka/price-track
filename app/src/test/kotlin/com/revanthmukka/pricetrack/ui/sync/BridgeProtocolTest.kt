@@ -14,6 +14,10 @@ class BridgeProtocolTest {
   fun `parses every message type`() {
     assertEquals(BridgeMessage.Progress("Fetching", 2, 6), BridgeProtocol.parse("""{"type":"progress","message":"Fetching","step":2,"steps":6}"""))
     assertEquals(BridgeMessage.Done(12, 1), BridgeProtocol.parse("""{"type":"done","count":12,"detailFailures":1}"""))
+    assertEquals(
+      BridgeMessage.Done(4, 0, "passive+replay"),
+      BridgeProtocol.parse("""{"type":"done","count":4,"detailFailures":0,"strategy":"passive+replay","mode":"passive+replay"}"""),
+    )
     assertEquals(BridgeMessage.Error("AUTH_EXPIRED: x"), BridgeProtocol.parse("""{"type":"error","message":"AUTH_EXPIRED: x"}"""))
     val receipts = BridgeProtocol.parse("""{"type":"receipts","receipts":[{"a":1},{"b":2}]}""") as BridgeMessage.Receipts
     assertEquals(2, receipts.receipts.size)
@@ -38,6 +42,25 @@ class BridgeProtocolTest {
     val parsed = ReceiptJsonParser.parse(BridgeProtocol.wrap(msg.receipts), LocalDate.of(2026, 12, 23))
     assertEquals(1, parsed.receipts.size)
     assertEquals(4999L, parsed.receipts.single().items.single().unitPriceCents)
+    assertTrue(BridgeProtocol.wrap(msg.receipts).contains("\"exportedBy\":\"Price Track\""))
+  }
+
+  @Test
+  fun `refund receipts and price adjustment lines survive the bridge untouched`() {
+    val msg =
+      BridgeProtocol.parse(
+        """{"type":"receipts","receipts":[
+          {"transactionDate":"2026-12-04","transactionBarcode":"21000100000002612040001","transactionType":"Refund","total":-24.99,
+           "warehouseNumber":"1001","itemArray":[{"itemNumber":"1111111","itemDescription01":"BLENDER","unit":-1,"amount":-24.99}]},
+          {"transactionDate":"2026-12-16","transactionBarcode":"21000100000002612160002","transactionType":"Refund","total":-4.00,
+           "warehouseNumber":"1001","itemArray":[{"itemNumber":"1648210","itemDescription01":"PRICE ADJ","unit":1,"amount":-4.00}]}]}""",
+      ) as BridgeMessage.Receipts
+    val wrapped = BridgeProtocol.wrap(msg.receipts)
+    assertTrue(wrapped.contains("\"PRICE ADJ\""))
+    assertTrue(wrapped.contains("-24.99"))
+    val parsed = ReceiptJsonParser.parse(wrapped, LocalDate.of(2026, 12, 23))
+    assertEquals(2, parsed.receipts.size)
+    assertTrue(parsed.receipts.all { it.isRefund })
   }
 
   @Test
@@ -48,6 +71,24 @@ class BridgeProtocolTest {
     assertTrue(BridgeProtocol.friendlyError("TypeError: Failed to fetch").contains("connection"))
     assertEquals(BridgeProtocol.NO_SESSION_MESSAGE, BridgeProtocol.friendlyError("NO_SESSION: rejected (HTTP 401)"))
     assertTrue(BridgeProtocol.NO_SESSION_MESSAGE.contains("Copy diagnostics"))
+    val changed = BridgeProtocol.friendlyError("RECEIPTS_CHANGED: Costco changed how receipts load. Last error (hardcoded): HTTP_400")
+    assertEquals("Costco changed how receipts load. Tap Copy diagnostics and send it.", changed)
+    assertFalse(changed.contains("Costco Price Watch"))
+  }
+
+  @Test
+  fun `diagnostics payload passes through as-is`() {
+    val diag =
+      BridgeProtocol.parse(
+        """{"type":"diag","data":{"importer":2,"tokenKey":"localStorage:idToken","strategies":["storage","hardcoded","navigate"],
+          "gatewayErrors":[{"via":"hardcoded","status":400,"statusCode":"APIGATEWAY.BACKEND.FAULT","descr":"x"}],
+          "request":{"variableNames":["startDate","endDate"],"dateFormat":"MM/DD/YYYY"},
+          "capture":{"operations":["receiptsWithCounts"],"receiptResponse":true}}}""",
+      ) as BridgeMessage.Diag
+    val text = diag.data.toString()
+    assertTrue(text.contains("APIGATEWAY.BACKEND.FAULT"))
+    assertTrue(text.contains("localStorage:idToken"))
+    assertTrue(text.contains("receiptsWithCounts"))
   }
 
   @Test
@@ -82,5 +123,17 @@ class BridgeProtocolTest {
     assertTrue(capture.contains("costco-x-authorization"))
     assertTrue(capture.contains(".costco.com"))
     assertFalse(capture.contains("postMessage"))
+    // Records the site's request bodies and receipt responses, never sign-in traffic or passwords.
+    assertTrue(capture.contains("__cpwRawFetch"))
+    assertTrue(capture.contains("signin|logon|login"))
+    assertTrue(capture.contains("/password/i"))
+  }
+
+  @Test
+  fun `importer uses Price Track naming and the untouched fetch`() {
+    val importer = File("src/main/assets/costco_receipts.js").readText()
+    assertFalse(importer.contains("Costco Price Watch"))
+    assertTrue(importer.contains("__cpwRawFetch"))
+    assertTrue(importer.contains("RECEIPTS_CHANGED"))
   }
 }

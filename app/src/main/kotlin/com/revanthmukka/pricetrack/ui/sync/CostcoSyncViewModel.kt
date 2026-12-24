@@ -137,7 +137,10 @@ class CostcoSyncViewModel
     val navigationFlow = navigations.receiveAsFlow()
 
     private var retryAfterNavigation = false
-    private var lastDiag: JsonElement? = null
+
+    /** Diagnostics of every importer run in this import (attempt 1 before navigating, attempt 2 after). */
+    private val diagHistory = ArrayDeque<JsonElement>()
+    private var lastStrategy: String? = null
     private val logLines = ArrayDeque<String>()
 
     private val collected = mutableListOf<JsonElement>()
@@ -188,7 +191,8 @@ class CostcoSyncViewModel
       viewModelScope.launch {
         collected.clear()
         retryAfterNavigation = false
-        lastDiag = null
+        diagHistory.clear()
+        lastStrategy = null
         _state.update { it.copy(phase = SyncPhase.Importing("Starting…", null), received = 0, log = emptyList()) }
         val template = documents.asset("costco_receipts.js")
         lastMessageAt = 0L
@@ -244,7 +248,10 @@ class CostcoSyncViewModel
           while (logLines.size > 20) logLines.removeFirst()
           _state.update { it.copy(log = (it.log + msg.message).takeLast(20)) }
         }
-        is BridgeMessage.Diag -> lastDiag = msg.data
+        is BridgeMessage.Diag -> {
+          diagHistory.addLast(msg.data)
+          while (diagHistory.size > MAX_DIAG_RUNS) diagHistory.removeFirst()
+        }
         is BridgeMessage.Account -> {
           val id = _state.value.account?.id
           if (id != null) viewModelScope.launch { accounts.learnMembershipNumber(id, msg.membershipNumber) }
@@ -262,7 +269,10 @@ class CostcoSyncViewModel
             _state.update { it.copy(phase = SyncPhase.Failed(BridgeProtocol.friendlyError(msg.message))) }
           }
         }
-        is BridgeMessage.Done -> finish(null, msg.detailFailures)
+        is BridgeMessage.Done -> {
+          lastStrategy = msg.strategy.ifBlank { null }
+          finish(null, msg.detailFailures)
+        }
       }
     }
 
@@ -308,9 +318,35 @@ class CostcoSyncViewModel
       _state.update { it.copy(phase = SyncPhase.Browsing, hasRawExport = false) }
     }
 
+    /** The alternative when the costco.com import fails: a receipts .json file saved elsewhere. */
+    fun importReceiptsFile(uri: Uri) {
+      if (_state.value.phase is SyncPhase.Importing) return
+      watchdog?.cancel()
+      _state.update { it.copy(phase = SyncPhase.Importing("Importing the receipts file…", null)) }
+      viewModelScope.launch {
+        try {
+          val text = documents.readText(uri)
+          val accountId = _state.value.account?.id ?: AccountEntity.DEFAULT_ID
+          val summary = receipts.importJson(text, ReceiptSources.JSON_IMPORT, accountId)
+          val warning = summary.warnings.firstOrNull()?.let { " $it" }.orEmpty()
+          _state.update { it.copy(phase = SyncPhase.Done(summary.message + warning)) }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (
+          @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+          _state.update { it.copy(phase = SyncPhase.Failed("Couldn't import that file: ${e.message?.take(200) ?: e.javaClass.simpleName}")) }
+        }
+      }
+    }
+
     /**
-     * Privacy-safe diagnostics for bug reports: storage key names (no values), which strategies ran,
-     * HTTP codes, GraphQL error snippets, app and WebView versions. Never tokens, cookies, email or names.
+     * Privacy-safe diagnostics for bug reports: storage key names (no values), which token key was used,
+     * the full strategy trail of every importer run (attempt 1 and, after opening Orders & Purchases,
+     * attempt 2), HTTP codes, gateway error descriptions (first 500 chars, numbers and emails masked),
+     * our request's variable names and date format, the site's captured operation names, variable
+     * names, date formats and header names, GraphQL error snippets, app and WebView versions.
+     * Never tokens, cookies, emails, names or membership numbers.
      */
     fun diagnostics(
       appVersion: String,
@@ -329,7 +365,9 @@ class CostcoSyncViewModel
           put("onCostcoHost", JsonPrimitive(_state.value.onCostcoHost))
           put("pageLooksSignedIn", JsonPrimitive(_state.value.signedIn))
           put("receiptsReceived", JsonPrimitive(_state.value.received))
-          put("importer", lastDiag ?: JsonPrimitive("none yet (run Import receipts first)"))
+          put("importer", diagHistory.lastOrNull() ?: JsonPrimitive("none yet (run Import receipts first)"))
+          if (diagHistory.size > 1) put("importerEarlierRuns", kotlinx.serialization.json.JsonArray(diagHistory.toList().dropLast(1)))
+          lastStrategy?.let { put("importStrategy", JsonPrimitive(it)) }
           put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
         }.toString()
 
@@ -339,6 +377,7 @@ class CostcoSyncViewModel
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 20_000L
       const val INACTIVITY_TIMEOUT_MS = 120_000L
+      const val MAX_DIAG_RUNS = 4
     }
 
     /** Saves the raw JSON from the last sync (handy when Costco changes its format). */

@@ -1,6 +1,6 @@
 /* Mock costco.com page environment for assets/costco_receipts.js and costco_capture.js.
  * Run on macOS with: swift tools/importer-test/run.swift
- * The runner sets SCENARIO before loading this file. */
+ * The runner sets SCENARIO before loading this file. All data below is synthetic. */
 var window = globalThis;
 var messages = [];
 var calls = [];
@@ -39,6 +39,70 @@ var MSAL_ACCESS = jwt({ iss: 'https://costcob2c.b2clogin.com/tenant/v2.0/', aud:
 var MSAL_EXPIRED = jwt({ iss: 'https://costcob2c.b2clogin.com/tenant/v2.0/', aud: 'msal-client', exp: PAST });
 var CAPTURED_TOKEN = jwt({ iss: 'https://signin.costco.com/x', aud: 'captured', exp: FUTURE });
 
+/* --- real-world storage shapes (app 2.2.0 field reports), synthetic values --- */
+var TENANT = 'f0e1d2c3-b4a5-4697-8899-aabbccddeeff';
+var ID_AUD = 'a3a5186b-1111-4222-8333-944455556666';
+var MYACCOUNT_APP = '4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf';
+var REAL_ID = jwt({ iss: 'https://signin.costco.com/' + TENANT + '/v2.0/', aud: ID_AUD, exp: FUTURE, sub: 'synthetic-subject', name: 'Pat Example', emails: ['pat@example.com'] });
+var AZURE_EXPIRED = jwt({ iss: 'https://signin.costco.com/' + TENANT + '/v2.0/', aud: MYACCOUNT_APP, exp: PAST, name: 'Pat Example' });
+var SITE_TOKEN = jwt({ iss: 'https://signin.costco.com/' + TENANT + '/v2.0/', aud: ID_AUD, exp: FUTURE, nonce: 'site-own-token' });
+var SITE_IDENT = 'site-ident-7f3a';
+var ENDPOINT = 'https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql';
+
+/* --- dates relative to today, so the scenarios work on any day --- */
+function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+var TODAY = dayStart(new Date());
+function daysAgo(n) { return new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() - n); }
+function p2(n) { return (n < 10 ? '0' : '') + n; }
+function iso(d) { return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+function usPad(d) { return p2(d.getMonth() + 1) + '/' + p2(d.getDate()) + '/' + d.getFullYear(); }
+function usUnpad(d) { return (d.getMonth() + 1) + '/' + p2(d.getDate()) + '/' + d.getFullYear(); }
+function parseUS(s) { var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s)); return m ? new Date(+m[3], +m[1] - 1, +m[2]) : null; }
+function parseISO(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s)); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+function dayDiff(a, b) { return Math.round((dayStart(b).getTime() - dayStart(a).getTime()) / 86400000); }
+
+/* --- scenario configuration for the new capture / replay / refund scenarios --- */
+var NEW = {
+  'gateway400-passive': { azure: true, format: 'us-pad', siteSpan: 90, siteResponse: 'full', siteDetail: true, trigger: 'navigate', data: 'shop' },
+  'gateway400-replay': { azure: true, format: 'us-pad', siteSpan: 90, siteResponse: 'null', siteDetail: false, trigger: 'navigate', data: 'shop' },
+  'replay-daterange-iso': { azure: true, format: 'iso-range', siteSpan: 60, siteResponse: 'null', siteDetail: false, trigger: 'navigate', data: 'shop' },
+  'replay-us-unpadded': { azure: false, format: 'us-unpad', siteSpan: 30, siteResponse: 'null', siteDetail: false, trigger: 'navigate', data: 'shop' },
+  'friend-no-azure': { azure: false, format: 'us-pad', siteSpan: 90, siteResponse: 'full', siteDetail: false, trigger: 'tab', data: 'shop' },
+  'refunds': { azure: true, format: 'us-pad', acceptsHardcoded: true, refundVariant: 'accept', data: 'refunds' }
+};
+var CFG = NEW[SCENARIO] || null;
+
+/* --- receipts (synthetic) --- */
+var S1 = { transactionBarcode: '21000100000002612050101', transactionDate: iso(daysAgo(5)), _d: daysAgo(5), warehouseNumber: 1001, warehouseName: 'MAIN', receiptType: 'In-Warehouse', transactionType: 'Sales', total: 49.99, totalItemCount: 1,
+  itemArray: [{ itemNumber: '1648210', itemDescription01: 'HUGGIES', unit: 1, amount: 49.99 }] };
+var S2 = { transactionBarcode: '21000100000002612050102', transactionDate: iso(daysAgo(12)), _d: daysAgo(12), warehouseNumber: 1001, warehouseName: 'MAIN', receiptType: 'In-Warehouse', transactionType: 'Sales', total: 3.99, totalItemCount: 1,
+  itemArray: [{ itemNumber: '782796' }] };
+var RF1 = { transactionBarcode: '21000100000002612050103', transactionDate: iso(daysAgo(20)), _d: daysAgo(20), warehouseNumber: 1001, warehouseName: 'MAIN', receiptType: 'In-Warehouse', documentType: 'WarehouseReceiptDetail', transactionType: 'Refund', total: -24.99, totalItemCount: -1,
+  itemArray: [{ itemNumber: '1111111', itemDescription01: 'BLENDER', unit: -1, amount: -24.99 }] };
+var OLD1 = { transactionBarcode: '21000100000002606250104', transactionDate: iso(daysAgo(120)), _d: daysAgo(120), warehouseNumber: 1001, warehouseName: 'MAIN', receiptType: 'In-Warehouse', transactionType: 'Sales', total: 15.49, totalItemCount: 1,
+  itemArray: [{ itemNumber: '2222222', itemDescription01: 'KS COFFEE', unit: 1, amount: 15.49 }] };
+var PA1 = { transactionBarcode: '21000100000002612050201', transactionDate: iso(daysAgo(8)), _d: daysAgo(8), warehouseNumber: 1001, receiptType: 'In-Warehouse', transactionType: 'Refund', total: -4.00, totalItemCount: 1,
+  itemArray: [{ itemNumber: '1648210', itemDescription01: 'PRICE ADJ', itemDescription02: 'HUGGIES', unit: 1, amount: -4.00 }] };
+var AMB1 = { transactionBarcode: '21000100000002612050202', transactionDate: iso(daysAgo(9)), _d: daysAgo(9), warehouseNumber: 1001, receiptType: 'In-Warehouse', transactionType: 'Sales', total: 16.49, totalItemCount: 3,
+  itemArray: [{ itemNumber: '5555555', itemDescription01: 'KS TOWELS', unit: 1, amount: 19.99 },
+    { itemNumber: '368342', itemDescription01: '/5555555', unit: 1, amount: -1.50 },
+    { itemNumber: '9999999', itemDescription01: 'ADJ', unit: 1, amount: -2.00 }] };
+var PA2 = { transactionBarcode: '21000100000002612050203', transactionDate: iso(daysAgo(10)), _d: daysAgo(10), warehouseNumber: 1001, receiptType: 'In-Warehouse', transactionType: 'Refund', total: -3.00, totalItemCount: 1,
+  itemArray: [{ itemNumber: '782796', itemDescription01: 'P/A KS WATER', unit: 0, amount: -3.00 }] };
+var RF2 = { transactionBarcode: '21000100000002612050204', transactionDate: iso(daysAgo(15)), _d: daysAgo(15), warehouseNumber: 1001, receiptType: 'Gas Station', transactionType: 'Refund', total: -10.00, totalItemCount: -1,
+  itemArray: [{ itemNumber: '000123', itemDescription01: 'UNLEADED', unit: -1, amount: -10.00 }] };
+var RF3 = { transactionBarcode: '21000100000002612050205', transactionDate: iso(daysAgo(25)), _d: daysAgo(25), warehouseNumber: 1001, receiptType: 'In-Warehouse', transactionType: 'Refund', total: -15.00, totalItemCount: -1 };
+var RF4 = { transactionBarcode: '21000100000002612050206', transactionDate: iso(daysAgo(30)), _d: daysAgo(30), warehouseNumber: 1001, receiptType: 'In-Warehouse', documentSubType: 'refund', transactionType: 'Refund', total: -7.99, totalItemCount: -1,
+  itemArray: [{ itemNumber: '4444444', itemDescription01: 'KS SOCKS', unit: -1, amount: -7.99 }] };
+var DETAILS = {};
+DETAILS[S1.transactionBarcode] = { transactionBarcode: S1.transactionBarcode, itemArray: S1.itemArray };
+DETAILS[S2.transactionBarcode] = { transactionBarcode: S2.transactionBarcode, itemArray: [{ itemNumber: '782796', itemDescription01: 'KS WATER', unit: 1, amount: 3.99 }] };
+DETAILS[RF3.transactionBarcode] = { transactionBarcode: RF3.transactionBarcode, transactionType: 'Sales', total: 15.00,
+  itemArray: [{ itemNumber: '3333333', itemDescription01: 'KS BATTERIES', unit: -1, amount: -15.00 }] };
+var DATA = CFG && CFG.data === 'refunds' ? [RF1, PA1, AMB1, PA2, RF2, RF3] : [S1, S2, RF1, OLD1];
+var REFUND_ONLY = [RF4];
+function strip(r) { var o = {}; Object.keys(r).forEach(function (k) { if (k[0] !== '_') { o[k] = r[k]; } }); return o; }
+
 /* --- storage mocks --- */
 function makeStore(data) {
   var keys = Object.keys(data);
@@ -64,23 +128,49 @@ if (SCENARIO === 'msal') {
   session['old-' + HOME + '-idtoken'] = JSON.stringify({ credentialType: 'IdToken', clientId: 'msal-client', secret: MSAL_EXPIRED });
   local.theme = 'light';
 }
+if (CFG) {
+  local.idToken = REAL_ID;
+  local.clientID = 'b1c2d3e4-0000-4000-8000-123456789abc';
+  local['msal.token.keys.' + ID_AUD] = JSON.stringify({ idToken: [HOME + '-signin.costco.com-idtoken-' + ID_AUD + '-' + TENANT + '---'] });
+  local[HOME + '-signin.costco.com-idtoken-' + ID_AUD + '-' + TENANT + '---'] = JSON.stringify({
+    credentialType: 'IdToken', homeAccountId: HOME, environment: 'signin.costco.com', clientId: ID_AUD, realm: TENANT, secret: REAL_ID
+  });
+  local['msal.account.keys'] = JSON.stringify([HOME + '-signin.costco.com-' + TENANT]);
+  if (CFG.azure) { local.azure_token = AZURE_EXPIRED; }
+}
 window.localStorage = makeStore(local);
 window.sessionStorage = makeStore(session);
 
 /* --- page mocks --- */
 var SIGNED_OUT = SCENARIO === 'signedout';
-window.location = { pathname: SIGNED_OUT ? '/LogonForm' : '/AccountDetails', hash: '', href: 'https://www.costco.com/AccountDetails', hostname: 'www.costco.com' };
+var ORDERS_HREF = 'https://www.costco.com/myaccount/#/app/' + MYACCOUNT_APP + '/ordersandpurchases';
+var onOrdersPage = false;
+var tabClicks = 0;
+window.location = CFG
+  ? { pathname: '/myaccount/', hash: '#/app/' + MYACCOUNT_APP + '/accounthome', href: 'https://www.costco.com/myaccount/#/app/' + MYACCOUNT_APP + '/accounthome', hostname: 'www.costco.com' }
+  : { pathname: SIGNED_OUT ? '/LogonForm' : '/AccountDetails', hash: '', href: 'https://www.costco.com/AccountDetails', hostname: 'www.costco.com' };
 window.document = {
   cookie: 'WC_SESSION=abc; theme=dark',
   body: { innerText: SIGNED_OUT ? 'Sign In / Register  Cart' : 'Account  Cart  Account Details  you@example.com' },
   querySelector: function (sel) { return SIGNED_OUT && sel.indexOf('password') >= 0 ? {} : null; },
-  querySelectorAll: function () {
+  querySelectorAll: function (sel) {
+    if (CFG) {
+      if (sel.indexOf('tab') >= 0) {
+        return !onOrdersPage ? [] : [
+          { innerText: 'Online', click: function () {} },
+          { innerText: ' Warehouse ', click: function () { tabClicks++; if (CFG.trigger === 'tab') { siteLoad(); } } }
+        ];
+      }
+      return [{ href: 'https://www.costco.com/Warehouse', innerText: 'Warehouses' }, { href: ORDERS_HREF, innerText: 'Orders & Purchases' }];
+    }
     return [{ href: 'https://www.costco.com/Warehouse' }, { href: 'https://www.costco.com/myaccount/#/app/abc/ordersandpurchases' }];
   }
 };
 window.URL = window.URL || function (u) {
-  var m = /^https?:\/\/([^/]+)/.exec(String(u));
+  var m = /^https?:\/\/([^/]+)(\/[^?#]*)?/.exec(String(u));
   this.hostname = m ? m[1] : 'www.costco.com';
+  this.pathname = m ? (m[2] || '/') : '/';
+  this.href = m ? String(u) : 'https://www.costco.com/' + String(u);
 };
 window.setTimeout = function (fn) { Promise.resolve().then(fn); return 0; };
 window.PriceTrackBridge = {
@@ -95,38 +185,125 @@ window.PriceTrackBridge = {
 };
 
 /* --- Costco API mock --- */
+var FAULT_TEXT = JSON.stringify({ context: { statusMessage: { statusCode: 'APIGATEWAY.BACKEND.FAULT', errorCode: '400',
+  descr: 'The backend returned a fault while processing the request for member 111122223333 (pat@example.com). ' + new Array(40).join('Request validation failed. ') } } });
+function response(status, body) {
+  var text = typeof body === 'string' ? body : JSON.stringify(body);
+  return { status: status, ok: status >= 200 && status < 300, text: function () { return Promise.resolve(text); }, clone: function () { return response(status, text); } };
+}
+function hget(h, name) {
+  var keys = Object.keys(h || {});
+  for (var i = 0; i < keys.length; i++) { if (keys[i].toLowerCase() === name) { return h[keys[i]]; } }
+  return undefined;
+}
 var R1 = { transactionBarcode: '21000100000002612050001', transactionDate: '2026-12-05', warehouseNumber: 1001, warehouseName: 'MAIN', total: 49.99, totalItemCount: 1,
   itemArray: [{ itemNumber: '1648210', itemDescription01: 'HUGGIES', unit: 1, amount: 49.99 }] };
 var R2 = { transactionBarcode: '21000100000002612100002', transactionDate: '2026-12-10', warehouseNumber: 1001, warehouseName: 'MAIN', total: 3.99, totalItemCount: 1 };
 var R2_DETAIL = { transactionBarcode: R2.transactionBarcode, itemArray: [{ itemNumber: '782796', itemDescription01: 'KS WATER', unit: 1, amount: 3.99 }] };
 var G1 = { transactionBarcode: '31000300000002612110003', receiptType: 'Gas Station', transactionDate: '2026-12-11', totalItemCount: 1 };
 var listCalls = 0;
+var siteCalling = false;
 
-window.fetch = function (url, init) {
-  init = init || {};
-  if (String(url).indexOf('graphql') < 0) {
-    return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve('{}'); } });
+/* The original 8 scenarios: a counter-based mock (refund sub type probes are rejected like the real gateway may). */
+function classicServer(body, headers) {
+  if (!hget(headers, 'costco-x-authorization')) { return response(401, '{"message":"unauthorized"}'); }
+  if (body.variables && body.variables.documentSubType && body.variables.documentSubType !== 'all') { return response(400, FAULT_TEXT); }
+  if (body.query.indexOf('$barcode') >= 0) { return response(200, { data: { receiptsWithCounts: { receipts: [R2_DETAIL] } } }); }
+  if (body.query.indexOf('instantSavings') >= 0) {
+    return response(200, { errors: [{ message: 'Cannot query field "instantSavings" on type "Receipt".' }], data: null });
   }
+  listCalls++;
+  return response(200, { data: { receiptsWithCounts: { receipts: listCalls === 1 ? [R1, R2, G1] : listCalls === 2 ? [R1] : [] } } });
+}
+
+/* New scenarios: a strict gateway that only accepts the site's own request shape (unless acceptsHardcoded). */
+function rangeOf(v) {
+  if (CFG.format === 'iso-range') {
+    if (v.startDate !== undefined || !v.dateRange) { return null; }
+    var a = parseISO(v.dateRange.from), b = parseISO(v.dateRange.to);
+    return a && b ? [a, b] : null;
+  }
+  var re = CFG.format === 'us-unpad' ? /^([1-9]|1[0-2])\/\d{2}\/\d{4}$/ : /^\d{2}\/\d{2}\/\d{4}$/;
+  if (!re.test(String(v.startDate)) || !re.test(String(v.endDate))) { return null; }
+  return [parseUS(v.startDate), parseUS(v.endDate)];
+}
+function strictServer(body, headers) {
+  if (!hget(headers, 'costco-x-authorization')) { return response(401, '{"message":"unauthorized"}'); }
+  if (!CFG.acceptsHardcoded && hget(headers, 'client-identifier') !== SITE_IDENT) { return response(400, FAULT_TEXT); }
+  var v = body.variables || {};
+  if (v.barcode !== undefined) {
+    var d = DETAILS[v.barcode];
+    return response(200, { data: { receiptsWithCounts: { receipts: d ? [d] : [] } } });
+  }
+  var pool = DATA;
+  if (v.documentSubType !== undefined && v.documentSubType !== 'all') {
+    if (CFG.refundVariant === 'accept' && v.documentSubType === 'refund') { pool = REFUND_ONLY; } else { return response(400, FAULT_TEXT); }
+  }
+  if (siteCalling && CFG.siteResponse === 'null') { return response(200, { data: { receiptsWithCounts: { inWarehouse: 0, receipts: null } } }); }
+  var range = rangeOf(v);
+  if (!range) { return response(400, FAULT_TEXT); }
+  var list = pool.filter(function (r) { return r._d.getTime() >= range[0].getTime() && r._d.getTime() <= range[1].getTime(); }).map(strip);
+  return response(200, { data: { receiptsWithCounts: { inWarehouse: list.length, gasStation: 0, receipts: list } } });
+}
+
+function server(url, init, via) {
+  init = init || {};
+  if (String(url).indexOf('graphql') < 0) { return response(200, '{}'); }
   var body = JSON.parse(init.body);
   var headers = init.headers || {};
-  calls.push({ url: url, headers: headers, query: body.query, variables: body.variables, credentials: init.credentials });
-  var auth = headers['Costco-X-Authorization'];
-  if (!auth) {
-    return Promise.resolve({ status: 401, ok: false, text: function () { return Promise.resolve('{"message":"unauthorized"}'); } });
-  }
-  var payload;
-  if (body.query.indexOf('$barcode') >= 0) {
-    payload = { data: { receiptsWithCounts: { receipts: [R2_DETAIL] } } };
-  } else if (body.query.indexOf('instantSavings') >= 0) {
-    payload = { errors: [{ message: 'Cannot query field "instantSavings" on type "Receipt".' }], data: null };
-  } else {
-    listCalls++;
-    var receipts = listCalls === 1 ? [R1, R2, G1] : listCalls === 2 ? [R1] : [];
-    payload = { data: { receiptsWithCounts: { receipts: receipts } } };
-  }
-  var text = JSON.stringify(payload);
-  return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve(text); } });
+  var call = { url: url, headers: headers, query: body.query, operationName: body.operationName, variables: body.variables, credentials: init.credentials, site: siteCalling, via: via };
+  calls.push(call);
+  var r = CFG ? strictServer(body, headers) : classicServer(body, headers);
+  call.status = r.status;
+  return r;
+}
+window.fetch = function (url, init) { return Promise.resolve(server(url, init, 'fetch')); };
+
+function MockXHR() { this.listeners = {}; this.headers = {}; this.status = 0; this.responseText = ''; this.responseType = ''; }
+MockXHR.prototype.open = function (method, url) { this.method = method; this.url = url; };
+MockXHR.prototype.setRequestHeader = function (k, v) { this.headers[k] = v; };
+MockXHR.prototype.addEventListener = function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); };
+MockXHR.prototype.send = function (body) {
+  var self = this;
+  var r = server(this.url, { method: this.method, headers: this.headers, body: body }, 'xhr');
+  r.text().then(function (t) { self.status = r.status; self.responseText = t; (self.listeners.load || []).forEach(function (fn) { fn.call(self); }); });
 };
+window.XMLHttpRequest = MockXHR;
+
+/* --- the costco.com Orders page's own requests --- */
+var SITE_LIST_QUERY = 'query receiptsWithCounts($startDate: String!, $endDate: String!, $documentType: String!, $documentSubType: String!) { receiptsWithCounts(startDate: $startDate, endDate: $endDate, documentType: $documentType, documentSubType: $documentSubType) { inWarehouse gasStation carWash gasAndCarWash receipts { warehouseName receiptType documentType transactionDateTime transactionDate transactionBarcode transactionType total totalItemCount itemArray { itemNumber itemDescription01 unit amount } } } }';
+var SITE_RANGE_QUERY = 'query receiptsWithCounts($dateRange: DateRangeInput!, $documentType: String!) { receiptsWithCounts(dateRange: $dateRange, documentType: $documentType) { receipts { transactionDate transactionBarcode transactionType total totalItemCount itemArray { itemNumber itemDescription01 unit amount } } } }';
+var SITE_DETAIL_QUERY = 'query receiptsWithCounts($barcode: String!, $documentType: String!) { receiptsWithCounts(barcode: $barcode, documentType: $documentType) { receipts { transactionBarcode itemArray { itemNumber itemDescription01 itemDescription02 unit amount } } } }';
+var SITE_HEADERS = { 'Content-Type': 'application/json', 'Costco-X-Authorization': 'Bearer ' + SITE_TOKEN, 'Costco-X-Wcs-Clientid': 'site-cid',
+  'Client-Identifier': SITE_IDENT, 'Costco.Env': 'ecom', 'Costco.Service': 'restOrders' };
+var SITE_VARS = null;
+function siteVariables() {
+  var start = daysAgo(CFG.siteSpan - 1);
+  if (CFG.format === 'iso-range') { return { dateRange: { from: iso(start), to: iso(TODAY) }, documentType: 'all' }; }
+  var f = CFG.format === 'us-unpad' ? usUnpad : usPad;
+  return { startDate: f(start), endDate: f(TODAY), text: 'Last ' + CFG.siteSpan + ' Days', documentType: 'all', documentSubType: 'all' };
+}
+function siteLoad() {
+  SITE_VARS = siteVariables();
+  siteCalling = true;
+  window.fetch(ENDPOINT, { method: 'POST', headers: SITE_HEADERS,
+    body: JSON.stringify({ operationName: 'receiptsWithCounts', query: CFG.format === 'iso-range' ? SITE_RANGE_QUERY : SITE_LIST_QUERY, variables: SITE_VARS }) });
+  if (CFG.siteDetail) {
+    var x = new XMLHttpRequest();
+    x.open('POST', ENDPOINT);
+    Object.keys(SITE_HEADERS).forEach(function (k) { x.setRequestHeader(k, SITE_HEADERS[k]); });
+    x.send(JSON.stringify({ operationName: 'receiptsWithCounts', query: SITE_DETAIL_QUERY, variables: { barcode: S1.transactionBarcode, documentType: 'warehouse' } }));
+  }
+  siteCalling = false;
+}
+/* Called by the runner when the importer asked to open Orders & Purchases. */
+function onNavigate() {
+  var nav = messages.filter(function (m) { return m.type === 'navigate'; }).pop();
+  window.location.hash = '#/app/' + MYACCOUNT_APP + '/ordersandpurchases';
+  window.location.href = nav ? nav.url : ORDERS_HREF;
+  onOrdersPage = true;
+  if (CFG && CFG.trigger === 'navigate') { siteLoad(); }
+}
 
 /* Runs after costco_capture.js is installed: the site's own API call that the capture should record. */
 function preImport() {
@@ -136,7 +313,6 @@ function preImport() {
     });
     window.fetch('https://tracker.example.com/pixel', { headers: { 'costco-x-authorization': 'Bearer LEAK' } });
   }
-
 }
 
 function results() {
@@ -145,7 +321,8 @@ function results() {
   var done = messages.filter(function (m) { return m.type === 'done'; })[0];
   var errors = messages.filter(function (m) { return m.type === 'error'; });
   var nav = messages.filter(function (m) { return m.type === 'navigate'; })[0];
-  var diag = (messages.filter(function (m) { return m.type === 'diag'; }).pop() || {}).data;
+  var diags = messages.filter(function (m) { return m.type === 'diag'; }).map(function (m) { return m.data; });
+  var diag = diags[diags.length - 1];
   var receipts = [].concat.apply([], messages.filter(function (m) { return m.type === 'receipts'; }).map(function (m) { return m.receipts; }));
   var diagText = JSON.stringify(diag || {});
   [LEGACY_TOKEN, MSAL_ID, MSAL_ACCESS, CAPTURED_TOKEN, 'you@example.com', 'WC_SESSION=abc', 'abc;'].forEach(function (secret) {
@@ -206,6 +383,146 @@ function results() {
     check(errors.length === 1 && /^NOT_SIGNED_IN/.test(errors[0].message), 'expected NOT_SIGNED_IN, got ' + JSON.stringify(errors));
     check(calls.length === 0, 'no API calls expected when signed out');
     check(diag && diag.signedOutCues.length > 0, 'signed-out cues missing');
+  } else if (CFG) {
+    newScenarioChecks(check, { done: done, errors: errors, nav: nav, diags: diags, diag: diag, receipts: receipts });
   }
   return failures.length ? 'FAIL ' + SCENARIO + '\n  ' + failures.join('\n  ') : 'PASS ' + SCENARIO + ' (' + calls.length + ' requests, ' + receipts.length + ' receipts)';
+}
+
+function newScenarioChecks(check, r) {
+  var byBarcode = {};
+  r.receipts.forEach(function (x) { byBarcode[x.transactionBarcode] = x; });
+  function receipt(src) { return byBarcode[src.transactionBarcode]; }
+  function line(rec, desc) { return rec && (rec.itemArray || []).filter(function (it) { return it.itemDescription01 === desc; })[0]; }
+
+  // Privacy: nothing that leaves the page (diagnostics, logs, errors) may carry tokens or personal data.
+  var outbound = JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts' && m.type !== 'account'; }));
+  [REAL_ID, AZURE_EXPIRED, SITE_TOKEN, 'you@example.com', 'pat@example.com', '111122223333', 'Pat Example', 'WC_SESSION=abc', 'site-cid', SITE_IDENT,
+    'b1c2d3e4-0000-4000-8000-123456789abc'].forEach(function (secret) {
+    check(outbound.indexOf(secret) < 0, 'outbound messages leaked a secret value (' + secret.slice(0, 12) + '…)');
+  });
+  check(outbound.indexOf('0f3c9b2a-1111') < 0, 'outbound messages leaked an account id');
+  check(window.__cpwImportRunning === false, 'importer did not release its running flag');
+  check(r.errors.length === 0, 'unexpected error: ' + JSON.stringify(r.errors).slice(0, 300));
+  check(!!r.done, 'no done message');
+
+  var importer = calls.filter(function (c) { return !c.site; });
+  var replays = importer.filter(function (c) {
+    return (c.query === SITE_LIST_QUERY || c.query === SITE_RANGE_QUERY) && !(c.variables && c.variables.documentSubType === 'refund');
+  });
+
+  if (SCENARIO === 'refunds') {
+    check(r.diag.strategies.indexOf('hardcoded') >= 0, 'expected the hardcoded strategy to import refunds');
+    var rf1 = receipt(RF1);
+    check(rf1 && rf1.total === -24.99 && rf1.transactionType === 'Refund', 'refund receipt RF1 missing or changed');
+    check(line(rf1, 'BLENDER') && line(rf1, 'BLENDER').amount === -24.99 && line(rf1, 'BLENDER').unit === -1, 'return line missing or changed');
+    var pa = line(receipt(PA1), 'PRICE ADJ');
+    check(pa && pa.amount === -4.00 && pa.itemDescription02 === 'HUGGIES' && pa.itemNumber === '1648210', 'PRICE ADJ line missing or changed');
+    var pa2 = line(receipt(PA2), 'P/A KS WATER');
+    check(pa2 && pa2.amount === -3.00, 'P/A line missing or changed');
+    var amb = receipt(AMB1);
+    check(amb && amb.itemArray.length === 3, 'ambiguous receipt lines dropped');
+    check(line(amb, 'ADJ') && line(amb, 'ADJ').amount === -2.00, 'ADJ line missing or changed');
+    check(line(amb, '/5555555') && line(amb, '/5555555').amount === -1.50, 'ambiguous negative line missing or changed');
+    var gas = receipt(RF2);
+    check(gas && gas.total === -10.00 && line(gas, 'UNLEADED').amount === -10.00, 'gas refund dropped (NON_MERCH must not drop receipts)');
+    var rf3 = receipt(RF3);
+    check(rf3 && rf3.total === -15.00 && rf3.transactionType === 'Refund', 'refund detail overwrote the refund identity');
+    check(line(rf3, 'KS BATTERIES') && line(rf3, 'KS BATTERIES').amount === -15.00, 'refund detail lines missing');
+    check(!!receipt(RF4), 'refund-only document (documentSubType=refund) not imported');
+    var rv = r.diag.refundVariants['documentSubType=refund'];
+    check(rv && rv.status === 'accepted', 'refund variant not reported as accepted: ' + JSON.stringify(rv));
+    check(r.receipts.length === 7, 'expected 7 receipts, got ' + r.receipts.length);
+    return;
+  }
+
+  // Every capture scenario starts with the field failure: storage token found, our request gets a 400 gateway fault.
+  var first = r.diags[0];
+  check(r.nav && r.nav.url === ORDERS_HREF, 'expected navigation to the Orders link from the page DOM, got ' + (r.nav && r.nav.url));
+  check(first && first.attempt === 1 && first.strategies.indexOf('storage') >= 0 && first.strategies.indexOf('hardcoded') >= 0 && first.strategies.indexOf('navigate') >= 0,
+    'attempt 1 trail should be storage, hardcoded, navigate: ' + JSON.stringify(first && first.strategies));
+  check(first && first.tokenKey === 'localStorage:idToken', 'token key name not reported: ' + (first && first.tokenKey));
+  var ge = first && first.gatewayErrors[0];
+  check(ge && ge.status === 400 && ge.statusCode === 'APIGATEWAY.BACKEND.FAULT' && ge.descr.length > 160 && ge.descr.length <= 500 && /backend returned a fault/.test(ge.descr),
+    'gateway descr not captured (first 500 chars): ' + JSON.stringify(ge).slice(0, 200));
+  check(first && first.request && first.request.variableNames.indexOf('startDate') >= 0 && !!first.request.dateFormat && first.request.headerNames.indexOf('Costco-X-Authorization') >= 0,
+    'our request shape not described: ' + JSON.stringify(first && first.request));
+  check(first && first.storage.some(function (e) { return e.msal && e.jwt; }), 'MSAL IdToken entry not flagged');
+  if (CFG.azure) {
+    check(first && first.storage.some(function (e) { return e.key === 'azure_token' && e.expired && e.aud === MYACCOUNT_APP; }), 'expired azure_token not flagged');
+  } else {
+    check(first && !first.storage.some(function (e) { return e.key === 'azure_token'; }), 'friend shape should have no azure_token');
+  }
+  check(r.diag.attempt === 2 && r.diag.strategies.indexOf('wait-capture') >= 0, 'attempt 2 should wait for the site');
+  var cap = r.diag.capture;
+  check(cap && cap.operations.indexOf('receiptsWithCounts') >= 0 && cap.sites.some(function (s) { return s.headerNames.indexOf('costco-x-authorization') >= 0 && !!s.dateFormat; }),
+    'captured site request not described: ' + JSON.stringify(cap).slice(0, 300));
+
+  // All shop receipts reach the bridge, details filled, refund intact.
+  [S1, S2, RF1, OLD1].forEach(function (src) { check(!!receipt(src), 'missing receipt ' + src.transactionBarcode.slice(-4)); });
+  check(r.receipts.length === 4, 'expected 4 receipts, got ' + r.receipts.length);
+  var s2 = receipt(S2);
+  check(line(s2, 'KS WATER') && line(s2, 'KS WATER').amount === 3.99, 'S2 item details not filled');
+  var rf = receipt(RF1);
+  check(rf && rf.total === -24.99 && line(rf, 'BLENDER') && line(rf, 'BLENDER').amount === -24.99, 'refund receipt changed');
+
+  // Replays keep the site's variable names, other values, headers and token; only the dates change.
+  var siteKeys = Object.keys(SITE_VARS).sort().join(',');
+  replays.forEach(function (c) {
+    check(Object.keys(c.variables).sort().join(',') === siteKeys, 'replay changed variable names: ' + Object.keys(c.variables).join(','));
+    check(hget(c.headers, 'costco-x-authorization') === 'Bearer ' + SITE_TOKEN, 'replay did not use the site token');
+    check(hget(c.headers, 'client-identifier') === SITE_IDENT, 'replay did not keep the site headers');
+    Object.keys(SITE_VARS).forEach(function (k) {
+      if (!/date/i.test(k)) { check(JSON.stringify(c.variables[k]) === JSON.stringify(SITE_VARS[k]), 'replay changed non-date variable ' + k); }
+    });
+  });
+  check(!importer.some(function (c) { return c.status === 200 && hget(c.headers, 'costco-x-authorization') === 'Bearer ' + REAL_ID && c.query === SITE_LIST_QUERY; }),
+    'replay used the storage token instead of the site token');
+
+  if (SCENARIO === 'gateway400-passive' || SCENARIO === 'friend-no-azure') {
+    check(r.diag.siteReceiptsSeen === true && cap.receiptResponse === true, 'site response with receipts not reported');
+    check(r.diag.trail.some(function (t) { return t.s === 'passive' && t.r === 'ok'; }), 'passive import did not succeed: ' + JSON.stringify(r.diag.trail));
+    check(/passive/.test((r.done || {}).strategy || ''), 'done.strategy should mention passive: ' + (r.done || {}).strategy);
+    // OLD1 is older than what the site loaded: it must come from a replay before the site's start date.
+    check(replays.length > 0 && replays.every(function (c) { return c.status !== 200 || parseUS(c.variables.endDate).getTime() < parseUS(SITE_VARS.startDate).getTime(); }),
+      'replay after passive should only page back before the site\'s range');
+  }
+  if (SCENARIO === 'gateway400-passive') {
+    var det = importer.filter(function (c) { return c.query === SITE_DETAIL_QUERY; });
+    check(det.length === 1 && det[0].variables.barcode === S2.transactionBarcode && det[0].variables.documentType === 'warehouse' &&
+      hget(det[0].headers, 'costco-x-authorization') === 'Bearer ' + SITE_TOKEN, 'detail should replay the site\'s own detail request (barcode only changed)');
+    check(cap.sites.some(function (s) { return s.via === 'xhr'; }), 'XHR request not captured');
+  }
+  if (SCENARIO === 'friend-no-azure') {
+    check(tabClicks >= 1 && r.diag.trail.some(function (t) { return t.s === 'warehouse-tab'; }), 'Warehouse tab was not opened');
+  }
+  if (SCENARIO !== 'gateway400-passive' && SCENARIO !== 'friend-no-azure') {
+    check(r.diag.trail.some(function (t) { return t.s === 'replay' && t.r === 'ok'; }), 'replay did not succeed: ' + JSON.stringify(r.diag.trail));
+    check((r.done || {}).strategy === 'replay', 'done.strategy should be replay: ' + (r.done || {}).strategy);
+    check(r.diag.siteReceiptsSeen === false, 'site response had no receipts');
+    var ok = replays.filter(function (c) { return c.status === 200; });
+    check(ok.length >= 3, 'expected several replay pages, got ' + ok.length);
+    // The site's chunk size is kept (except the last, clipped page).
+    var spans = ok.map(function (c) {
+      var v = c.variables;
+      return CFG.format === 'iso-range' ? dayDiff(parseISO(v.dateRange.from), parseISO(v.dateRange.to)) : dayDiff(parseUS(v.startDate), parseUS(v.endDate));
+    });
+    check(spans.slice(0, -1).every(function (s) { return s === CFG.siteSpan - 1; }), 'replay chunk size changed: ' + spans.join(','));
+  }
+  if (SCENARIO === 'gateway400-replay') {
+    var hdet = importer.filter(function (c) { return c.query && c.query.indexOf('$barcode') >= 0 && c.status === 200; });
+    check(hdet.length === 1 && hdet[0].headers['Costco-X-Authorization'] === 'Bearer ' + SITE_TOKEN && hdet[0].headers['Client-Identifier'] === SITE_IDENT,
+      'detail without a captured detail request should use our query with the site token and headers');
+  }
+  if (SCENARIO === 'replay-daterange-iso') {
+    check(replays.every(function (c) { return c.variables.startDate === undefined && /^\d{4}-\d{2}-\d{2}$/.test(c.variables.dateRange.from) && /^\d{4}-\d{2}-\d{2}$/.test(c.variables.dateRange.to); }),
+      'dateRange object / ISO format not preserved');
+    check(r.diag.replay && r.diag.replay.dateFormat === 'YYYY-MM-DD' && r.diag.replay.dateVariables.join(',') === 'dateRange.from,dateRange.to', 'replay diagnostics wrong: ' + JSON.stringify(r.diag.replay));
+  }
+  if (SCENARIO === 'replay-us-unpadded') {
+    var good = replays.filter(function (c) { return c.status === 200; });
+    check(good.every(function (c) { return /^([1-9]|1[0-2])\/\d{2}\/\d{4}$/.test(c.variables.startDate) && /^([1-9]|1[0-2])\/\d{2}\/\d{4}$/.test(c.variables.endDate); }), 'M/DD/YYYY not preserved');
+    check(good.some(function (c) { return /^[1-9]\//.test(c.variables.startDate); }), 'no single-digit month was replayed');
+    check(r.diag.replay && /^M\/DD\/YYYY/.test(r.diag.replay.dateFormat), 'replay format not reported: ' + JSON.stringify(r.diag.replay));
+  }
 }
