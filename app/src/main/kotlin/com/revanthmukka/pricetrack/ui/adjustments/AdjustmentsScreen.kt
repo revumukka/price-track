@@ -124,6 +124,7 @@ import com.revanthmukka.pricetrack.ui.common.CouponSheet
 import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Pill
+import com.revanthmukka.pricetrack.ui.common.PullableFill
 import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.common.SyncStatusText
@@ -353,7 +354,7 @@ internal fun AdjustmentsBody(
       onOpenGroup,
     )
   when {
-    state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    state.loading -> PullableFill(modifier) { CircularProgressIndicator() }
     tabletop ->
       Column(modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

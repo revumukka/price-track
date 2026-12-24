@@ -67,6 +67,7 @@ import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.common.AccountAvatar
 import com.revanthmukka.pricetrack.ui.common.AnimatedMoney
 import com.revanthmukka.pricetrack.ui.common.EmptyState
+import com.revanthmukka.pricetrack.ui.common.PullableFill
 import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.pretty
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
@@ -124,7 +125,12 @@ fun SavingsContent(
   state: SavingsUiState,
   modifier: Modifier = Modifier,
 ) {
-  val stats = state.stats ?: return
+  val stats = state.stats
+  if (stats == null) {
+    // Still loading: an empty, scrollable page so a pull still refreshes.
+    PullableFill(modifier) {}
+    return
+  }
   val scroll = rememberScrollState()
   if (stats.isEmpty) {
     Column(modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {

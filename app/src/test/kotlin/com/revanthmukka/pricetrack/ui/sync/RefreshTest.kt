@@ -13,12 +13,15 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.revanthmukka.pricetrack.domain.refresh.MemberOutcome
 import com.revanthmukka.pricetrack.domain.refresh.RefreshSummary
+import com.revanthmukka.pricetrack.ui.adjustments.AdjustmentsBody
+import com.revanthmukka.pricetrack.ui.adjustments.AdjustmentsUiState
 import com.revanthmukka.pricetrack.ui.common.REFRESH_TEST_TAG
 import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.theme.PriceTrackTheme
@@ -117,5 +120,34 @@ class RefreshTest {
     setList(refreshing = true)
     compose.onNodeWithTag(REFRESH_TEST_TAG).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Refreshing"))
     compose.onRoot().captureRoboImage("../docs/screenshots/refresh-expanded.png")
+  }
+
+  private fun setHome(state: AdjustmentsUiState) {
+    compose.setContent {
+      PriceTrackTheme(darkTheme = false) {
+        RefreshableBox(refreshing = false, onRefresh = { pulls++ }, modifier = Modifier.fillMaxSize()) {
+          AdjustmentsBody(state, tabletop = false, onCopy = {}, onAdjust = {}, onDismiss = {}, onOpenUrl = {}, onOpenSync = {}, onOpenDeals = {})
+        }
+      }
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w344dp-h882dp-xxhdpi")
+  fun pulling_on_the_home_empty_state_refreshes() {
+    setHome(AdjustmentsUiState(loading = false, receiptCount = 3))
+    compose.onNodeWithText("No price drops yet", substring = true).assertExists()
+    compose.onNodeWithTag(REFRESH_TEST_TAG).performTouchInput { swipeDown() }
+    compose.waitForIdle()
+    assertEquals(1, pulls)
+  }
+
+  @Test
+  @Config(qualifiers = "w320dp-h400dp-mdpi")
+  fun pulling_while_home_is_loading_refreshes() {
+    setHome(AdjustmentsUiState(loading = true))
+    compose.onNodeWithTag(REFRESH_TEST_TAG).performTouchInput { swipeDown() }
+    compose.waitForIdle()
+    assertEquals(1, pulls)
   }
 }

@@ -115,6 +115,7 @@ import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LabeledValue
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Pill
+import com.revanthmukka.pricetrack.ui.common.PullableFill
 import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.common.pretty
@@ -392,25 +393,27 @@ private fun ReceiptListPane(
       )
       RefreshableBox(refreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.weight(1f).fillMaxWidth()) {
         when {
-          state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+          state.loading -> PullableFill { CircularProgressIndicator() }
           state.filteredOut ->
-            EmptyState(
-              illustration = R.drawable.illus_receipt,
-              title = stringResource(R.string.empty_receipts_account_title),
-              body = stringResource(R.string.empty_receipts_account_body),
-              actionLabel = stringResource(R.string.filter_all_accounts),
-              onAction = { onAccountFilter(null) },
-              modifier = Modifier.fillMaxSize(),
-            )
+            PullableFill {
+              EmptyState(
+                illustration = R.drawable.illus_receipt,
+                title = stringResource(R.string.empty_receipts_account_title),
+                body = stringResource(R.string.empty_receipts_account_body),
+                actionLabel = stringResource(R.string.filter_all_accounts),
+                onAction = { onAccountFilter(null) },
+              )
+            }
           state.receipts.isEmpty() ->
-            EmptyState(
-              illustration = R.drawable.illus_receipt,
-              title = stringResource(R.string.empty_receipts_title),
-              body = stringResource(R.string.empty_receipts_body),
-              actionLabel = stringResource(R.string.action_add_purchase),
-              onAction = onAddReceipt,
-              modifier = Modifier.fillMaxSize(),
-            )
+            PullableFill {
+              EmptyState(
+                illustration = R.drawable.illus_receipt,
+                title = stringResource(R.string.empty_receipts_title),
+                body = stringResource(R.string.empty_receipts_body),
+                actionLabel = stringResource(R.string.action_add_purchase),
+                onAction = onAddReceipt,
+              )
+            }
           else ->
             LazyColumn(
               contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = 96.dp),
