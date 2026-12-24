@@ -97,6 +97,11 @@ Price adjustment emails from other stores work the same way when shared. Each ca
 **Already claimed?** button. Home shows when each member's receipts were last synced; when that's over a day ago, cards
 offer **Sync to check** first, and after a sync they say "Not claimed as of today".
 
+If Costco won't return a refund receipt's lines, Price Track opens that receipt on the Orders page so
+the site loads it. If it still can't be read, cards bought before that refund ask **Possibly claimed?**
+(**Yes, claimed** or **Not yet**) and stay out of the total until you answer. Receipts saved earlier
+without lines get them on the next sync; each refund line is applied only once.
+
 ## Cards and barcodes
 
 - **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
