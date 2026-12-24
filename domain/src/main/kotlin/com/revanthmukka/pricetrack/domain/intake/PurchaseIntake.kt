@@ -3,6 +3,7 @@ package com.revanthmukka.pricetrack.domain.intake
 import com.revanthmukka.pricetrack.domain.intake.parsers.GenericParser
 import com.revanthmukka.pricetrack.domain.intake.parsers.LinkMatcher
 import com.revanthmukka.pricetrack.domain.intake.parsers.OrderTotals
+import com.revanthmukka.pricetrack.domain.intake.parsers.ReturnText
 import com.revanthmukka.pricetrack.domain.intake.parsers.SourceLine
 import com.revanthmukka.pricetrack.domain.intake.parsers.StoreDetector
 import com.revanthmukka.pricetrack.domain.intake.parsers.StoreParsers
@@ -47,6 +48,8 @@ data class ProductRef(
 /**
  * Reads order confirmation emails, shared text, PDF text and OCR text from screenshots.
  * Pure and deterministic; never throws. Unreadable input gives an order with no lines.
+ * Return and refund confirmations come back with [ParsedOrder.isReturn] set, the returned items
+ * as lines, the original order number and the refund total when shown.
  */
 object PurchaseTextParser {
   private const val MAX_INPUT = 500_000
@@ -88,7 +91,10 @@ object PurchaseTextParser {
     links: List<ProductRef>,
   ): ParsedOrder {
     val plain = if (IntakeText.looksLikeHtml(raw)) IntakeText.htmlToText(raw) else raw
-    val sourceLines = sourceLines(plain)
+    val isReturn = ReturnText.isReturn(plain)
+    val allLines = sourceLines(plain)
+    // In a return email, headers like "Return received" would otherwise read as product names.
+    val sourceLines = if (isReturn) allLines.filterNot { ReturnText.isFurniture(it.text) } else allLines
     val parser = StoreParsers.forStore(store)
     val drafts = parser.items(sourceLines).ifEmpty { if (parser !== GenericParser) GenericParser.items(sourceLines) else emptyList() }
     val lines = LinkMatcher.attach(drafts, sourceLines, store)
@@ -98,8 +104,11 @@ object PurchaseTextParser {
       orderId = orderId,
       purchaseDate = PurchaseDates.find(plain, today),
       lines = lines,
-      totalCents = OrderTotals.find(sourceLines.map { it.text }),
+      totalCents =
+        (if (isReturn) ReturnText.refundTotal(allLines.map { it.text }) else null)
+          ?: OrderTotals.find(sourceLines.map { it.text }),
       links = links,
+      isReturn = isReturn,
     )
   }
 

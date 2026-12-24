@@ -2,6 +2,7 @@ package com.revanthmukka.pricetrack.domain
 
 import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,7 +76,10 @@ class ReceiptJsonParserTest {
     assertEquals(4999L, huggies.unitPriceCents)
     assertEquals(500L, huggies.instantSavingsCents) // $10 off across 2 units
     assertEquals(4499L, huggies.netUnitCents)
-    assertTrue(first.warnings.any { it.contains("999111") })
+    // The negative TV line is kept as a return, not an item and not a warning.
+    assertEquals(listOf(ParsedReturnLine("999111", "RETURNED TV", 1, 49999L)), first.returns)
+    assertFalse(first.isRefund)
+    assertTrue(first.warnings.none { it.contains("999111") })
 
     assertEquals(LocalDate.of(2026, 12, 10), result.receipts[1].purchaseDate)
   }
@@ -125,5 +129,96 @@ class ReceiptJsonParserTest {
   @Test(expected = IllegalArgumentException::class)
   fun `invalid json throws a readable error`() {
     ReceiptJsonParser.parse("not json", fallback)
+  }
+
+  @Test
+  fun `refund receipt keeps returned lines and is flagged as a refund`() {
+    val raw =
+      """
+      {"data": {"receiptsWithCounts": {"receipts": [
+        {
+          "warehouseName": "SAMPLE TOWN", "warehouseNumber": 1001, "documentType": "Refund", "receiptType": "In-Warehouse",
+          "transactionDateTime": "2026-12-15T11:05:00", "transactionBarcode": "21000100000002612150009",
+          "membershipNumber": "111122223333", "total": -112.98, "subTotal": -105.98,
+          "itemArray": [
+            {"itemNumber": "1234567", "itemDescription01": "SAMPLE AIR FRYER", "unit": -1, "amount": -89.99},
+            {"itemNumber": "345678", "itemDescription01": "/1234567", "frenchItemDescription1": "/1234567", "unit": 1, "amount": 10.00},
+            {"itemNumber": "7654321", "itemDescription01": "SAMPLE TOWELS", "unit": -2, "amount": -25.98}
+          ]
+        }
+      ]}}}
+      """.trimIndent()
+    val result = ReceiptJsonParser.parse(raw, fallback)
+    val receipt = result.receipts.single()
+    assertTrue(receipt.isRefund)
+    assertTrue(receipt.items.isEmpty())
+    assertEquals(-11298L, receipt.totalCents)
+    assertEquals("111122223333", receipt.membershipNumber)
+    assertEquals(
+      listOf(
+        // The $10 instant saving is given back, so the refund is $79.99.
+        ParsedReturnLine("1234567", "SAMPLE AIR FRYER", 1, 7999L),
+        ParsedReturnLine("7654321", "SAMPLE TOWELS", 2, 2598L),
+      ),
+      receipt.returns,
+    )
+    assertTrue(result.warnings.isEmpty())
+  }
+
+  @Test
+  fun `refund flag from the total or from returns only`() {
+    val negativeTotal =
+      """{"transactionDate":"2026-12-15","total":-5.00,"itemArray":[{"itemNumber":"1234567","itemDescription01":"SAMPLE CUPS","unit":-1,"amount":-5.00}]}"""
+    assertTrue(ReceiptJsonParser.parse(negativeTotal, fallback).receipts.single().isRefund)
+    val onlyReturns = """{"transactionDate":"2026-12-15","itemArray":[{"itemNumber":"1234567","itemDescription01":"SAMPLE CUPS","unit":-1.4,"amount":-5.00}]}"""
+    val receipt = ReceiptJsonParser.parse(onlyReturns, fallback).receipts.single()
+    assertTrue(receipt.isRefund)
+    assertEquals(1, receipt.returns.single().qty)
+    val typed = """{"transactionDate":"2026-12-15","transactionType":"RETURN","total":0,"itemArray":[{"itemNumber":"1234567","amount":5}]}"""
+    assertTrue(ReceiptJsonParser.parse(typed, fallback).receipts.single().isRefund)
+  }
+
+  @Test
+  fun `mixed receipt has one purchase and one return`() {
+    val raw =
+      """
+      [{
+        "warehouseNumber": "1002", "transactionDate": "2026-12-16", "transactionBarcode": "21000200000002612160004",
+        "documentType": "WarehouseReceiptDetail", "total": 4.01,
+        "itemArray": [
+          {"itemNumber": "1111111", "itemDescription01": "SAMPLE COFFEE BEANS", "unit": 1, "amount": 17.99},
+          {"itemNumber": "2222222", "itemDescription01": "SAMPLE MUG SET", "unit": -1, "amount": -13.98}
+        ]
+      }]
+      """.trimIndent()
+    val receipt = ReceiptJsonParser.parse(raw, fallback).receipts.single()
+    assertFalse(receipt.isRefund)
+    assertEquals("1111111", receipt.items.single().itemNumber)
+    assertEquals(1799L, receipt.items.single().unitPriceCents)
+    assertEquals(listOf(ParsedReturnLine("2222222", "SAMPLE MUG SET", 1, 1398L)), receipt.returns)
+  }
+
+  @Test
+  fun `discount modifier is instant savings, not a return`() {
+    val raw =
+      """
+      {"transactionDate": "2026-12-17", "total": 15.99, "itemArray": [
+        {"itemNumber": "3333333", "itemDescription01": "SAMPLE OLIVE OIL", "unit": 1, "amount": 19.99},
+        {"itemNumber": "345679", "itemDescription01": "/3333333", "unit": -1, "amount": -4.00}
+      ]}
+      """.trimIndent()
+    val receipt = ReceiptJsonParser.parse(raw, fallback).receipts.single()
+    assertTrue(receipt.returns.isEmpty())
+    assertFalse(receipt.isRefund)
+    assertEquals(400L, receipt.items.single().instantSavingsCents)
+    assertEquals(1599L, receipt.items.single().netUnitCents)
+  }
+
+  @Test
+  fun `receipts with neither items nor returns are still skipped`() {
+    val raw = """{"transactionDate":"2026-12-17","documentType":"Refund","itemArray":[]}"""
+    val result = ReceiptJsonParser.parse(raw, fallback)
+    assertTrue(result.receipts.isEmpty())
+    assertTrue(result.warnings.any { it.contains("no purchasable items") })
   }
 }

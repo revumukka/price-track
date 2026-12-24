@@ -3,6 +3,7 @@ package com.revanthmukka.pricetrack.domain.receipt
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.ParsedReceipt
 import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
+import com.revanthmukka.pricetrack.domain.ParsedReturnLine
 import com.revanthmukka.pricetrack.domain.ReceiptParseResult
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
 import kotlinx.serialization.json.Json
@@ -26,6 +27,12 @@ import java.time.format.DateTimeParseException
  *  - a bare JSON array of receipt objects (what most console scripts download),
  *  - a single receipt object, either Costco-shaped (`itemArray`, `transactionDate`, ...) or the
  *    normalized export shape (`items`, `purchase_date`, `unit_price_paid`, ...).
+ *
+ * Negative quantity or amount lines become [ParsedReceipt.returns]; "/ITEMNUMBER" lines stay
+ * discount modifiers (negative: instant savings on the item; positive on a refund: the saving
+ * given back, which lowers that line's refund). A receipt is a refund when a type field says
+ * refund/return, its total is negative, or it has returns but no purchases. Refund receipts are
+ * kept; only receipts with neither items nor returns are skipped.
  */
 object ReceiptJsonParser {
   private val json = Json { ignoreUnknownKeys = true }
@@ -57,7 +64,8 @@ object ReceiptJsonParser {
         continue
       }
       val parsed = parseOne(obj, fallbackDate)
-      if (parsed.items.isEmpty()) {
+      // Refund receipts have no purchases but their returned lines still matter.
+      if (parsed.items.isEmpty() && parsed.returns.isEmpty()) {
         warnings += "Skipped a receipt from ${parsed.purchaseDate} with no purchasable items."
         continue
       }
@@ -89,6 +97,9 @@ object ReceiptJsonParser {
       else -> emptyList()
     }
 
+  private val typeKeys = listOf("receiptType", "documentType", "documentSubType", "transactionType")
+  private val refundTypeRegex = Regex("""refund|return""", RegexOption.IGNORE_CASE)
+
   private fun isNonMerchandise(obj: JsonObject): Boolean {
     val kind = listOf("receiptType", "documentType", "documentSubType").joinToString(" ") { obj.str(it) }
     return nonMerchandiseRegex.containsMatchIn(kind)
@@ -116,7 +127,10 @@ object ReceiptJsonParser {
 
     val rawItems = (data["items"] as? JsonArray) ?: (data["itemArray"] as? JsonArray) ?: JsonArray(emptyList())
     val items = mutableListOf<MutableItem>()
+    val returns = mutableListOf<MutableReturn>()
     val pendingModifiers = mutableListOf<Pair<String, Long>>()
+    // Positive "/ITEMNUMBER" lines on a refund give back an instant saving, so the refund is smaller.
+    val reversedModifiers = mutableListOf<Pair<String, Long>>()
 
     for (element in rawItems) {
       val entry = element as? JsonObject ?: continue
@@ -125,7 +139,9 @@ object ReceiptJsonParser {
       val mod = modifierRegex.find(frDesc) ?: modifierRegex.find(desc01)
       if (mod != null) {
         val amount = entry.dec("amount") ?: entry.dec("discount") ?: BigDecimal.ZERO
-        if (amount.signum() < 0) pendingModifiers += normalizeItemNumber(mod.groupValues[1]) to Money.toCents(amount.abs())
+        val ref = normalizeItemNumber(mod.groupValues[1])
+        if (amount.signum() < 0) pendingModifiers += ref to Money.toCents(amount.abs())
+        if (amount.signum() > 0) reversedModifiers += ref to Money.toCents(amount)
         continue
       }
 
@@ -136,7 +152,10 @@ object ReceiptJsonParser {
       val hasUnitPrice = entry["unit_price_paid"].isPresent()
       val price = (if (hasUnitPrice) entry.dec("unit_price_paid") else entry.dec("amount")) ?: BigDecimal.ZERO
       if (rawQty.signum() < 0 || price.signum() < 0) {
-        warnings += "Skipped return/negative line for item #$itemNum (${desc.ifEmpty { "no description" }})."
+        val returnedQty = rawQty.abs().setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1)
+        val lineCents = Money.toCents(price.abs())
+        val amount = if (hasUnitPrice) lineCents * returnedQty else lineCents
+        returns += MutableReturn(itemNum, desc, returnedQty, amount)
         continue
       }
       val qty = if (rawQty.signum() > 0) rawQty.setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1) else 1
@@ -150,13 +169,22 @@ object ReceiptJsonParser {
       val target = items.lastOrNull { it.itemNumber == ref } ?: continue
       target.instantSavings += Money.divide(total, target.qty)
     }
+    for ((ref, total) in reversedModifiers) {
+      val target = returns.lastOrNull { it.itemNumber == ref } ?: continue
+      target.amountCents = (target.amountCents - total).coerceAtLeast(0)
+    }
 
     val channel = data.str("channel").takeIf { it == "warehouse" || it == "online" } ?: "warehouse"
     val subtotal = data.dec("subtotal") ?: data.dec("subTotal")
     val total = data.dec("total") ?: data.dec("totalAmount")
     val parsedItems =
       items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.instantSavings) }
-    if (parsedItems.isEmpty()) warnings += "No valid items found in JSON payload."
+    val parsedReturns = returns.map { ParsedReturnLine(it.itemNumber, it.description, it.qty, it.amountCents) }
+    if (parsedItems.isEmpty() && parsedReturns.isEmpty()) warnings += "No valid items found in JSON payload."
+    val totalCents = total?.let(Money::toCents)
+    val typeSaysRefund = typeKeys.any { refundTypeRegex.containsMatchIn(data.str(it)) }
+    val isRefund =
+      typeSaysRefund || (totalCents != null && totalCents < 0) || (parsedReturns.isNotEmpty() && parsedItems.isEmpty())
     return ParsedReceipt(
       barcode = data.str("receipt_number").ifEmpty { data.str("transactionBarcode") }.trim(),
       purchaseDate = purchaseDate,
@@ -164,10 +192,12 @@ object ReceiptJsonParser {
       warehouseNumber = if (channel == "online") "" else whCode,
       channel = channel,
       subtotalCents = subtotal?.let(Money::toCents),
-      totalCents = total?.let(Money::toCents),
+      totalCents = totalCents,
       items = parsedItems,
       warnings = warnings,
       membershipNumber = membershipKeys.asSequence().map { data.str(it).trim() }.firstOrNull { it.any(Char::isDigit) }.orEmpty(),
+      returns = parsedReturns,
+      isRefund = isRefund,
     )
   }
 
@@ -200,6 +230,13 @@ object ReceiptJsonParser {
     val qty: Int,
     val unitPrice: Long,
     var instantSavings: Long,
+  )
+
+  private class MutableReturn(
+    val itemNumber: String,
+    val description: String,
+    val qty: Int,
+    var amountCents: Long,
   )
 
   private fun JsonElement?.isPresent(): Boolean = this != null && this !is JsonNull

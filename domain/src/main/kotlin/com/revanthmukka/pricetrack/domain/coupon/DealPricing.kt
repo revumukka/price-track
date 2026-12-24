@@ -24,8 +24,15 @@ sealed interface DealPrice {
   ) : DealPrice
 }
 
-/** Picks the most precise price description for a deal. STUB: replaced by the full implementation. */
+/** Picks the most precise price description for a deal. */
 object DealPricing {
+  /**
+   * In order of precision:
+   *  1. a fixed-price deal with its promo price: Final(promo, regular, regular - promo);
+   *  2. a printed final price: Final(final, regular or final + discount, discount);
+   *  3. the unit price the user paid and the discount: FromPaid(paid - discount, paid, discount);
+   *  4. otherwise just the discount.
+   */
   fun describe(
     promoType: PromoType,
     discountCents: Long?,
@@ -33,7 +40,20 @@ object DealPricing {
     regularPriceCents: Long?,
     finalPriceCents: Long?,
     paidUnitCents: Long?,
-  ): DealPrice = DealPrice.OffOnly(discountCents ?: 0)
+  ): DealPrice {
+    if (promoType == PromoType.FIXED_PRICE && promoPriceCents != null) {
+      val off = regularPriceCents?.let { (it - promoPriceCents).coerceAtLeast(0) }
+      return DealPrice.Final(promoPriceCents, regularPriceCents, off)
+    }
+    if (finalPriceCents != null) {
+      val regular = regularPriceCents ?: discountCents?.let { finalPriceCents + it }
+      return DealPrice.Final(finalPriceCents, regular, discountCents)
+    }
+    if (paidUnitCents != null && discountCents != null) {
+      return DealPrice.FromPaid((paidUnitCents - discountCents).coerceAtLeast(0), paidUnitCents, discountCents)
+    }
+    return DealPrice.OffOnly(discountCents ?: 0)
+  }
 }
 
 /** Regular and final prices read from a coupon card's text. */
@@ -44,11 +64,77 @@ data class CardPrices(
 
 /**
  * Reads "YOUR COST $X" / "$X* YOUR COST" / regular price lines from coupon OCR text (Costco and
- * Sam's Club books). STUB: replaced by the full implementation.
+ * Sam's Club books).
+ *
+ * The final price is the $-price right after a "YOUR COST" label (any case, with or without the
+ * space), or else the price right before it ("$13.99* YOUR COST", "9.99 YOURCOST"). The regular
+ * price is a printed "Reg"/"Regular"/"Was" price that agrees with the discount (within a cent),
+ * or final + discount. The discount is [discountCents] when known, else an "Instant Savings $X" or
+ * "SAVE $X" amount on the card. Unknown or absurd values (<= $0 or > $100,000) come back null.
  */
 object CouponPrices {
+  private const val MAX_CENTS = 10_000_000L
+
+  /** Group 1: "$" (or an OCR "S" read for it), 2: dollars, 3: cents. */
+  private const val PRICE = """(?:(\$|S(?=\d))\s?)?(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{2}))?(?![\d,])"""
+  private val LABEL = Regex("""(?i)\bYOUR\s*COST\b""")
+  private val AFTER_LABEL = Regex("""^[\s*+:.\-]*$PRICE[*+]?""")
+  private val BEFORE_LABEL = Regex("""(?<![\d.,/$])$PRICE[*+]?[\s*+:\-]*$""")
+  private val OFF_AFTER = Regex("""(?i)^\s*[*+]?\s*off\b""")
+  private val SAVE_BEFORE = Regex("""(?i)\b(?:save|savings)\s*:?\s*$""")
+  private val REGULAR = Regex("""(?i)\b(?:reg(?:ular)?\.?(?:\s*price)?|was)\s*:?\s*$PRICE""")
+  private val SAVINGS = Regex("""(?i)\b(?:instant\s*savings|save)\s*:?\s*$PRICE""")
+
   fun extract(
     text: String,
     discountCents: Long?,
-  ): CardPrices = CardPrices(null, null)
+  ): CardPrices {
+    val finalCents = finalPrice(text) ?: return CardPrices(null, null)
+    val discount = discountCents?.takeIf { it > 0 } ?: printedSavings(text)
+    val printedRegular =
+      REGULAR
+        .findAll(text)
+        .mapNotNull { cents(it, requireDollarOrCents = true) }
+        .firstOrNull { reg ->
+          if (discount != null) kotlin.math.abs(reg - discount - finalCents) <= 1 else reg > finalCents
+        }
+    val regular = printedRegular ?: discount?.let { finalCents + it }?.takeIf { valid(it) }
+    return CardPrices(regular, finalCents)
+  }
+
+  private fun finalPrice(text: String): Long? {
+    for (label in LABEL.findAll(text)) {
+      val after = text.substring(label.range.last + 1)
+      val a = AFTER_LABEL.find(after)
+      if (a != null && a.groupValues[1].isNotEmpty() && !OFF_AFTER.containsMatchIn(after.substring(a.range.last + 1))) {
+        cents(a, requireDollarOrCents = true)?.let { return it }
+      }
+      val before = text.substring(0, label.range.first)
+      val b = BEFORE_LABEL.find(before)
+      if (b != null && !SAVE_BEFORE.containsMatchIn(before.substring(0, b.range.first))) {
+        cents(b, requireDollarOrCents = true)?.let { return it }
+      }
+    }
+    return null
+  }
+
+  private fun printedSavings(text: String): Long? =
+    SAVINGS
+      .findAll(text)
+      .mapNotNull { m -> cents(m, requireDollarOrCents = true) }
+      .firstOrNull()
+
+  private fun cents(
+    m: MatchResult,
+    requireDollarOrCents: Boolean,
+  ): Long? {
+    val hasDollar = m.groupValues[1].isNotEmpty()
+    val frac = m.groupValues[3]
+    if (requireDollarOrCents && !hasDollar && frac.isEmpty()) return null
+    val dollars = m.groupValues[2].replace(",", "").toLongOrNull() ?: return null
+    val value = dollars * 100 + (frac.toLongOrNull() ?: 0L)
+    return value.takeIf { valid(it) }
+  }
+
+  private fun valid(cents: Long) = cents in 1..MAX_CENTS
 }

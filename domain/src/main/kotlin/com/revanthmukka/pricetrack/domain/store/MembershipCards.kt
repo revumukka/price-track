@@ -1,9 +1,26 @@
 package com.revanthmukka.pricetrack.domain.store
 
-/** Membership card numbers: store detection from the number, masking for lists. STUB. */
+/** Membership card numbers: store detection from the number, masking for lists. */
 object MembershipCards {
-  /** Best guess of the store from a typed or scanned card number, or null when unsure. */
-  fun detectStore(number: String): String? = null
+  /**
+   * Best guess of the store from a typed or scanned card number, or null when unsure.
+   *
+   * Conservative heuristics on the digits only (spaces and dashes are ignored):
+   *  - Sam's Club: a 17-digit number starting with "101" (the card barcode);
+   *  - Costco: a 12-digit member number, or a 13-digit card barcode starting with "1".
+   *
+   * This is only a starting point: neither store publishes its numbering, so the UI always lets
+   * the user change the store.
+   */
+  fun detectStore(number: String): String? {
+    val d = normalize(number)
+    return when {
+      d.length == 17 && d.startsWith("101") -> StoreIds.SAMS_CLUB
+      d.length == 12 -> StoreIds.COSTCO
+      d.length == 13 && d.startsWith("1") -> StoreIds.COSTCO
+      else -> null
+    }
+  }
 
   /** Digits only, as stored. */
   fun normalize(raw: String): String = raw.filter(Char::isDigit)
