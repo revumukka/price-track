@@ -524,4 +524,26 @@
     <string name="claimed_badge">Claimed %1$s</string>
     <string name="editor_is_price_adjustment">This is a price adjustment refund</string>
     <string name="update_verification_blocked">Android\'s app check stopped the update. Try again.</string>
+
+    <!-- 2.3.2: costco.com prices -->
+    <string name="prices_title">Costco.com prices</string>
+    <string name="prices_checking">Checking %1$d/%2$d · #%3$s</string>
+    <string name="prices_needs_user">Costco needs you to continue</string>
+    <string name="prices_continue">Continue</string>
+    <string name="prices_nothing">Every deal has a price.</string>
+    <plurals name="prices_found">
+        <item quantity="one">%d found</item>
+        <item quantity="other">%d found</item>
+    </plurals>
+    <plurals name="prices_not_found">
+        <item quantity="one">%d not on costco.com</item>
+        <item quantity="other">%d not on costco.com</item>
+    </plurals>
+    <string name="get_costco_prices">Get Costco.com prices</string>
+    <string name="find_on_costco">Find on Costco.com</string>
+    <string name="online_final">Final %1$s (costco.com)</string>
+    <string name="online_detail">Online %1$s, %2$s off</string>
+    <string name="warehouse_may_differ">Warehouse price may differ.</string>
+    <string name="not_on_costco">Not on costco.com</string>
+    <string name="add_price_hint">Type the shelf price if Costco.com doesn\'t have it.</string>
 </resources>

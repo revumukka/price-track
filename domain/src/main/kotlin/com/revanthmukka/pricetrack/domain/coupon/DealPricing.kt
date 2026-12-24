@@ -25,6 +25,13 @@ sealed interface DealPrice {
     val offCents: Long,
   ) : DealPrice
 
+  /** From costco.com: "Final $Y (costco.com)" with "Online $Z, $X off"; the warehouse price may differ. */
+  data class FromCostcoCom(
+    val finalCents: Long,
+    val onlineCents: Long,
+    val offCents: Long?,
+  ) : DealPrice
+
   /** Only the discount is known: "$X off". */
   data class OffOnly(
     val offCents: Long,
@@ -38,8 +45,9 @@ object DealPricing {
    *  1. a fixed-price deal with its promo price: Final(promo, regular, regular - promo);
    *  2. a printed final price: Final(final, regular or final + discount, discount);
    *  3. a shelf price the user typed in: FromShelf(shelf - discount, shelf, discount);
-   *  4. the unit price the user paid and the discount: FromPaid(paid - discount, paid, discount);
-   *  5. otherwise just the discount. Nothing is ever made up.
+   *  4. the costco.com price: FromCostcoCom(final, online, discount);
+   *  5. the unit price the user paid and the discount: FromPaid(paid - discount, paid, discount);
+   *  6. otherwise just the discount. Nothing is ever made up.
    */
   fun describe(
     promoType: PromoType,
@@ -49,6 +57,8 @@ object DealPricing {
     finalPriceCents: Long?,
     paidUnitCents: Long?,
     shelfPriceCents: Long? = null,
+    onlinePriceCents: Long? = null,
+    onlineFinalCents: Long? = null,
   ): DealPrice {
     if (promoType == PromoType.FIXED_PRICE && promoPriceCents != null) {
       val off = regularPriceCents?.let { (it - promoPriceCents).coerceAtLeast(0) }
@@ -60,6 +70,10 @@ object DealPricing {
     }
     if (shelfPriceCents != null && shelfPriceCents > 0 && discountCents != null) {
       return DealPrice.FromShelf((shelfPriceCents - discountCents).coerceAtLeast(0), shelfPriceCents, discountCents)
+    }
+    if (onlinePriceCents != null && onlinePriceCents > 0) {
+      val final = onlineFinalCents ?: (onlinePriceCents - (discountCents ?: 0)).coerceAtLeast(0)
+      return DealPrice.FromCostcoCom(final, onlinePriceCents, discountCents ?: (onlinePriceCents - final).takeIf { it > 0 })
     }
     if (paidUnitCents != null && discountCents != null) {
       return DealPrice.FromPaid((paidUnitCents - discountCents).coerceAtLeast(0), paidUnitCents, discountCents)

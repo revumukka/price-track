@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -110,6 +112,7 @@ import java.util.Locale
 fun DealsScreen(
   snackbar: SnackbarHostState,
   onAddSavingsBook: () -> Unit = {},
+  onGetCostcoPrices: (dealIds: List<Long>) -> Unit = {},
   viewModel: DealsViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -187,6 +190,15 @@ fun DealsScreen(
             )
           }
           SyncStatusLine(state)
+          // Costco deals without a price: look them up on costco.com in a visible page.
+          val missing = state.deals.count { it.needsOnlinePrice(state.today) }
+          if (missing > 0) {
+            OutlinedButton(onClick = { onGetCostcoPrices(emptyList()) }, modifier = Modifier.padding(top = Spacing.xs)) {
+              Icon(Icons.Outlined.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(Spacing.xs))
+              Text(stringResource(R.string.get_costco_prices))
+            }
+          }
         }
       }
       if (!state.loading && state.deals.isEmpty()) {
@@ -208,6 +220,7 @@ fun DealsScreen(
           onDelete = { deleting = deal.id },
           onOpen = { runCatching { uriHandler.openUri(deal.sourceUrl) } },
           onSetShelfPrice = { viewModel.setShelfPrice(deal.id, it) },
+          onFindOnCostco = { onGetCostcoPrices(listOf(deal.id)) },
           modifier = Modifier.animateItem(),
         )
       }
@@ -265,6 +278,7 @@ internal fun DealCard(
   onOpen: () -> Unit,
   modifier: Modifier = Modifier,
   onSetShelfPrice: (Long?) -> Unit = {},
+  onFindOnCostco: (() -> Unit)? = null,
 ) {
   val expired = deal.promoEnd?.isBefore(today) == true
   var showCoupon by rememberSaveable { mutableStateOf(false) }
@@ -309,6 +323,8 @@ internal fun DealCard(
             deal.finalPriceCents,
             paidUnitCents,
             deal.shelfPriceCents,
+            deal.onlinePriceCents,
+            deal.onlineFinalCents,
           )
         // Tap the price to add or change the shelf price when the book doesn't print one.
         val editable = price !is DealPrice.Final && deal.promoType == PromoType.AMOUNT_OFF
@@ -317,6 +333,8 @@ internal fun DealCard(
           price = price,
           muted = expired,
           onAddPrice = if (editable) ({ editingShelf = true }) else null,
+          onFindOnCostco = if (deal.needsOnlinePrice(today) && deal.onlineStatus != "not_found") onFindOnCostco else null,
+          notOnCostco = deal.onlineStatus == "not_found" && price is DealPrice.OffOnly,
           modifier =
             Modifier
               .padding(start = Spacing.sm)
@@ -495,6 +513,8 @@ internal fun DealPriceBlock(
   muted: Boolean,
   modifier: Modifier = Modifier,
   onAddPrice: (() -> Unit)? = null,
+  onFindOnCostco: (() -> Unit)? = null,
+  notOnCostco: Boolean = false,
 ) {
   val color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else AppTheme.extended.savings
   Column(modifier, horizontalAlignment = Alignment.End) {
@@ -526,8 +546,23 @@ internal fun DealPriceBlock(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      is DealPrice.FromCostcoCom -> {
+        Text(stringResource(R.string.online_final, Money.format(price.finalCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+        Text(
+          stringResource(R.string.online_detail, Money.format(price.onlineCents), Money.format(price.offCents ?: 0)),
+          style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(stringResource(R.string.warehouse_may_differ), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
       is DealPrice.OffOnly -> {
         Text(stringResource(R.string.amount_off, Money.format(price.offCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+        if (notOnCostco) {
+          Text(stringResource(R.string.not_on_costco), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onFindOnCostco != null) {
+          TextButton(onClick = onFindOnCostco, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.find_on_costco)) }
+        }
         if (onAddPrice != null) {
           TextButton(onClick = onAddPrice, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.add_price)) }
         }
@@ -549,15 +584,18 @@ private fun ShelfPriceDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.shelf_dialog_title)) },
     text = {
-      OutlinedTextField(
-        value = text,
-        onValueChange = { text = it.take(10) },
-        label = { Text(stringResource(R.string.shelf_dialog_field)) },
-        prefix = { Text("$") },
-        singleLine = true,
-        isError = text.isNotEmpty() && (cents == null || cents <= 0),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-      )
+      Column {
+        Text(stringResource(R.string.add_price_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+          value = text,
+          onValueChange = { text = it.take(10) },
+          label = { Text(stringResource(R.string.shelf_dialog_field)) },
+          prefix = { Text("$") },
+          singleLine = true,
+          isError = text.isNotEmpty() && (cents == null || cents <= 0),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        )
+      }
     },
     confirmButton = {
       TextButton(enabled = cents != null && cents > 0, onClick = { onSave(cents) }) { Text(stringResource(R.string.action_save)) }
@@ -570,3 +608,13 @@ private fun ShelfPriceDialog(
     },
   )
 }
+
+/** A Costco deal with no printed or typed price, still active, that costco.com could fill in. */
+internal fun com.revanthmukka.pricetrack.data.db.DealEntity.needsOnlinePrice(today: LocalDate): Boolean =
+  store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO &&
+    matchMode == MatchMode.EXACT &&
+    promoType == PromoType.AMOUNT_OFF &&
+    finalPriceCents == null &&
+    shelfPriceCents == null &&
+    onlinePriceCents == null &&
+    (promoEnd == null || !promoEnd.isBefore(today))

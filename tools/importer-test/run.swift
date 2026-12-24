@@ -68,4 +68,26 @@ for (name, attempt, installCapture, follow) in scenarios {
   print(result)
   if failed || !result.hasPrefix("PASS") { allPassed = false }
 }
+// "Get prices from Costco.com": capture + the price reader on mocked search/product pages.
+let pricesHarness = try String(contentsOf: root.appendingPathComponent("prices_harness.js"), encoding: .utf8)
+let pricesTemplate = try String(contentsOf: assets.appendingPathComponent("costco_prices.js"), encoding: .utf8)
+for name in ["prices-api", "prices-page", "prices-challenge", "prices-notfound"] {
+  let ctx = JSContext()!
+  var failed = false
+  ctx.exceptionHandler = { _, value in
+    print("JS exception in \(name): \(value?.toString() ?? "?")")
+    failed = true
+  }
+  func drain() { for _ in 0..<200 { ctx.evaluateScript("void 0") } }
+  ctx.evaluateScript("var SCENARIO = '\(name)';")
+  ctx.evaluateScript(pricesHarness)
+  ctx.evaluateScript(capture)
+  ctx.evaluateScript("sitePage();")
+  drain()
+  ctx.evaluateScript(pricesTemplate.replacingOccurrences(of: "__ITEMS__", with: "[\"1896208\"]"))
+  drain()
+  let result = ctx.evaluateScript("results()")?.toString() ?? "no result"
+  print(result)
+  if failed || !result.hasPrefix("PASS") { allPassed = false }
+}
 exit(allPassed ? 0 : 1)

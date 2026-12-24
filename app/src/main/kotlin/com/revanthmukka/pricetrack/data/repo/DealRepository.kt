@@ -67,6 +67,36 @@ class DealRepository
     /** Pages already read by the current coupon parser; older pages are read again once. */
     suspend fun scannedPages(postUrl: String): Set<String> = dao.scannedPages(postUrl, CouponPageVersions.CURRENT).toSet()
 
+    /**
+     * Costco deals that still need a price: active, an exact item number, no book or shelf price,
+     * and not looked up on costco.com in the last week. [ids] limits it to those deals.
+     */
+    suspend fun needingOnlinePrice(
+      today: LocalDate,
+      ids: Set<Long>? = null,
+      now: Instant = Instant.now(clock),
+    ): List<DealEntity> =
+      dao
+        .all()
+        .filter { d ->
+          (ids == null || d.id in ids) &&
+            d.store == StoreIds.COSTCO &&
+            d.matchMode == MatchMode.EXACT &&
+            d.promoType == PromoType.AMOUNT_OFF &&
+            d.finalPriceCents == null &&
+            d.shelfPriceCents == null &&
+            (d.promoEnd == null || !d.promoEnd.isBefore(today)) &&
+            (ids != null || d.onlineCheckedAt == null || d.onlineCheckedAt.isBefore(now.minus(java.time.Duration.ofDays(7))))
+        }.sortedBy { it.promoEnd ?: LocalDate.MAX }
+
+    suspend fun saveOnlinePrice(
+      dealId: Long,
+      onlineCents: Long?,
+      finalCents: Long?,
+      url: String,
+      found: Boolean,
+    ) = dao.setOnlinePrice(dealId, onlineCents, finalCents, url.take(500), Instant.now(clock), if (found) "found" else "not_found")
+
     /** The shelf price the user typed for a deal (null clears it). */
     suspend fun setShelfPrice(
       dealId: Long,

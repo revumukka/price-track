@@ -437,7 +437,7 @@ private class LegacyBridge(
 }
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-private fun createCostcoWebView(
+internal fun createCostcoWebView(
   context: Context,
   onCreated: (WebView) -> Unit,
   captureScript: String,

@@ -33,7 +33,7 @@ class Converters {
     AccountEntity::class,
     StoreOverrideEntity::class,
   ],
-  version = 3,
+  version = 4,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -52,7 +52,7 @@ abstract class AppDatabase : RoomDatabase() {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -98,5 +98,17 @@ val MIGRATION_2_3 =
       db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `reviewRefundSource` TEXT NOT NULL DEFAULT ''")
       db.execSQL("ALTER TABLE `deals` ADD COLUMN `shelfPriceCents` INTEGER")
       db.execSQL("ALTER TABLE `coupon_pages` ADD COLUMN `parserVersion` INTEGER NOT NULL DEFAULT 1")
+    }
+  }
+
+/** Price Track 2.3.2: costco.com prices on deals ("Get prices from Costco.com"). Columns added in place. */
+val MIGRATION_3_4 =
+  object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlinePriceCents` INTEGER")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineFinalCents` INTEGER")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineUrl` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineCheckedAt` INTEGER")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `onlineStatus` TEXT NOT NULL DEFAULT ''")
     }
   }

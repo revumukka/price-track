@@ -25,6 +25,11 @@
   var SENSITIVE_URL = /signin|logon|login|logout|password|oauth|authorize|\/token\b|b2c/i;
   var INTERESTING_URL = /graphql|receipt|order|purchase|transaction/i;
   var RECEIPT_TEXT = /"receipts"\s*:|"itemArray"\s*:|"transactionBarcode"\s*:/;
+  /* Product search/detail responses (for "Get prices from Costco.com"): text kept as is, a few at a time. */
+  var MAX_PRODUCTS = 12;
+  var MAX_PRODUCT = 3000000;
+  var PRODUCT_TEXT = /price/i;
+  var ITEMISH = /[^0-9][0-9]{6,7}[^0-9]/;
 
   /* The importer uses the untouched fetch so its own requests are never mistaken for the site's. */
   var originalFetch = window.fetch;
@@ -59,6 +64,22 @@
   function isCostcoApi(url) {
     var host = hostOf(url);
     return host === 'costco.com' || host.slice(-11) === '.costco.com';
+  }
+  /* costco.com and its search/catalog hosts (*.cc-costco.com); never sign-in URLs. */
+  function isProductSource(url) {
+    var host = hostOf(url);
+    var ok = host === 'costco.com' || host.slice(-11) === '.costco.com' || host === 'cc-costco.com' || host.slice(-14) === '.cc-costco.com';
+    return ok && !SENSITIVE_URL.test(String(url));
+  }
+  function inspectProduct(url, text) {
+    if (typeof text !== 'string' || !text || text.length > MAX_PRODUCT) { return; }
+    if (!PRODUCT_TEXT.test(text) || !ITEMISH.test(text)) { return; }
+    var c = text.charAt(0);
+    if (c !== '{' && c !== '[') { return; }
+    var cap = store();
+    if (!Array.isArray(cap.products)) { cap.products = []; }
+    cap.products.push({ url: absolute(url), text: text, at: Date.now() });
+    while (cap.products.length > MAX_PRODUCTS) { cap.products.shift(); }
   }
 
   function normalize(headers) {
@@ -162,12 +183,20 @@
         }
       } catch (e) { entry = null; }
       var pending = originalFetch.apply(this, arguments);
-      if (!entry || !pending || typeof pending.then !== 'function') { return pending; }
+      var productUrl = null;
+      try {
+        var u = typeof input === 'string' ? input : (input && input.url) || '';
+        if (isProductSource(u)) { productUrl = u; }
+      } catch (e) { productUrl = null; }
+      if ((!entry && !productUrl) || !pending || typeof pending.then !== 'function') { return pending; }
       return pending.then(function (resp) {
         try {
-          entry.status = resp && resp.status;
+          if (entry) { entry.status = resp && resp.status; }
           if (resp && typeof resp.clone === 'function') {
-            resp.clone().text().then(function (t) { inspectResponse(entry, t); }, function () { /* ignore */ });
+            resp.clone().text().then(function (t) {
+              if (entry) { inspectResponse(entry, t); }
+              if (productUrl) { inspectProduct(productUrl, t); }
+            }, function () { /* ignore */ });
           }
         } catch (e) { /* ignore */ }
         return resp;
@@ -197,13 +226,15 @@
         var xhr = this;
         var entry = record(xhr.__cpwUrl, xhr.__cpwMethod, xhr.__cpwHeaders, typeof body === 'string' ? body : null,
           xhr.withCredentials ? 'include' : null, 'xhr');
-        if (entry && typeof xhr.addEventListener === 'function') {
+        var productXhr = isProductSource(xhr.__cpwUrl);
+        if ((entry || productXhr) && typeof xhr.addEventListener === 'function') {
           xhr.addEventListener('load', function () {
             try {
-              entry.status = xhr.status;
+              if (entry) { entry.status = xhr.status; }
               var type = xhr.responseType || '';
               var text = type === '' || type === 'text' ? xhr.responseText : (type === 'json' ? JSON.stringify(xhr.response) : null);
-              inspectResponse(entry, text);
+              if (entry) { inspectResponse(entry, text); }
+              if (productXhr) { inspectProduct(xhr.__cpwUrl, text); }
             } catch (e) { /* ignore */ }
           });
         }

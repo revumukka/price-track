@@ -136,4 +136,26 @@ class MigrationTest {
       assertEquals(1, c.getInt(0))
     }
   }
+
+  @Test
+  fun v3_deals_get_costco_dot_com_price_columns() {
+    helper.createDatabase(name, 3).use { db ->
+      db.execSQL(
+        "INSERT INTO deals (id, store, itemNumber, itemName, source, promoType, discountCents, promoPriceCents, promoStart, promoEnd, " +
+          "quantityLimit, sourceUrl, notes, matchMode, matchKeywords, dedupKey, fetchedAt, ocrText, regularPriceCents, finalPriceCents, " +
+          "shelfPriceCents) VALUES (3, 'costco', '1896208', 'Sample Swabs', 'coupon_book', 'AMOUNT_OFF', 200, NULL, '2026-12-21', " +
+          "'2027-01-18', 3, '', '', 'EXACT', '', 'd3', 1764600000000, '', NULL, NULL, 1599)",
+      )
+    }
+    val db = helper.runMigrationsAndValidate(name, 4, true, MIGRATION_3_4)
+    db.query("SELECT shelfPriceCents, onlinePriceCents, onlineFinalCents, onlineUrl, onlineCheckedAt, onlineStatus FROM deals WHERE id = 3").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(1599L, c.getLong(0))
+      assertTrue(c.isNull(1))
+      assertTrue(c.isNull(2))
+      assertEquals("", c.getString(3))
+      assertTrue(c.isNull(4))
+      assertEquals("", c.getString(5))
+    }
+  }
 }

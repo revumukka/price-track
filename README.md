@@ -115,6 +115,10 @@ Barcodes are drawn on the phone with ZXing; nothing is sent anywhere.
   coupon shows its "YOUR COST" price, the Deals tab shows the final price after the discount ("Final
   $29.99, Reg $34.99, $5 off"). Otherwise it uses a shelf price you add (tap **Add price**) or what you
   paid for that item. Pages read before 2.3.1 are read again once so older deals get their prices.
+- **Costco.com prices**: tap **Get Costco.com prices** on Deals (or **Find on Costco.com** on a deal).
+  Price Track opens costco.com search in a visible page, reads the price the site shows for that exact
+  item number, and stops if Costco asks you to continue (a check or sign-in). At most 40 items per run,
+  a few seconds apart, each refreshed at most weekly. Warehouse prices can differ from online prices.
 - **Sam's Club Instant Savings**: the official book sits behind a bot challenge, so Price Track never
   fetches it. Open it from the Deals tab (book icon), take screenshots of the pages or copy the list,
   and share or paste them into Price Track. Offers, item numbers, "Item numbers vary" offers (matched

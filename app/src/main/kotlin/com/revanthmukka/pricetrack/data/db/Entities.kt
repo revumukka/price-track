@@ -166,6 +166,13 @@ data class DealEntity(
   val finalPriceCents: Long? = null,
   /** Shelf price the user typed in when the book doesn't print one. */
   val shelfPriceCents: Long? = null,
+  /** costco.com price read in the app's WebView (before any discount), and the final price after it. */
+  val onlinePriceCents: Long? = null,
+  val onlineFinalCents: Long? = null,
+  @ColumnInfo(defaultValue = "") val onlineUrl: String = "",
+  val onlineCheckedAt: Instant? = null,
+  /** "found", "not_found", or empty when never looked up. */
+  @ColumnInfo(defaultValue = "") val onlineStatus: String = "",
 )
 
 @Entity(

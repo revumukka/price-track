@@ -118,6 +118,11 @@ object OpenTargets {
   val subtitle: String = "",
 )
 
+/** "Get prices from Costco.com": [dealIds] comma-separated, empty = every Costco deal missing a price. */
+@Serializable data class CostcoPricesRoute(
+  val dealIds: String = "",
+)
+
 /** Add Sam's Club Instant Savings from shared screenshots or a pasted list ([fromShare] = take the shared text). */
 @Serializable data class SavingsBookRoute(
   val fromShare: Boolean = false,
@@ -327,7 +332,14 @@ fun AppRoot(instanceId: String = "") {
           onShowBarcode = { value, title, subtitle -> navController.navigate(BarcodeRoute(value, title, subtitle)) },
         )
       }
-      composable<DealsRoute> { DealsScreen(snackbar = snackbar, onAddSavingsBook = { navController.navigate(SavingsBookRoute()) }) }
+      composable<DealsRoute> {
+        DealsScreen(
+          snackbar = snackbar,
+          onAddSavingsBook = { navController.navigate(SavingsBookRoute()) },
+          onGetCostcoPrices = { ids -> navController.navigate(CostcoPricesRoute(ids.joinToString(","))) },
+        )
+      }
+      composable<CostcoPricesRoute> { com.revanthmukka.pricetrack.ui.prices.CostcoPricesScreen(onBack = { navController.popBackStack() }) }
       composable<HistoryRoute> { HistoryScreen(snackbar = snackbar) }
       composable<SettingsRoute> {
         SettingsScreen(

@@ -279,6 +279,19 @@ interface DealDao {
     minVersion: Int,
   ): List<String>
 
+  @Query(
+    "UPDATE deals SET onlinePriceCents = :online, onlineFinalCents = :final, onlineUrl = :url, onlineCheckedAt = :at, " +
+      "onlineStatus = :status WHERE id = :id",
+  )
+  suspend fun setOnlinePrice(
+    id: Long,
+    online: Long?,
+    final: Long?,
+    url: String,
+    at: java.time.Instant,
+    status: String,
+  )
+
   @Query("UPDATE deals SET shelfPriceCents = :cents WHERE id = :id")
   suspend fun setShelfPrice(
     id: Long,
