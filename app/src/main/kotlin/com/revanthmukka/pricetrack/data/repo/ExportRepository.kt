@@ -44,6 +44,7 @@ class ExportRepository
           )
         }
       return ExportBundle(
+        formatMinor = ExportBundle.FORMAT_MINOR,
         exportedAt = Instant.now(clock).toString(),
         app = "Price Track ${BuildConfig.VERSION_NAME}",
         accounts =
@@ -65,7 +66,20 @@ class ExportRepository
               alsoSeenIn = ReceiptOwnership.decodeSeen(e.alsoSeenIn).sorted(),
               items =
                 r.items.map { i ->
-                  ExportItem(i.itemNumber, i.idType, i.description, i.qty, i.unitPriceCents, i.instantSavingsCents, i.netUnitCents, i.productUrl, i.upc)
+                  ExportItem(
+                    i.itemNumber,
+                    i.idType,
+                    i.description,
+                    i.qty,
+                    i.unitPriceCents,
+                    i.instantSavingsCents,
+                    i.netUnitCents,
+                    i.productUrl,
+                    i.upc,
+                    returnedQty = i.returnedQty,
+                    returnedAt = i.returnedAt?.toString(),
+                    returnSource = i.returnSource,
+                  )
                 },
             )
           },

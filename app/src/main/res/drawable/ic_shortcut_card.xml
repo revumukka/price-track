@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App shortcut "Show my card": white card on the brand blue, sized for launcher shortcuts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FF005BAC"
+        android:pathData="M24,24m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
+    <group android:translateX="12" android:translateY="12">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M4,5L20,5A2,2 0,0 1,22 7L22,17A2,2 0,0 1,20 19L4,19A2,2 0,0 1,2 17L2,7A2,2 0,0 1,4 5Z M4,7L4,17L20,17L20,7Z M6,9L7,9L7,15L6,15Z M8.5,9L9,9L9,15L8.5,15Z M10,9L11.5,9L11.5,15L10,15Z M12.5,9L13,9L13,15L12.5,15Z M14,9L15.5,9L15.5,15L14,15Z M16.5,9L17,9L17,15L16.5,15Z M17.8,9L18,9L18,15L17.8,15Z" />
+    </group>
+</vector>

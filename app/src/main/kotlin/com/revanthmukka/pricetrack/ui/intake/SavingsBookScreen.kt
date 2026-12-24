@@ -228,6 +228,8 @@ class SavingsBookViewModel
       matchMode = mode,
       keywords = d.keywords.toList(),
       store = StoreIds.SAMS_CLUB,
+      regularPriceCents = d.regularPriceCents,
+      finalPriceCents = d.finalPriceCents,
     )
 
     private companion object {

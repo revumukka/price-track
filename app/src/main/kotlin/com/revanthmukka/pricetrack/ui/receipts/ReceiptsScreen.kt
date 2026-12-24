@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
@@ -20,21 +21,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.AssignmentReturn
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -48,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -73,6 +81,7 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -93,8 +102,10 @@ import com.revanthmukka.pricetrack.data.db.ReceiptSummary
 import com.revanthmukka.pricetrack.data.db.ReceiptWithItems
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.account.ReceiptOwnership
+import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.adjustments.warehouseLabel
+import com.revanthmukka.pricetrack.ui.card.BarcodeImage
 import com.revanthmukka.pricetrack.ui.common.AccountChip
 import com.revanthmukka.pricetrack.ui.common.AccountFilterRow
 import com.revanthmukka.pricetrack.ui.common.AccountPickerDialog
@@ -119,6 +130,7 @@ fun ReceiptsScreen(
   onAddReceipt: () -> Unit,
   onScanned: (String) -> Unit = {},
   onCheckPrice: (Long) -> Unit = {},
+  onShowBarcode: (value: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   viewModel: ReceiptsViewModel = hiltViewModel(),
 ) {
   val context = androidx.compose.ui.platform.LocalContext.current
@@ -276,6 +288,9 @@ fun ReceiptsScreen(
                 onDeleteItem = viewModel::deleteItem,
                 onAddItem = { viewModel.addItem(current, it) },
                 onCheckPrice = onCheckPrice,
+                onShowBarcode = onShowBarcode,
+                onMarkReturned = viewModel::markReturned,
+                onUndoReturn = viewModel::undoReturn,
                 sharedScope = if (singlePane) this@SharedTransitionLayout else null,
                 visibilityScope = this,
               )
@@ -419,7 +434,18 @@ private fun ReceiptRow(
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.primary,
         )
-        Text(r.purchaseDate.pretty(), style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(r.purchaseDate.pretty(), style = MaterialTheme.typography.titleMedium)
+          if (r.barcode.isNotBlank()) {
+            Spacer(Modifier.width(Spacing.xs))
+            Icon(
+              Icons.Outlined.ViewWeek,
+              contentDescription = stringResource(R.string.cd_has_receipt_barcode),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
         Text(
           warehouseLabel(r.warehouseName, r.warehouseNumber),
           style = MaterialTheme.typography.bodyMedium,
@@ -469,6 +495,9 @@ private fun ReceiptDetailPane(
   onDeleteItem: (Long) -> Unit,
   onAddItem: (com.revanthmukka.pricetrack.domain.ParsedReceiptItem) -> Unit,
   onCheckPrice: (Long) -> Unit,
+  onShowBarcode: (String, String, String) -> Unit,
+  onMarkReturned: (Long) -> Unit,
+  onUndoReturn: (Long) -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
 ) {
@@ -505,6 +534,13 @@ private fun ReceiptDetailPane(
             .widthIn(max = Spacing.contentMaxWidth)
             .sharedReceipt(r.id, sharedScope, visibilityScope),
         ) {
+          // The receipt's own barcode on top, for the returns desk (Costco) or the order number (other stores).
+          if (r.barcode.isNotBlank()) {
+            val label = stringResource(if (r.store == StoreIds.COSTCO) R.string.receipt_barcode else R.string.order_number)
+            val subtitle = Stores.displayName(r.store) + " · " + r.purchaseDate.pretty()
+            ReceiptBarcode(value = r.barcode, label = label, onClick = { onShowBarcode(r.barcode, label, subtitle) })
+            Spacer(Modifier.height(Spacing.md))
+          }
           Text(
             warehouseLabel(r.warehouseName, r.warehouseNumber),
             style = MaterialTheme.typography.headlineSmall,
@@ -531,14 +567,6 @@ private fun ReceiptDetailPane(
             LabeledValue(stringResource(R.string.label_items), receipt.items.size.toString())
             receipt.items.minOfOrNull { it.expiresOn }?.let { LabeledValue(stringResource(R.string.label_window_ends), it.pretty()) }
           }
-          if (r.barcode.isNotBlank()) {
-            Spacer(Modifier.height(Spacing.sm))
-            Text(
-              stringResource(R.string.label_barcode, r.barcode),
-              style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
           Spacer(Modifier.height(Spacing.md))
           OutlinedButton(onClick = { adding = true }) {
             Icon(Icons.Outlined.Add, contentDescription = null)
@@ -548,7 +576,15 @@ private fun ReceiptDetailPane(
         }
         HorizontalDivider()
       }
-      items(receipt.items, key = { it.id }) { item -> ItemRow(item, onDelete = { itemToDelete = item.id }, onCheckPrice = { onCheckPrice(item.id) }) }
+      items(receipt.items, key = { it.id }) { item ->
+        ItemRow(
+          item,
+          onDelete = { itemToDelete = item.id },
+          onCheckPrice = { onCheckPrice(item.id) },
+          onMarkReturned = { onMarkReturned(item.id) },
+          onUndoReturn = { onUndoReturn(item.id) },
+        )
+      }
     }
   }
 
@@ -587,14 +623,46 @@ private fun ReceiptDetailPane(
   }
 }
 
+/** White card with the receipt or order barcode and its number; tap for the bright full-screen view. */
+@Composable
+internal fun ReceiptBarcode(
+  value: String,
+  label: String,
+  onClick: () -> Unit,
+) {
+  val hint = stringResource(R.string.barcode_tap_hint)
+  Surface(
+    color = Color.White,
+    contentColor = Color.Black,
+    shape = MaterialTheme.shapes.medium,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .widthIn(max = 480.dp)
+        .clickable(role = Role.Button, onClickLabel = hint, onClick = onClick),
+  ) {
+    Column(Modifier.padding(Spacing.md), horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(label, style = MaterialTheme.typography.labelLarge, color = Color(0xFF333333))
+      Spacer(Modifier.height(Spacing.xs))
+      BarcodeImage(value, Modifier.fillMaxWidth().height(72.dp))
+      Spacer(Modifier.height(Spacing.xs))
+      Text(value, style = MaterialTheme.typography.bodyMedium.merge(MoneyTextStyle), color = Color.Black)
+    }
+  }
+}
+
 @Composable
 private fun ItemRow(
   item: ReceiptItemEntity,
   onDelete: () -> Unit,
   onCheckPrice: () -> Unit,
+  onMarkReturned: () -> Unit,
+  onUndoReturn: () -> Unit,
 ) {
   val savings =
     if (item.instantSavingsCents > 0) " · " + stringResource(R.string.instant_savings_short, Money.format(item.instantSavingsCents)) else ""
+  var menu by remember { mutableStateOf(false) }
   ListItem(
     supportingContent = {
       Column {
@@ -602,23 +670,73 @@ private fun ItemRow(
           "#${item.itemNumber} · ${item.qty} × ${Money.format(item.unitPriceCents)}$savings",
           style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
         )
+        if (item.returnedQty > 0) {
+          Spacer(Modifier.height(Spacing.xs))
+          Pill(
+            text =
+              if (item.fullyReturned) {
+                stringResource(R.string.returned_badge)
+              } else {
+                pluralStringResource(R.plurals.returned_partial, item.qty, item.returnedQty, item.qty)
+              },
+            container = MaterialTheme.colorScheme.surfaceContainerHighest,
+            content = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
         item.lastPriceCents?.let {
-          Text(stringResource(R.string.last_checked_price, Money.format(it)), style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle))
+          if (!item.fullyReturned) {
+            Text(stringResource(R.string.last_checked_price, Money.format(it)), style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle))
+          }
         }
       }
     },
     trailingContent = {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(Money.format(item.netUnitCents * item.qty), style = MaterialTheme.typography.bodyLarge.merge(MoneyTextStyle))
-        if (item.productUrl.isNotBlank()) {
+        if (item.productUrl.isNotBlank() && !item.fullyReturned) {
           IconButton(onClick = onCheckPrice) {
             Icon(Icons.Outlined.TravelExplore, contentDescription = stringResource(R.string.cd_check_price, item.description))
           }
         }
-        IconButton(onClick = onDelete) {
-          Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.cd_delete_item, item.description))
+        Box {
+          IconButton(onClick = { menu = true }) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.cd_item_actions, item.description))
+          }
+          DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (!item.fullyReturned) {
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_mark_returned)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.AssignmentReturn, contentDescription = null) },
+                onClick = {
+                  menu = false
+                  onMarkReturned()
+                },
+              )
+            }
+            if (item.returnedQty > 0) {
+              DropdownMenuItem(text = { Text(stringResource(R.string.action_undo_return)) }, onClick = {
+                menu = false
+                onUndoReturn()
+              })
+            }
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_delete)) },
+              leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+              onClick = {
+                menu = false
+                onDelete()
+              },
+            )
+          }
         }
       }
     },
-  ) { Text(item.description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+  ) {
+    Text(
+      item.description,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      color = if (item.fullyReturned) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+    )
+  }
 }

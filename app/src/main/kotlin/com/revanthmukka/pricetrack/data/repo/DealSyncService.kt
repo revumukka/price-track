@@ -271,6 +271,8 @@ class DealSyncService
             sourceUrl = pageUrl,
             notes = "Auto-extracted via coupon OCR",
             ocrText = rawTitle,
+            regularPriceCents = regularPriceCents,
+            finalPriceCents = finalPriceCents,
           )
         }
       } else if (keywords.isNotEmpty()) {
@@ -288,6 +290,8 @@ class DealSyncService
             sourceUrl = pageUrl,
             notes = "Auto-extracted (Item numbers vary, verify scan)",
             ocrText = rawTitle,
+            regularPriceCents = regularPriceCents,
+            finalPriceCents = finalPriceCents,
             matchMode = MatchMode.KEYWORD,
             keywords = keywords,
           ),

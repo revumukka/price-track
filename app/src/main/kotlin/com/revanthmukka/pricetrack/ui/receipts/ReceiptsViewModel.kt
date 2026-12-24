@@ -11,6 +11,7 @@ import com.revanthmukka.pricetrack.data.db.ReceiptWithItems
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.ImportRepository
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
+import com.revanthmukka.pricetrack.data.repo.ReturnsRepository
 import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
 import com.revanthmukka.pricetrack.domain.intake.AmazonOrderCsv
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
@@ -56,6 +57,7 @@ class ReceiptsViewModel
     private val importer: ImportRepository,
     accountRepo: AccountRepository,
     private val reader: DocumentReader,
+    private val returns: ReturnsRepository,
     private val savedState: SavedStateHandle,
     private val clock: Clock,
   ) : ViewModel() {
@@ -213,6 +215,20 @@ class ReceiptsViewModel
         repo.deleteReceipt(id)
         if (selectedId.value == id) select(null)
         messages.send("Receipt deleted")
+      }
+    }
+
+    fun markReturned(itemId: Long) {
+      viewModelScope.launch {
+        returns.markReturned(itemId)
+        messages.send("Marked as returned. No more suggestions for it.")
+      }
+    }
+
+    fun undoReturn(itemId: Long) {
+      viewModelScope.launch {
+        returns.undoReturn(itemId)
+        messages.send("Return undone")
       }
     }
 

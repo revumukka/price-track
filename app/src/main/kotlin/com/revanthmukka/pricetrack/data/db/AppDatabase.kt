@@ -33,7 +33,7 @@ class Converters {
     AccountEntity::class,
     StoreOverrideEntity::class,
   ],
-  version = 1,
+  version = 2,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -51,8 +51,8 @@ abstract class AppDatabase : RoomDatabase() {
   companion object {
     const val NAME = "price-track.db"
 
-    /** Price Track 2.0 starts a fresh database (new app id); future schema changes add migrations here. */
-    val MIGRATIONS = emptyArray<Migration>()
+    /** Explicit migrations only (no destructive fallback). */
+    val MIGRATIONS = arrayOf(MIGRATION_1_2)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -64,3 +64,20 @@ abstract class AppDatabase : RoomDatabase() {
     }
   }
 }
+
+/**
+ * Price Track 2.1 -> 2.2: returns (returnedQty, returnedAt, returnSource on items), a reason for
+ * closed suggestions, and regular/final prices on deals. Columns are added in place; nothing is
+ * rebuilt or dropped.
+ */
+val MIGRATION_1_2 =
+  object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `returnedQty` INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `returnedAt` INTEGER")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `returnSource` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `adjustments` ADD COLUMN `resolvedReason` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `regularPriceCents` INTEGER")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `finalPriceCents` INTEGER")
+    }
+  }

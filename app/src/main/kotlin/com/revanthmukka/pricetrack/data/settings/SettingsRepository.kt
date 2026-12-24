@@ -73,6 +73,8 @@ class SettingsRepository
       val bestBuyApiKey = stringPreferencesKey("bestbuy_api_key")
       val priceChecks = booleanPreferencesKey("price_checks")
       val hostBackoff = stringPreferencesKey("price_host_backoff")
+      val lastCardMember = longPreferencesKey("last_card_member")
+      val cardSuggestions = stringPreferencesKey("card_suggestions")
       val lastDealSyncAt = longPreferencesKey("last_deal_sync_at")
       val lastDealSyncOk = booleanPreferencesKey("last_deal_sync_ok")
       val lastDealSyncMessage = stringPreferencesKey("last_deal_sync_message")
@@ -136,6 +138,40 @@ class SettingsRepository
         p[Keys.onboardingDone] = next.onboardingDone
         p[Keys.bestBuyApiKey] = next.bestBuyApiKey.trim().take(64)
         p[Keys.priceChecks] = next.priceChecks
+      }
+    }
+
+    suspend fun lastCardMember(): Long? = context.dataStore.data.first()[Keys.lastCardMember]
+
+    suspend fun setLastCardMember(id: Long) {
+      context.dataStore.edit { it[Keys.lastCardMember] = id }
+    }
+
+    /** Card numbers seen in Costco receipts, waiting for the user to confirm them for a member. */
+    val cardSuggestions: Flow<Map<Long, String>> =
+      context.dataStore.data.map { p ->
+        p[Keys.cardSuggestions]
+          .orEmpty()
+          .split(';')
+          .mapNotNull { part -> part.substringBefore('=').toLongOrNull()?.let { it to part.substringAfter('=') } }
+          .filter { it.second.isNotBlank() }
+          .toMap()
+      }
+
+    suspend fun setCardSuggestion(
+      memberId: Long,
+      number: String?,
+    ) {
+      context.dataStore.edit { p ->
+        val map =
+          p[Keys.cardSuggestions]
+            .orEmpty()
+            .split(';')
+            .mapNotNull { part -> part.substringBefore('=').toLongOrNull()?.let { it to part.substringAfter('=') } }
+            .toMap()
+            .toMutableMap()
+        if (number.isNullOrBlank()) map.remove(memberId) else map[memberId] = number
+        p[Keys.cardSuggestions] = map.entries.joinToString(";") { "${it.key}=${it.value}" }
       }
     }
 

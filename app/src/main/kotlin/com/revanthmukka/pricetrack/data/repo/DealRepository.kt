@@ -10,6 +10,7 @@ import com.revanthmukka.pricetrack.domain.PromoType
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
@@ -34,6 +35,8 @@ data class NewDeal(
   val keywords: List<String> = emptyList(),
   val ocrText: String = "",
   val store: String = StoreIds.COSTCO,
+  val regularPriceCents: Long? = null,
+  val finalPriceCents: Long? = null,
 )
 
 @Singleton
@@ -47,6 +50,9 @@ class DealRepository
     private val dao get() = db.dealDao()
 
     fun observeDeals(): Flow<List<DealEntity>> = dao.observeAll()
+
+    fun observePaid(): Flow<Map<String, Long>> =
+      db.receiptDao().observePaid().map { rows -> rows.associate { "${it.store}|${it.itemNumber}" to it.netUnitCents } }
 
     suspend fun addManual(deal: NewDeal) {
       upsert(deal, Instant.now(clock))
@@ -121,6 +127,8 @@ class DealRepository
             dedupKey = key,
             fetchedAt = now,
             ocrText = deal.ocrText.trim().take(1_000),
+            regularPriceCents = deal.regularPriceCents,
+            finalPriceCents = deal.finalPriceCents,
           ),
         )
       } else {
@@ -131,6 +139,8 @@ class DealRepository
             notes = deal.notes.trim().ifEmpty { existing.notes }.take(500),
             quantityLimit = deal.quantityLimit ?: existing.quantityLimit,
             ocrText = deal.ocrText.trim().ifEmpty { existing.ocrText }.take(1_000),
+            regularPriceCents = deal.regularPriceCents ?: existing.regularPriceCents,
+            finalPriceCents = deal.finalPriceCents ?: existing.finalPriceCents,
             fetchedAt = now,
           ),
         )

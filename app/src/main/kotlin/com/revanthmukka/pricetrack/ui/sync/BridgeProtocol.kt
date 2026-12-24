@@ -119,7 +119,7 @@ object BridgeProtocol {
       message.startsWith("NOT_SIGNED_IN") ->
         "You're not signed in yet. Sign in to costco.com above, then tap Import receipts."
       message.startsWith("AUTH_EXPIRED") ->
-        "Your Costco session expired. Sign in again, then retry the import."
+        "Your Costco sign-in expired. Sign in again, then retry the import."
       message.startsWith("NO_SESSION") -> NO_SESSION_MESSAGE
       message.startsWith("BUSY") -> "An import is already running."
       message.contains("Failed to fetch", ignoreCase = true) || message.contains("NetworkError", ignoreCase = true) ->
@@ -131,7 +131,7 @@ object BridgeProtocol {
     }
 
   const val NO_SESSION_MESSAGE =
-    "You're signed in, but Costco Price Watch couldn't read your Costco session. Tap Copy diagnostics and send it to the developer."
+    "You're signed in, but Price Track couldn't read your Costco sign-in. Tap Copy diagnostics and send it to the developer."
 
   fun script(
     template: String,

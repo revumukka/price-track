@@ -17,6 +17,7 @@ import com.revanthmukka.pricetrack.domain.account.StoredReceiptOwner
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseKeys
 import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
+import com.revanthmukka.pricetrack.domain.returns.ReturnRequest
 import com.revanthmukka.pricetrack.domain.store.IdTypes
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.domain.store.Stores
@@ -38,6 +39,8 @@ data class ImportSummary(
   val shared: Int = 0,
   /** Shared receipts whose owner changed because the membership card matched this account. */
   val reassigned: Int = 0,
+  /** Units marked returned from refund receipts or returned lines. */
+  val returned: Int = 0,
 ) {
   val message: String
     get() =
@@ -45,8 +48,9 @@ data class ImportSummary(
         append(if (imported == 1) "Imported 1 receipt" else "Imported $imported receipts")
         append(" ($items items)")
         if (duplicates > 0) append(", skipped $duplicates already saved")
-        if (shared > 0) append(", $shared also seen under another account")
-        if (reassigned > 0) append(" ($reassigned moved to this account by membership card)")
+        if (shared > 0) append(", $shared also seen under another member")
+        if (reassigned > 0) append(" ($reassigned moved to this member by membership card)")
+        if (returned > 0) append(", $returned returned item${if (returned == 1) "" else "s"} marked")
         append('.')
       }
 }
@@ -57,6 +61,7 @@ class ReceiptRepository
   constructor(
     private val db: AppDatabase,
     private val stores: StoreRepository,
+    private val returns: ReturnsRepository,
     private val matching: MatchingEngine,
     private val clock: Clock,
   ) {
@@ -93,6 +98,9 @@ class ReceiptRepository
       var shared = 0
       var reassigned = 0
       var items = 0
+      // Returned lines are applied after every receipt in the file is saved, so a refund listed
+      // before its original purchase still finds it.
+      val pendingReturns = mutableListOf<Pair<String, List<ReturnRequest>>>()
       db.withTransaction {
         val accounts = db.accountDao().all().associate { it.id to AccountIdentity(it.id, it.membershipNumber) }
         val incoming = accounts[accountId] ?: AccountIdentity(accountId, "")
@@ -106,6 +114,13 @@ class ReceiptRepository
               insert(receipt, source, now, decision.accountId)
               imported++
               items += receipt.items.size
+              if (receipt.returns.isNotEmpty()) {
+                pendingReturns +=
+                  "costco:${receipt.barcode.ifBlank { receipt.dedupKey }}" to
+                  receipt.returns.map { r ->
+                    ReturnRequest(StoreIds.COSTCO, receipt.purchaseDate, r.itemNumber, r.description, r.qty, decision.accountId)
+                  }
+              }
             }
             OwnershipDecision.Duplicate -> duplicates++
             is OwnershipDecision.Merge -> {
@@ -116,9 +131,11 @@ class ReceiptRepository
           }
         }
       }
+      var returned = 0
+      for ((origin, requests) in pendingReturns) returned += returns.apply(requests, origin, recompute = false).returnedUnits
       if (imported > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
-      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned)
+      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned, returned)
     }
 
     private suspend fun insert(
@@ -134,7 +151,7 @@ class ReceiptRepository
             purchaseDate = receipt.purchaseDate,
             warehouseName = receipt.warehouseName,
             warehouseNumber = receipt.warehouseNumber,
-            channel = receipt.channel,
+            channel = if (receipt.isRefund) "refund" else receipt.channel,
             source = source,
             subtotalCents = receipt.subtotalCents,
             totalCents = receipt.totalCents,

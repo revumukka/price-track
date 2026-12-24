@@ -127,3 +127,21 @@ data class OpenItemRow(
   val remindedAtDaysLeft: Int?,
   val purchaseDate: LocalDate,
 )
+
+data class ReturnCandidateRow(
+  val itemId: Long,
+  val store: String,
+  val accountId: Long,
+  val itemNumber: String,
+  val name: String,
+  val qty: Int,
+  val returnedQty: Int,
+  val purchaseDate: LocalDate,
+  val orderId: String,
+)
+
+data class PaidRow(
+  val store: String,
+  val itemNumber: String,
+  val netUnitCents: Long,
+)

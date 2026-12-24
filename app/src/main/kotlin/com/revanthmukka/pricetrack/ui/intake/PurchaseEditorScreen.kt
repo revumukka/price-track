@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.AssignmentReturn
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -52,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.pricetrack.R
+import com.revanthmukka.pricetrack.data.db.ReturnCandidateRow
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.store.AdjustmentKind
 import com.revanthmukka.pricetrack.domain.store.ClaimWindows
@@ -129,6 +136,28 @@ fun PurchaseEditorScreen(
               shape = MaterialTheme.shapes.medium,
               modifier = Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth(),
             ) { Text(note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Spacing.md)) }
+          }
+        }
+        if (draft.isReturn) {
+          item("return") {
+            ListItem(
+              modifier =
+                Modifier
+                  .widthIn(max = Spacing.contentMaxWidth)
+                  .fillMaxWidth()
+                  .toggleable(value = true, role = Role.Switch, onValueChange = { viewModel.setReturn(false) }),
+              leadingContent = { Icon(Icons.AutoMirrored.Outlined.AssignmentReturn, contentDescription = null) },
+              trailingContent = { Switch(checked = true, onCheckedChange = null) },
+            ) { Text(stringResource(R.string.editor_is_return)) }
+          }
+        }
+        if (draft.pickingReturn) {
+          item("return-pick") {
+            ReturnPicker(
+              candidates = state.returnCandidates,
+              onMark = viewModel::markPickedReturned,
+              modifier = Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth(),
+            )
           }
         }
         item("store") {
@@ -275,6 +304,46 @@ fun PurchaseEditorScreen(
     )
   }
 }
+
+/** "Which item was returned?": purchases from this store with checkboxes, newest first. */
+@Composable
+private fun ReturnPicker(
+  candidates: List<ReturnCandidateRow>,
+  onMark: (Set<Long>) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var picked by rememberSaveable { mutableStateOf(setOf<Long>()) }
+  Column(modifier) {
+    Text(stringResource(R.string.return_pick_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(stringResource(R.string.return_pick_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (candidates.isEmpty()) {
+      Text(stringResource(R.string.return_pick_none), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = Spacing.sm))
+    }
+    candidates.take(MAX_PICK_ROWS).forEach { c ->
+      val checked = c.itemId in picked
+      ListItem(
+        modifier =
+          Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox) { on ->
+            picked = if (on) picked + c.itemId else picked - c.itemId
+          },
+        leadingContent = { Checkbox(checked = checked, onCheckedChange = null) },
+        supportingContent = {
+          Text(
+            listOf(c.purchaseDate.pretty(), if (c.itemNumber.isNotBlank()) "#${c.itemNumber}" else "", "${c.qty - c.returnedQty}×")
+              .filter { it.isNotBlank() }
+              .joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+          )
+        },
+      ) { Text(c.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    }
+    Button(onClick = { onMark(picked) }, enabled = picked.isNotEmpty(), modifier = Modifier.padding(top = Spacing.sm)) {
+      Text(stringResource(R.string.action_mark_picked_returned))
+    }
+  }
+}
+
+private const val MAX_PICK_ROWS = 60
 
 @Composable
 private fun ItemEditDialog(

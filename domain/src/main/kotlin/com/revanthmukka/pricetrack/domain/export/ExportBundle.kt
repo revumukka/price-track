@@ -13,6 +13,11 @@ import kotlinx.serialization.json.Json
 data class ExportBundle(
   val format: String = FORMAT,
   val version: Int = VERSION,
+  /**
+   * Backward-compatible additions within [version]: 0 = 2.0/2.1, 1 = 2.2 (returned items). Readers
+   * accept any minor; older readers ignore the new optional fields.
+   */
+  val formatMinor: Int = 0,
   /** ISO-8601 instant. */
   val exportedAt: String,
   /** App name and version that wrote the file, e.g. "Costco Price Watch 1.2.0". */
@@ -25,6 +30,7 @@ data class ExportBundle(
   companion object {
     const val FORMAT = "price-track-export"
     const val VERSION = 1
+    const val FORMAT_MINOR = 1
   }
 }
 
@@ -68,6 +74,12 @@ data class ExportItem(
   val netUnitCents: Long,
   val url: String = "",
   val upc: String = "",
+  /** Units that went back to the store (format minor 1). */
+  val returnedQty: Int = 0,
+  /** ISO-8601 instant of the return, when known (format minor 1). */
+  val returnedAt: String? = null,
+  /** Where the return came from: manual, email, or costco:<receipt barcode> (format minor 1). */
+  val returnSource: String = "",
 )
 
 @Serializable

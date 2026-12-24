@@ -7,6 +7,7 @@ import com.revanthmukka.pricetrack.data.db.MembershipRole
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AccountSessions
 import com.revanthmukka.pricetrack.data.repo.RemoveReceipts
+import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,40 +17,71 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** Costco accounts (one per costco.com login) shared by onboarding, Settings and the sync picker. */
+/** What the member wizard collects. */
+data class MemberDraft(
+  val label: String,
+  val role: MembershipRole?,
+  val colorIndex: Int,
+  val membershipNumber: String,
+  val store: String,
+)
+
+/** A removal waiting for its undo snackbar. */
+data class PendingRemoval(
+  val id: Long,
+  val label: String,
+)
+
+/** Members (people who shop, each with their own card and optional Costco sign-in), shared by onboarding, Home and Settings. */
 @HiltViewModel
 class AccountsViewModel
   @Inject
   constructor(
     private val repo: AccountRepository,
     private val sessions: AccountSessions,
+    settings: SettingsRepository,
   ) : ViewModel() {
     val accounts: StateFlow<List<AccountEntity>> =
       repo.observeAccounts().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Card numbers found in Costco receipts, waiting for the user to say yes. */
+    val cardSuggestions: StateFlow<Map<Long, String>> =
+      settings.cardSuggestions.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val isolatedSessions: Boolean get() = sessions.isolated
 
     private val messages = Channel<String>(Channel.BUFFERED)
     val messageFlow = messages.receiveAsFlow()
 
+    private val removals = Channel<PendingRemoval>(Channel.BUFFERED)
+    val removalFlow = removals.receiveAsFlow()
+
     init {
       viewModelScope.launch { repo.ensureDefault() }
     }
 
-    fun add(
-      label: String,
-      role: MembershipRole?,
-      colorIndex: Int,
-      membershipNumber: String,
-    ) {
-      viewModelScope.launch {
-        repo.add(label, role, colorIndex, membershipNumber)
-        messages.send("Added $label")
-      }
-    }
+    fun isCostcoConnected(account: AccountEntity): Boolean = repo.isCostcoConnected(account)
 
-    fun update(account: AccountEntity) {
-      viewModelScope.launch { repo.update(account) }
+    /** Adds a member, or updates [existingId]; returns the member's id. */
+    suspend fun saveMember(
+      existingId: Long?,
+      draft: MemberDraft,
+    ): Long {
+      val current = existingId?.let { repo.get(it) }
+      return if (current != null) {
+        repo.update(
+          current.copy(
+            label = draft.label,
+            role = draft.role,
+            colorIndex = draft.colorIndex,
+            membershipNumber = draft.membershipNumber,
+            store = draft.store,
+          ),
+        )
+        current.id
+      } else {
+        repo.add(draft.label, draft.role, draft.colorIndex, draft.membershipNumber, draft.store)
+      }
     }
 
     fun move(
@@ -60,20 +92,33 @@ class AccountsViewModel
     }
 
     fun signOut(account: AccountEntity) {
-      repo.signOut(account.id)
-      viewModelScope.launch { messages.send("Signed ${account.label} out of costco.com") }
+      viewModelScope.launch {
+        repo.signOut(account.id)
+        messages.send("Signed ${account.label} out of costco.com")
+      }
+    }
+
+    fun acceptCardSuggestion(
+      id: Long,
+      number: String,
+    ) {
+      viewModelScope.launch { repo.acceptCardSuggestion(id, number) }
+    }
+
+    fun dismissCardSuggestion(id: Long) {
+      viewModelScope.launch { repo.dismissCardSuggestion(id) }
     }
 
     suspend fun receiptCount(id: Long): Int = repo.receiptCount(id)
 
+    /** Hides the member right away; it is removed for good unless [undoRemove] runs within a few seconds. */
     fun remove(
       account: AccountEntity,
       receipts: RemoveReceipts,
     ) {
-      viewModelScope.launch {
-        runCatching { repo.remove(account.id, receipts) }
-          .onSuccess { messages.send("Removed ${account.label}") }
-          .onFailure { messages.send(it.message ?: "Couldn't remove that account") }
-      }
+      repo.removeWithUndo(account.id, receipts)
+      viewModelScope.launch { removals.send(PendingRemoval(account.id, account.label)) }
     }
+
+    fun undoRemove(id: Long) = repo.undoRemove(id)
   }

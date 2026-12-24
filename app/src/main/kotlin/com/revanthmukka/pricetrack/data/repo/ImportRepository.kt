@@ -35,7 +35,7 @@ data class ImportResult(
       "Imported $purchases purchase${if (purchases == 1) "" else "s"} ($items items)" +
         (if (skipped > 0) ", skipped $skipped already saved" else "") +
         (if (history > 0) ", $history claims in history" else "") +
-        (if (accounts > 0) ", $accounts new account${if (accounts == 1) "" else "s"}" else "") + "."
+        (if (accounts > 0) ", $accounts new member${if (accounts == 1) "" else "s"}" else "") + "."
 }
 
 /** Imports a Price Track export (also written by Costco Price Watch 1.2.0) without duplicating anything. */
@@ -118,6 +118,9 @@ class ImportRepository
                   idType = i.idType,
                   upc = i.upc,
                   productUrl = i.url,
+                  returnedQty = i.returnedQty.coerceIn(0, i.qty.coerceAtLeast(1)),
+                  returnedAt = i.returnedAt?.let { runCatching { Instant.parse(it) }.getOrNull() },
+                  returnSource = i.returnSource.take(80),
                 ),
               )
             itemIdByKey["${p.store}|${p.orderId}|${PurchaseKeys.itemKey(i.productId, i.name)}"] = itemId

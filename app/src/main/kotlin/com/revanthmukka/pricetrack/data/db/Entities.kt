@@ -22,9 +22,9 @@ object ReceiptSources {
 enum class MembershipRole(
   val label: String,
 ) {
-  PRIMARY("Primary member"),
-  HOUSEHOLD("Household member"),
-  BUSINESS_ADDON("Business add-on"),
+  PRIMARY("Main card"),
+  HOUSEHOLD("Household card"),
+  BUSINESS_ADDON("Business add-on card"),
 }
 
 /** One costco.com login (primary member, household card, business add-on...). */
@@ -115,7 +115,15 @@ data class ReceiptItemEntity(
   @ColumnInfo(defaultValue = "0") val needsTapCheck: Boolean = false,
   /** Smallest "days left" reminder already sent (3, then 1), so each reminder goes out once. */
   val remindedAtDaysLeft: Int? = null,
-)
+  /** Units returned to the store; returned units get no adjustments, reminders or price checks. */
+  @ColumnInfo(defaultValue = "0") val returnedQty: Int = 0,
+  val returnedAt: Instant? = null,
+  /** Where the return came from: costco:<refund barcode>, email, manual. */
+  @ColumnInfo(defaultValue = "") val returnSource: String = "",
+) {
+  val openQty: Int get() = (qty - returnedQty).coerceAtLeast(0)
+  val fullyReturned: Boolean get() = returnedQty >= qty
+}
 
 @Entity(
   tableName = "deals",
@@ -143,6 +151,10 @@ data class DealEntity(
   val fetchedAt: Instant,
   /** Full OCR text of the coupon card (the display title is a cleaned version of it). */
   val ocrText: String = "",
+  /** Regular price printed with the deal (or reported by the store), when known. */
+  val regularPriceCents: Long? = null,
+  /** Final price after the discount ("YOUR COST"), when known. */
+  val finalPriceCents: Long? = null,
 )
 
 @Entity(
@@ -183,6 +195,8 @@ data class AdjustmentEntity(
   val resolvedAt: Instant? = null,
   val createdAt: Instant,
   val updatedAt: Instant,
+  /** Why a suggestion was closed without a refund, e.g. "returned". */
+  @ColumnInfo(defaultValue = "") val resolvedReason: String = "",
 )
 
 /** Each coupon page image is OCR'd once; the row is written in the same transaction as its deals. */

@@ -60,6 +60,8 @@ data class DealsUiState(
   val syncing: Boolean = false,
   val status: SyncStatus = SyncStatus(),
   val today: LocalDate = LocalDate.now(),
+  /** Price paid per unit by "store|itemNumber", for deals the user bought. */
+  val paid: Map<String, Long> = emptyMap(),
 )
 
 @HiltViewModel
@@ -83,9 +85,9 @@ class DealsViewModel
       combine(
         repo.observeDeals(),
         combine(query, filter, showExpired) { q, f, e -> Triple(q, DealFilter.valueOf(f), e) },
-        scheduler.observeSyncRunning(),
+        combine(scheduler.observeSyncRunning(), repo.observePaid()) { a, b -> a to b },
         settings.syncStatus,
-      ) { deals, (q, f, expired), syncing, status ->
+      ) { deals, (q, f, expired), (syncing, paid), status ->
         val today = LocalDate.now(clock)
         val needle = q.trim().lowercase()
         val filtered =
@@ -99,7 +101,7 @@ class DealsViewModel
                   d.matchKeywords.contains(needle)
               )
           }
-        DealsUiState(false, filtered, deals.size, q, f, expired, syncing, status, today)
+        DealsUiState(false, filtered, deals.size, q, f, expired, syncing, status, today, paid)
       }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DealsUiState())
 
     fun setQuery(q: String) {

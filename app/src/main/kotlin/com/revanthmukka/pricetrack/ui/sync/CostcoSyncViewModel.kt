@@ -11,6 +11,7 @@ import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AccountSessions
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.ui.CostcoSyncRoute
 import com.revanthmukka.pricetrack.ui.common.DocumentReader
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -84,12 +85,14 @@ class CostcoSyncViewModel
 
     init {
       viewModelScope.launch {
-        val all = accounts.all()
+        val everyone = accounts.all()
+        // Only members whose card is a Costco card have a Costco sign-in.
+        val all = everyone.filter { it.store == StoreIds.COSTCO }.ifEmpty { everyone }
         val queue =
           if (route.all) {
             all
           } else {
-            listOfNotNull(all.firstOrNull { it.id == route.accountId } ?: all.firstOrNull())
+            listOfNotNull(everyone.firstOrNull { it.id == route.accountId } ?: all.firstOrNull())
           }
         _state.update { it.copy(queue = queue, queueIndex = 0, account = queue.firstOrNull(), accountCount = all.size) }
       }
@@ -283,7 +286,7 @@ class CostcoSyncViewModel
             }
           val message = summary.message + extra
           accounts.recordSync(accountId, errorNote == null, message)
-          val line = "${account?.label ?: "Account"}: $message"
+          val line = "${account?.label ?: "Member"}: $message"
           _state.update { it.copy(phase = SyncPhase.Done(message), results = it.results + line) }
           if (_state.value.hasNext) {
             delay(NEXT_ACCOUNT_DELAY_MS)

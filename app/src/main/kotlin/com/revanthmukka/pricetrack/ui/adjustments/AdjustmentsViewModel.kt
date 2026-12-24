@@ -10,6 +10,7 @@ import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.DashboardSummary
 import com.revanthmukka.pricetrack.data.repo.PriceCheckService
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
+import com.revanthmukka.pricetrack.data.repo.ReturnsRepository
 import com.revanthmukka.pricetrack.data.repo.StoreRepository
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.data.settings.SyncStatus
@@ -61,6 +62,11 @@ sealed interface AdjustmentsEvent {
     val id: Long,
     val message: String,
   ) : AdjustmentsEvent
+
+  /** The item went back to the store: offer to undo. */
+  data class Returned(
+    val itemId: Long,
+  ) : AdjustmentsEvent
 }
 
 @HiltViewModel
@@ -74,6 +80,7 @@ class AdjustmentsViewModel
     stores: StoreRepository,
     prices: PriceCheckService,
     private val scheduler: SyncScheduler,
+    private val returns: ReturnsRepository,
     private val savedState: SavedStateHandle,
     private val clock: Clock,
   ) : ViewModel() {
@@ -157,6 +164,18 @@ class AdjustmentsViewModel
         adjustments.dismiss(row.id)
         events.send(AdjustmentsEvent.Resolved(row.id, "Dismissed ${row.description.take(30)}"))
       }
+    }
+
+    /** "Mark as returned": the item gets no more suggestions, reminders or price checks. */
+    fun markReturned(row: AdjustmentRow) {
+      viewModelScope.launch {
+        returns.markReturned(row.receiptItemId)
+        events.send(AdjustmentsEvent.Returned(row.receiptItemId))
+      }
+    }
+
+    fun undoReturn(itemId: Long) {
+      viewModelScope.launch { returns.undoReturn(itemId) }
     }
 
     fun undo(id: Long) {

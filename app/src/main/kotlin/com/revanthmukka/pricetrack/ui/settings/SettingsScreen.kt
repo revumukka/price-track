@@ -150,6 +150,9 @@ class SettingsViewModel
 @Composable
 fun SettingsScreen(
   snackbar: SnackbarHostState,
+  onOpenWizard: (Long) -> Unit = {},
+  onShowCard: (Long) -> Unit = {},
+  onConnectCostco: (Long) -> Unit = {},
   viewModel: SettingsViewModel = hiltViewModel(),
   accountsViewModel: AccountsViewModel = hiltViewModel(),
 ) {
@@ -185,6 +188,11 @@ fun SettingsScreen(
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Column(Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth()) {
+        Section(stringResource(R.string.settings_members))
+        MembersSection(accountsViewModel, snackbar, onOpenWizard = onOpenWizard, onShowCard = onShowCard, onConnectCostco = onConnectCostco)
+        Spacer(Modifier.height(Spacing.sm))
+        Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
         Section(stringResource(R.string.settings_stores))
         Text(stringResource(R.string.stores_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         setups.forEach { setup -> StoreRow(setup, onClick = { editingStore = setup.id }) }
@@ -262,11 +270,6 @@ fun SettingsScreen(
           enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
           onChange = { v -> viewModel.update { it.copy(dynamicColor = v) } },
         )
-
-        Section(stringResource(R.string.settings_members))
-        AccountsSection(accountsViewModel)
-        Spacer(Modifier.height(Spacing.sm))
-        Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Section(stringResource(R.string.settings_data))
         Text(stringResource(R.string.export_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

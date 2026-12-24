@@ -124,7 +124,7 @@ class AccountsLayoutTest {
   @Config(qualifiers = "w411dp-h891dp-xxhdpi")
   fun compact_cover_screen_shows_bought_with_chips_and_filters() {
     setContent()
-    compose.onNodeWithText("All accounts").assertIsDisplayed().assertIsSelected()
+    compose.onNodeWithText("Everyone").assertIsDisplayed().assertIsSelected()
     compose.onNodeWithText("Household $9.00").assertIsDisplayed()
     compose.onAllNodesWithContentDescription("Bought with Primary").onFirst().assertIsDisplayed()
     compose.onRoot().captureRoboImage("../docs/screenshots/accounts-compact.png")
@@ -146,7 +146,7 @@ class AccountsLayoutTest {
     assertEquals("cards should share a row on the inner screen", first.top, second.top)
     val chips = compose.onAllNodesWithContentDescription("Bought with Household").fetchSemanticsNodes()
     assertEquals(2, chips.size)
-    assertTrue(compose.onNodeWithText("All accounts").getUnclippedBoundsInRoot().let { it.right > it.left })
+    assertTrue(compose.onNodeWithText("Everyone").getUnclippedBoundsInRoot().let { it.right > it.left })
     compose.onRoot().captureRoboImage("../docs/screenshots/accounts-expanded.png")
   }
 }

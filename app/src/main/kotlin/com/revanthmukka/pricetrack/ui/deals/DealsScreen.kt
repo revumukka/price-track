@@ -80,6 +80,8 @@ import com.revanthmukka.pricetrack.domain.DealSources
 import com.revanthmukka.pricetrack.domain.MatchMode
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.PromoType
+import com.revanthmukka.pricetrack.domain.coupon.DealPrice
+import com.revanthmukka.pricetrack.domain.coupon.DealPricing
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
 import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.common.CouponSheet
@@ -200,6 +202,7 @@ fun DealsScreen(
         DealCard(
           deal,
           state.today,
+          paidUnitCents = state.paid["${deal.store}|${deal.itemNumber}"],
           onDelete = { deleting = deal.id },
           onOpen = { runCatching { uriHandler.openUri(deal.sourceUrl) } },
           modifier = Modifier.animateItem(),
@@ -251,9 +254,10 @@ private fun SyncStatusLine(state: DealsUiState) {
 }
 
 @Composable
-private fun DealCard(
+internal fun DealCard(
   deal: DealEntity,
   today: LocalDate,
+  paidUnitCents: Long?,
   onDelete: () -> Unit,
   onOpen: () -> Unit,
   modifier: Modifier = Modifier,
@@ -281,13 +285,9 @@ private fun DealCard(
             color = MaterialTheme.colorScheme.primary,
           )
         }
-        Text(
-          when (deal.promoType) {
-            PromoType.AMOUNT_OFF -> stringResource(R.string.amount_off, Money.format(deal.discountCents ?: 0))
-            PromoType.FIXED_PRICE -> Money.format(deal.promoPriceCents ?: 0)
-          },
-          style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle),
-          color = if (expired) MaterialTheme.colorScheme.onSurfaceVariant else AppTheme.extended.savings,
+        DealPriceBlock(
+          price = DealPricing.describe(deal.promoType, deal.discountCents, deal.promoPriceCents, deal.regularPriceCents, deal.finalPriceCents, paidUnitCents),
+          muted = expired,
         )
       }
       Text(
@@ -451,5 +451,39 @@ private fun AddDealSheet(
       },
       dismissButton = { TextButton(onClick = { picking = null }) { Text(stringResource(R.string.action_cancel)) } },
     ) { DatePicker(state = pickerState) }
+  }
+}
+
+/** "Final $Y" with "Reg $Z, $X off" underneath; "Final about $Y (you paid $P)"; or just "$X off". */
+@Composable
+internal fun DealPriceBlock(
+  price: DealPrice,
+  muted: Boolean,
+) {
+  val color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else AppTheme.extended.savings
+  Column(horizontalAlignment = Alignment.End) {
+    when (price) {
+      is DealPrice.Final -> {
+        Text(stringResource(R.string.final_price, Money.format(price.finalCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+        val parts =
+          listOfNotNull(
+            price.regularCents?.let { stringResource(R.string.reg_price, Money.format(it)) },
+            price.offCents?.takeIf { it > 0 }?.let { stringResource(R.string.amount_off, Money.format(it)) },
+          )
+        if (parts.isNotEmpty()) {
+          Text(parts.joinToString(", "), style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      is DealPrice.FromPaid -> {
+        Text(stringResource(R.string.final_about, Money.format(price.finalCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+        Text(
+          stringResource(R.string.you_paid_off, Money.format(price.paidCents), Money.format(price.offCents)),
+          style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      is DealPrice.OffOnly ->
+        Text(stringResource(R.string.amount_off, Money.format(price.offCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+    }
   }
 }

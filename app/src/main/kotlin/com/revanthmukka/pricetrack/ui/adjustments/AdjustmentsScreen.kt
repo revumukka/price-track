@@ -28,13 +28,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.AssignmentReturn
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -122,6 +127,7 @@ import com.revanthmukka.pricetrack.ui.common.Shortcut
 import com.revanthmukka.pricetrack.ui.common.SyncStatusText
 import com.revanthmukka.pricetrack.ui.common.compact
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
+import com.revanthmukka.pricetrack.ui.members.isUntouchedDefault
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
@@ -136,6 +142,8 @@ fun AdjustmentsScreen(
   onOpenDeals: () -> Unit,
   onOpenCheckQueue: () -> Unit = {},
   onAddPurchase: () -> Unit = {},
+  onShowCard: () -> Unit = {},
+  onAddMembers: () -> Unit = {},
   viewModel: AdjustmentsViewModel = hiltViewModel(),
 ) {
   var howToClaim by rememberSaveable { mutableStateOf<String?>(null) }
@@ -147,6 +155,7 @@ fun AdjustmentsScreen(
   var adjusting by rememberSaveable { mutableStateOf<Long?>(null) }
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val undoLabel = stringResource(R.string.action_undo)
+  val returnedMessage = stringResource(R.string.marked_returned)
 
   val shortcuts = LocalShortcuts.current
   LaunchedEffect(shortcuts) { shortcuts.events.collect { if (it == Shortcut.REFRESH) viewModel.refresh() } }
@@ -157,6 +166,10 @@ fun AdjustmentsScreen(
         is AdjustmentsEvent.Resolved -> {
           val result = snackbar.showSnackbar(event.message, actionLabel = undoLabel, duration = SnackbarDuration.Long)
           if (result == SnackbarResult.ActionPerformed) viewModel.undo(event.id)
+        }
+        is AdjustmentsEvent.Returned -> {
+          val result = snackbar.showSnackbar(returnedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Long)
+          if (result == SnackbarResult.ActionPerformed) viewModel.undoReturn(event.itemId)
         }
       }
     }
@@ -179,6 +192,9 @@ fun AdjustmentsScreen(
         title = { Text(stringResource(R.string.app_name)) },
         scrollBehavior = scrollBehavior,
         actions = {
+          IconButton(onClick = onShowCard) {
+            Icon(Icons.Outlined.CreditCard, contentDescription = stringResource(R.string.action_show_card))
+          }
           if (state.syncing) {
             CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
           } else {
@@ -212,6 +228,11 @@ fun AdjustmentsScreen(
         onOpenCheckQueue = onOpenCheckQueue,
         onHowToClaim = { howToClaim = it },
         onAddPurchase = onAddPurchase,
+        onMarkReturned = {
+          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+          viewModel.markReturned(it)
+        },
+        onAddMembers = onAddMembers,
       )
     }
   }
@@ -250,8 +271,10 @@ internal fun AdjustmentsBody(
   onOpenCheckQueue: () -> Unit = {},
   onHowToClaim: (String) -> Unit = {},
   onAddPurchase: () -> Unit = {},
+  onMarkReturned: (AdjustmentRow) -> Unit = {},
+  onAddMembers: () -> Unit = {},
 ) {
-  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase)
+  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase, onMarkReturned, onAddMembers)
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     tabletop ->
@@ -289,6 +312,9 @@ internal fun AdjustmentGrid(
   ) {
     if (showSummary && (state.receiptCount > 0 || state.rows.isNotEmpty())) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "summary") { SummaryCard(state.summary, perAccount = state.perAccount) }
+    }
+    if (state.accounts.singleOrNull()?.isUntouchedDefault() == true) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "members-prompt") { MembersPromptCard(extra.onAddMembers) }
     }
     if (state.needsCheck > 0) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "needs-check") { NeedsCheckCard(state.needsCheck, extra.onOpenCheckQueue) }
@@ -338,6 +364,7 @@ internal fun AdjustmentGrid(
           policy = state.stores[row.store],
           showStore = state.storesPresent.size > 1 || row.store != com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO,
           onHowToClaim = { extra.onHowToClaim(row.store) },
+          onMarkReturned = { extra.onMarkReturned(row) },
         )
       }
     }
@@ -427,12 +454,14 @@ fun AdjustmentCard(
   policy: StorePolicy? = null,
   showStore: Boolean = false,
   onHowToClaim: () -> Unit = {},
+  onMarkReturned: () -> Unit = {},
 ) {
   val rebuy = policy?.kind == AdjustmentKind.RETURN_AND_REBUY
   val daysLeft = row.daysLeft(today)
   val urgent = row.status == AdjustmentStatus.ELIGIBLE && daysLeft <= expiringSoonDays
   val adjustLabel = stringResource(R.string.action_mark_adjusted)
   val dismissLabel = stringResource(R.string.action_dismiss)
+  val returnedLabel = stringResource(R.string.action_mark_returned)
   var menuOpen by remember { mutableStateOf(false) }
   var showCoupon by rememberSaveable { mutableStateOf(false) }
   if (showCoupon) {
@@ -481,6 +510,10 @@ fun AdjustmentCard(
                 onDismiss()
                 true
               },
+              CustomAccessibilityAction(returnedLabel) {
+                onMarkReturned()
+                true
+              },
             )
         },
   ) {
@@ -513,6 +546,14 @@ fun AdjustmentCard(
             menuOpen = false
             onDismiss()
           })
+          DropdownMenuItem(
+            text = { Text(returnedLabel) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.AssignmentReturn, contentDescription = null) },
+            onClick = {
+              menuOpen = false
+              onMarkReturned()
+            },
+          )
           if (row.sourceUrl.isNotEmpty()) {
             DropdownMenuItem(text = { Text(stringResource(R.string.action_view_coupon)) }, onClick = {
               menuOpen = false
@@ -705,7 +746,31 @@ data class GridExtras(
   val onOpenCheckQueue: () -> Unit = {},
   val onHowToClaim: (String) -> Unit = {},
   val onAddPurchase: () -> Unit = {},
+  val onMarkReturned: (AdjustmentRow) -> Unit = {},
+  val onAddMembers: () -> Unit = {},
 )
+
+/** "Add the people who shop": shown while only the untouched default member exists. */
+@Composable
+private fun MembersPromptCard(onAddMembers: () -> Unit) {
+  var hidden by rememberSaveable { mutableStateOf(false) }
+  if (hidden) return
+  OutlinedCard(Modifier.fillMaxWidth()) {
+    Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.Top) {
+      Icon(Icons.Outlined.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = Spacing.xs))
+      Spacer(Modifier.width(Spacing.md))
+      Column(Modifier.weight(1f)) {
+        Text(stringResource(R.string.home_members_title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.home_members_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(Spacing.sm))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+          Button(onClick = onAddMembers) { Text(stringResource(R.string.action_add_people)) }
+          TextButton(onClick = { hidden = true }) { Text(stringResource(R.string.wiz_skip)) }
+        }
+      }
+    }
+  }
+}
 
 /** "N prices to check": stores that blocked automatic checks, opened by the user instead. */
 @Composable

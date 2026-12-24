@@ -5,7 +5,17 @@ import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.AppDatabase
 import com.revanthmukka.pricetrack.data.db.MembershipRole
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.domain.store.StoreIds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
@@ -32,7 +42,36 @@ class AccountRepository
   ) {
     private val dao get() = db.accountDao()
 
-    fun observeAccounts(): Flow<List<AccountEntity>> = dao.observeAll()
+    private val removalScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Members being removed, hidden right away and deleted once the undo time runs out. */
+    private val pendingRemovals = MutableStateFlow<Map<Long, Job>>(emptyMap())
+
+    fun observeAccounts(): Flow<List<AccountEntity>> =
+      combine(dao.observeAll(), pendingRemovals) { list, pending -> list.filter { it.id !in pending.keys } }
+
+    /** Hides the member now and removes it after [delayMs] unless [undoRemove] is called first. */
+    fun removeWithUndo(
+      id: Long,
+      receipts: RemoveReceipts,
+      delayMs: Long = UNDO_MS,
+    ) {
+      val job =
+        removalScope.launch {
+          delay(delayMs)
+          runCatching { remove(id, receipts) }
+          pendingRemovals.update { it - id }
+        }
+      pendingRemovals.update { it + (id to job) }
+    }
+
+    fun undoRemove(id: Long) {
+      pendingRemovals.value[id]?.cancel()
+      pendingRemovals.update { it - id }
+    }
+
+    /** Costco sign-in looks connected: the last import for this member worked and it wasn't signed out. */
+    fun isCostcoConnected(account: AccountEntity): Boolean = account.store == StoreIds.COSTCO && account.lastSyncAt != null && account.lastSyncOk
 
     suspend fun all(): List<AccountEntity> = ensureDefault()
 
@@ -69,6 +108,7 @@ class AccountRepository
       role: MembershipRole?,
       colorIndex: Int? = null,
       membershipNumber: String = "",
+      store: String = StoreIds.COSTCO,
     ): Long {
       val existing = dao.all()
       return dao.insert(
@@ -79,6 +119,7 @@ class AccountRepository
           sortOrder = dao.nextSortOrder(),
           membershipNumber = membershipNumber.filter(Char::isDigit).take(20),
           createdAt = Instant.now(clock),
+          store = store,
         ),
       )
     }
@@ -112,15 +153,29 @@ class AccountRepository
       dao.update(account.copy(lastSyncAt = Instant.now(clock), lastSyncOk = ok, lastSyncMessage = message.take(300)))
     }
 
-    /** Learns the membership number from the signed-in page, without overwriting one the user typed. */
+    /**
+     * A card number seen in this member's Costco receipts. It is only suggested (Settings asks
+     * before saving it), and never replaces a number the user typed.
+     */
     suspend fun learnMembershipNumber(
       id: Long,
       number: String,
     ) {
       val account = dao.get(id) ?: return
       val digits = number.filter(Char::isDigit)
-      if (account.membershipNumber.isBlank() && digits.length >= 6) dao.update(account.copy(membershipNumber = digits.take(20)))
+      if (account.membershipNumber.isBlank() && digits.length >= 6) settings.setCardSuggestion(id, digits.take(20))
     }
+
+    suspend fun acceptCardSuggestion(
+      id: Long,
+      number: String,
+    ) {
+      val account = dao.get(id) ?: return
+      dao.update(account.copy(membershipNumber = number.filter(Char::isDigit).take(20)))
+      settings.setCardSuggestion(id, null)
+    }
+
+    suspend fun dismissCardSuggestion(id: Long) = settings.setCardSuggestion(id, null)
 
     suspend fun markReminded(id: Long) {
       val account = dao.get(id) ?: return
@@ -131,7 +186,11 @@ class AccountRepository
      * Signs this account out of costco.com: clears its cookies and storage, then deletes its WebView
      * profile (recreated empty on the next sync). Other accounts stay signed in.
      */
-    fun signOut(id: Long) = sessions.delete(id)
+    suspend fun signOut(id: Long) {
+      sessions.delete(id)
+      val account = dao.get(id) ?: return
+      dao.update(account.copy(lastSyncOk = false, lastSyncMessage = "Signed out of costco.com"))
+    }
 
     suspend fun receiptCount(id: Long): Int = db.receiptDao().countForAccount(id)
 
@@ -141,7 +200,7 @@ class AccountRepository
     ) {
       db.withTransaction {
         val remaining = dao.all().filter { it.id != id }
-        require(remaining.isNotEmpty()) { "Keep at least one account." }
+        require(remaining.isNotEmpty()) { "Keep at least one member." }
         when (receipts) {
           is RemoveReceipts.MoveTo -> db.receiptDao().moveAccount(id, receipts.accountId)
           RemoveReceipts.Delete -> db.receiptDao().deleteForAccount(id)
@@ -153,6 +212,8 @@ class AccountRepository
       matching.recompute()
     }
   }
+
+private const val UNDO_MS = 6_000L
 
 /** Eight distinguishable account colors (Material tonal pairs are derived in the UI). */
 object AccountPalette {

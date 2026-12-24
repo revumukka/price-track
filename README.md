@@ -27,6 +27,10 @@ available as a separate Costco-only app.
 | --- | --- | --- | --- |
 | ![Shared email](docs/screenshots/pricetrack-share-email.png) | ![Tap to check](docs/screenshots/pricetrack-tap-to-check.png) | ![Price drop](docs/screenshots/pricetrack-home-drop.png) | ![How to claim](docs/screenshots/pricetrack-how-to-claim.png) |
 
+| Add a member | Show card at the register | Deals with final prices |
+| --- | --- | --- |
+| ![Member wizard](docs/screenshots/pricetrack-wizard-compact-1.png) | ![Show card](docs/screenshots/pricetrack-card.png) | ![Final prices and the receipt barcode](docs/screenshots/pricetrack-deals-final-prices.png) |
+
 The first rows are rendered on the JVM by Robolectric and Roborazzi from the real Compose UI
 (`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`); the last row is from an Android 16
 emulator with synthetic data.
@@ -60,8 +64,9 @@ Every store card has a **How to claim** sheet with the store's instructions and 
 3. **Barcode**: scan a UPC with the Google code scanner (no camera permission needed). With a Best Buy
    key, Best Buy products are looked up automatically.
 4. **Manual entry** for anything else.
-5. **Members**: assign any purchase to a household member (Settings, Members and Costco sign-ins), so
-   you know whose card or account to use when you claim.
+5. **Members**: add the people who shop with a short wizard (who shops with this card, the membership
+   number typed or scanned from the card, which store, and an optional Costco sign-in). Assign any
+   purchase to a member, so you know whose card to bring when you claim.
 6. **Costco sync**: sign in to costco.com inside the app (you type your own credentials and complete
    any verification yourself; the password is never stored). Several member accounts are supported,
    each with its own isolated sign-in.
@@ -69,10 +74,38 @@ Every store card has a **How to claim** sheet with the store's instructions and 
 Purchases are de-duplicated by store, order number and product id, so sharing the same email twice
 never creates duplicates.
 
+## Returns
+
+Price Track never suggests a price adjustment for something you took back:
+
+- **Costco**: refund receipts and returned lines in your synced receipts mark the original purchase as
+  returned (same member when known, same item number, the earliest purchase still at home before the
+  return date, quantity by quantity). A partial return counts only the units you kept.
+- **Return emails and screenshots**: share a return or refund confirmation from any store. Price Track
+  matches it to the purchase by order number and item; if it can't, it asks you to pick the item.
+- **By hand**: Mark as returned (or Undo return) on any item in Receipts or on a Home card.
+
+Returned items get no suggestions, reminders or price checks, disappear from Home and the widget, and
+show a Returned badge in the purchase.
+
+## Cards and barcodes
+
+- **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
+  number in large text, for the register. Swipe between members. Open it from the card icon on Home,
+  Settings, Members, the launcher shortcut **Show my card**, or the Quick Settings tile. The screen goes
+  to full brightness while it's shown. If a register can't scan it, use the store's official app or
+  your physical card. Numbers are shown masked (last 4 digits) everywhere else.
+- **Receipt barcode**: each receipt shows its own barcode on top (the Costco receipt barcode, or the
+  order number for other stores). Tap it for the bright full-screen view at the returns desk.
+
+Barcodes are drawn on the phone with ZXing; nothing is sent anywhere.
+
 ## How prices are checked
 
 - **Costco**: the current coupon book and weekly coupons are read from public Costco Insider pages
-  with on-device text recognition, as in Costco Price Watch 1.0.2 (feed first, polite, cached).
+  with on-device text recognition, as in Costco Price Watch 1.0.2 (feed first, polite, cached). When a
+  coupon shows its "YOUR COST" price, the Deals tab shows the final price after the discount ("Final
+  $29.99, Reg $34.99, $5 off"); otherwise it works it out from what you paid when you bought that item.
 - **Sam's Club Instant Savings**: the official book sits behind a bot challenge, so Price Track never
   fetches it. Open it from the Deals tab (book icon), take screenshots of the pages or copy the list,
   and share or paste them into Price Track. Offers, item numbers, "Item numbers vary" offers (matched
@@ -129,7 +162,8 @@ insets, and a resizable home-screen widget.
 - Network access: costco.com (when you sync Costco receipts), public Costco Insider pages (coupon
   books), Best Buy's API (only with your key), and the product pages of items you bought (one polite
   request now and then, or when you open them yourself). All traffic is HTTPS.
-- Export and import use files you pick; nothing is sent anywhere.
+- Export and import use files you pick; nothing is sent anywhere. The export includes your members'
+  card numbers (your own data), so keep the file somewhere private.
 
 ## Build from source
 
@@ -159,6 +193,8 @@ and fall back to the debug key when it is missing. Never commit keystores or pas
 - Sam's Club Instant Savings need you to bring in the pages (screenshots or a list); they are not
   fetched automatically.
 - Walmart electronics use the 30-day return window only if you pick that tier for the store.
+- Store detection from a membership number is a best guess (Costco and Sam's Club number shapes);
+  pick the store if it's wrong. Some registers may not accept a phone barcode.
 
 ## License
 

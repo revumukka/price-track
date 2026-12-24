@@ -42,7 +42,8 @@
   var CLIENT_IDENTIFIER = '481b1aec-aa3b-454b-b81b-48187e28f205';
   var NON_MERCH = /gas|fuel|car\s*wash/i;
 
-  var RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'transactionDateTime', 'transactionDate',
+  // documentType, documentSubType, transactionType and a negative total identify refund (return) receipts.
+  var RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'documentSubType', 'transactionDateTime', 'transactionDate',
     'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber',
     'transactionNumber', 'transactionType', 'transactionBarcode', 'total', 'totalItemCount', 'subTotal',
     'taxes', 'instantSavings', 'membershipNumber'];

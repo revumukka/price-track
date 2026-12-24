@@ -14,6 +14,9 @@ data class SavingsBookDeal(
   val quantityLimit: Int? = null,
   /** A date range printed on the offer itself, overriding the book's range. */
   val range: DateRange? = null,
+  val regularPriceCents: Long? = null,
+  /** "Your cost" after the savings, when printed. */
+  val finalPriceCents: Long? = null,
 ) {
   /** Keywords for name matching when no item number was printed. */
   val keywords: Set<String> get() = Keywords.distinctiveWords(title)
@@ -96,6 +99,7 @@ object SamsInstantSavings {
           .trim()
           .take(120)
       if (name.length < 3) continue
+      val prices = CouponPrices.extract(blockText, cents)
       deals +=
         SavingsBookDeal(
           title = name,
@@ -103,6 +107,8 @@ object SamsInstantSavings {
           discountCents = cents,
           quantityLimit = limit.find(blockText)?.groupValues?.get(1)?.toIntOrNull(),
           range = CouponDates.findCardOverride(blockText, bookRange?.end?.year ?: today.year)?.let { p -> p.start?.let { DateRange(it, p.end) } },
+          regularPriceCents = prices.regularCents,
+          finalPriceCents = prices.finalCents,
         )
     }
     return SavingsBook(bookRange, deals.distinctBy { it.title.lowercase() to it.discountCents })

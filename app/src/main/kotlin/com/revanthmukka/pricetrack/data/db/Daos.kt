@@ -52,9 +52,10 @@ interface ReceiptDao {
 
   @Query(
     """
-    SELECT ri.id, ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents,
+    SELECT ri.id, ri.itemNumber, ri.description, ri.qty - ri.returnedQty AS qty, ri.unitPriceCents, ri.instantSavingsCents,
            r.purchaseDate, ri.expiresOn, r.store
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
+    WHERE ri.returnedQty < ri.qty
     """,
   )
   suspend fun matchItems(): List<MatchItemRow>
@@ -106,10 +107,10 @@ interface ReceiptDao {
   @Query(
     """
     SELECT ri.id, r.store, ri.itemNumber, ri.idType, ri.upc, ri.productUrl, ri.description, ri.netUnitCents,
-           ri.qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
+           ri.qty - ri.returnedQty AS qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
            ri.remindedAtDaysLeft, r.purchaseDate
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
-    WHERE ri.expiresOn >= :today
+    WHERE ri.expiresOn >= :today AND ri.returnedQty < ri.qty
     ORDER BY ri.expiresOn
     """,
   )
@@ -118,10 +119,10 @@ interface ReceiptDao {
   @Query(
     """
     SELECT ri.id, r.store, ri.itemNumber, ri.idType, ri.upc, ri.productUrl, ri.description, ri.netUnitCents,
-           ri.qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
+           ri.qty - ri.returnedQty AS qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
            ri.remindedAtDaysLeft, r.purchaseDate
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
-    WHERE ri.expiresOn >= :today AND ri.needsTapCheck = 1
+    WHERE ri.expiresOn >= :today AND ri.needsTapCheck = 1 AND ri.returnedQty < ri.qty
     ORDER BY ri.expiresOn
     """,
   )
@@ -130,7 +131,7 @@ interface ReceiptDao {
   @Query(
     """
     SELECT ri.id, r.store, ri.itemNumber, ri.idType, ri.upc, ri.productUrl, ri.description, ri.netUnitCents,
-           ri.qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
+           ri.qty - ri.returnedQty AS qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
            ri.remindedAtDaysLeft, r.purchaseDate
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
     WHERE ri.id = :id
@@ -158,11 +159,45 @@ interface ReceiptDao {
     days: Int,
   )
 
+  @Query(
+    """
+    SELECT ri.id AS itemId, r.store, r.accountId, ri.itemNumber, ri.description AS name, ri.qty, ri.returnedQty,
+           r.purchaseDate, r.barcode AS orderId
+    FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
+    WHERE r.store = :store AND ri.returnedQty < ri.qty
+    ORDER BY r.purchaseDate DESC
+    LIMIT 300
+    """,
+  )
+  suspend fun returnCandidates(store: String): List<ReturnCandidateRow>
+
+  @Query("UPDATE receipt_items SET returnedQty = :returnedQty, returnedAt = :at, returnSource = :source WHERE id = :id")
+  suspend fun setReturned(
+    id: Long,
+    returnedQty: Int,
+    at: Instant?,
+    source: String,
+  )
+
+  @Query("SELECT * FROM receipt_items WHERE id = :id")
+  suspend fun item(id: Long): ReceiptItemEntity?
+
   @Query("UPDATE receipt_items SET productUrl = :url WHERE id = :id")
   suspend fun setProductUrl(
     id: Long,
     url: String,
   )
+
+  /** What was paid per unit for each product the user bought, for "Final about $Y (you paid $P)". */
+  @Query(
+    """
+    SELECT r.store, ri.itemNumber, MIN(ri.netUnitCents) AS netUnitCents
+    FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
+    WHERE ri.returnedQty < ri.qty
+    GROUP BY r.store, ri.itemNumber
+    """,
+  )
+  fun observePaid(): Flow<List<PaidRow>>
 
   @Query("SELECT store FROM receipts WHERE id = :receiptId")
   suspend fun storeOf(receiptId: Long): String?
@@ -237,7 +272,7 @@ interface AdjustmentDao {
     """
     SELECT a.id, a.receiptItemId, a.dealId, a.savingsPerUnitCents, a.totalSavingsCents, a.estimatedSaleCents,
            a.status, a.matchType, a.supersededById, a.actualRefundCents, a.resolvedAt,
-           ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents, ri.netUnitCents,
+           ri.itemNumber, ri.description, ri.qty - ri.returnedQty AS qty, ri.unitPriceCents, ri.instantSavingsCents, ri.netUnitCents,
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
@@ -246,7 +281,7 @@ interface AdjustmentDao {
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
     JOIN deals d ON d.id = a.dealId
-    WHERE a.status IN ('ELIGIBLE', 'UPCOMING')
+    WHERE a.status IN ('ELIGIBLE', 'UPCOMING') AND ri.returnedQty < ri.qty
     """,
   )
   fun observeOpen(): Flow<List<AdjustmentRow>>
@@ -272,6 +307,24 @@ interface AdjustmentDao {
 
   @Query("SELECT COALESCE(SUM(actualRefundCents), 0) FROM adjustments WHERE status = 'ADJUSTED'")
   fun observeLifetimeSaved(): Flow<Long>
+
+  @Query(
+    "UPDATE adjustments SET status = 'DISMISSED', resolvedReason = 'returned', resolvedAt = :at, updatedAt = :at " +
+      "WHERE receiptItemId = :itemId AND status IN ('ELIGIBLE', 'UPCOMING')",
+  )
+  suspend fun dismissForReturn(
+    itemId: Long,
+    at: Instant,
+  )
+
+  @Query(
+    "UPDATE adjustments SET status = 'ELIGIBLE', resolvedReason = '', resolvedAt = NULL, updatedAt = :at " +
+      "WHERE receiptItemId = :itemId AND resolvedReason = 'returned'",
+  )
+  suspend fun reopenAfterUndoReturn(
+    itemId: Long,
+    at: Instant,
+  )
 
   @Query("SELECT id, receiptItemId, dealId, status FROM adjustments")
   suspend fun allLite(): List<AdjustmentLite>

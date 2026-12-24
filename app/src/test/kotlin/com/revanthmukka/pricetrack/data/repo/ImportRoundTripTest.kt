@@ -41,7 +41,7 @@ class ImportRoundTripTest {
   private fun stack(db: AppDatabase): Triple<ReceiptRepository, ImportRepository, ExportRepository> {
     val matching = MatchingEngine(db, settings, clock)
     val stores = StoreRepository(db, matching)
-    return Triple(ReceiptRepository(db, stores, matching, clock), ImportRepository(db, stores, matching, clock), ExportRepository(db, clock))
+    return Triple(ReceiptRepository(db, stores, ReturnsRepository(db, matching, clock), matching, clock), ImportRepository(db, stores, matching, clock), ExportRepository(db, clock))
   }
 
   @After fun close() {

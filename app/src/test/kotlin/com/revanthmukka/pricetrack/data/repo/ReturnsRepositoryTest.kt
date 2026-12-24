@@ -1,0 +1,165 @@
+package com.revanthmukka.pricetrack.data.repo
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.revanthmukka.pricetrack.data.db.AccountEntity
+import com.revanthmukka.pricetrack.data.db.AppDatabase
+import com.revanthmukka.pricetrack.data.db.DealEntity
+import com.revanthmukka.pricetrack.data.db.MembershipRole
+import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.domain.AdjustmentStatus
+import com.revanthmukka.pricetrack.domain.MatchMode
+import com.revanthmukka.pricetrack.domain.PromoType
+import com.revanthmukka.pricetrack.domain.export.ExportCodec
+import com.revanthmukka.pricetrack.domain.store.StoreIds
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+/** Returned items never get suggestions: Costco refund receipts, partial returns, manual returns and undo (synthetic data). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class ReturnsRepositoryTest {
+  private val context = ApplicationProvider.getApplicationContext<Context>()
+  private val clock = Clock.fixed(Instant.parse("2026-12-18T12:00:00Z"), ZoneOffset.UTC)
+  private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+  private val settings = SettingsRepository(context)
+  private val matching = MatchingEngine(db, settings, clock)
+  private val stores = StoreRepository(db, matching)
+  private val returns = ReturnsRepository(db, matching, clock)
+  private val receipts = ReceiptRepository(db, stores, returns, matching, clock)
+
+  @Before fun setUp() =
+    runTest {
+      db.accountDao().insert(AccountEntity(1, label = "Primary", colorIndex = 0, role = MembershipRole.PRIMARY, sortOrder = 0, createdAt = Instant.EPOCH))
+      // $5 off the towels (7654321) and $10 off the air fryer (1234567) all month.
+      for ((item, name, off) in listOf(Triple("7654321", "SAMPLE TOWELS", 500L), Triple("1234567", "SAMPLE AIR FRYER", 1000L))) {
+        db.dealDao().insert(
+          DealEntity(
+            itemNumber = item,
+            itemName = name,
+            source = "manual",
+            promoType = PromoType.AMOUNT_OFF,
+            discountCents = off,
+            promoPriceCents = null,
+            promoStart = LocalDate.of(2026, 12, 1),
+            promoEnd = LocalDate.of(2026, 12, 31),
+            quantityLimit = null,
+            sourceUrl = "",
+            notes = "",
+            matchMode = MatchMode.EXACT,
+            matchKeywords = "",
+            dedupKey = "manual|$item",
+            fetchedAt = Instant.EPOCH,
+          ),
+        )
+      }
+    }
+
+  @After fun close() = db.close()
+
+  private val purchase =
+    """
+    [{"warehouseNumber": "1001", "warehouseName": "SAMPLE TOWN", "transactionDate": "2026-12-10",
+      "transactionBarcode": "21000100000002612100001", "total": 141.97,
+      "itemArray": [
+        {"itemNumber": "7654321", "itemDescription01": "SAMPLE TOWELS", "unit": 4, "amount": 51.96},
+        {"itemNumber": "1234567", "itemDescription01": "SAMPLE AIR FRYER", "unit": 1, "amount": 89.99}
+      ]}]
+    """.trimIndent()
+
+  private fun refund(
+    item: String,
+    name: String,
+    units: Int,
+    amount: String,
+  ) = """
+    {"data": {"receiptsWithCounts": {"receipts": [{
+      "warehouseName": "SAMPLE TOWN", "warehouseNumber": 1001, "documentType": "Refund",
+      "transactionDateTime": "2026-12-15T11:05:00", "transactionBarcode": "2100010000000261215000$units",
+      "total": -$amount,
+      "itemArray": [{"itemNumber": "$item", "itemDescription01": "$name", "unit": -$units, "amount": -$amount}]
+    }]}}}
+    """.trimIndent()
+
+  private suspend fun openSavings(): Map<String, Long> = db.adjustmentDao().observeOpen().first().associate { it.itemNumber to it.totalSavingsCents }
+
+  @Test
+  fun `refund receipt marks the original purchase returned and closes its suggestion`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      assertEquals(mapOf("7654321" to 2000L, "1234567" to 1000L), openSavings())
+
+      val summary = receipts.importJson(refund("1234567", "SAMPLE AIR FRYER", 1, "89.99"), "test")
+      assertEquals(1, summary.returned)
+      val fryer = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "1234567" && it.qty == 1 }
+      assertEquals(1, fryer.returnedQty)
+      assertTrue(fryer.returnSource.startsWith("costco:"))
+      // The air fryer is gone from Home; the towels stay.
+      assertEquals(mapOf("7654321" to 2000L), openSavings())
+      val closed = db.adjustmentDao().allLite().single { it.receiptItemId == fryer.id }
+      assertEquals(AdjustmentStatus.DISMISSED, closed.status)
+      // The refund receipt itself is kept (with its barcode for the returns desk), not dropped.
+      assertEquals(2, db.receiptDao().allWithItems().size)
+      // Importing the same refund again changes nothing.
+      assertEquals(0, receipts.importJson(refund("1234567", "SAMPLE AIR FRYER", 1, "89.99"), "test").returned)
+    }
+
+  @Test
+  fun `partial return counts only the units kept`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      receipts.importJson(refund("7654321", "SAMPLE TOWELS", 1, "12.99"), "test")
+      val towels = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "7654321" }
+      assertEquals(1, towels.returnedQty)
+      // $5 off on the 3 towels still at home.
+      assertEquals(1500L, openSavings()["7654321"])
+    }
+
+  @Test
+  fun `manual return and undo`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      val fryer = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "1234567" }
+      returns.markReturned(fryer.id)
+      assertEquals(setOf("7654321"), openSavings().keys)
+      returns.undoReturn(fryer.id)
+      assertEquals(0, db.receiptDao().item(fryer.id)!!.returnedQty)
+      assertEquals(mapOf("7654321" to 2000L, "1234567" to 1000L), openSavings())
+    }
+
+  @Test
+  fun `returned items survive export and import`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      val fryer = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "1234567" }
+      returns.markReturned(fryer.id)
+      val text = ExportCodec.encode(ExportRepository(db, clock).buildBundle())
+      assertTrue(text.contains("\"returnedQty\": 1"))
+
+      val other = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+      try {
+        other.accountDao().insert(AccountEntity(1, label = "Primary", colorIndex = 0, role = MembershipRole.PRIMARY, sortOrder = 0, createdAt = Instant.EPOCH))
+        val otherMatching = MatchingEngine(other, settings, clock)
+        ImportRepository(other, StoreRepository(other, otherMatching), otherMatching, clock).importJson(text)
+        val imported = other.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "1234567" }
+        assertEquals(1, imported.returnedQty)
+        assertEquals(ReturnsRepository.SOURCE_MANUAL, imported.returnSource)
+        assertEquals(StoreIds.COSTCO, other.receiptDao().allWithItems().single().receipt.store)
+      } finally {
+        other.close()
+      }
+    }
+}

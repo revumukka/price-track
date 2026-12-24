@@ -31,6 +31,9 @@ data class RawCouponCard(
   val quantityLimit: Int?,
   /** Card-level "Valid ..." override, resolved later against page/post ranges. */
   val dateOverride: PartialRange?,
+  /** Regular price and final ("YOUR COST") price printed on the card, when readable. */
+  val regularPriceCents: Long? = null,
+  val finalPriceCents: Long? = null,
 )
 
 /**
@@ -120,6 +123,7 @@ object CouponCardParser {
 
       if (itemNums.isEmpty() && !variable && keywords.isEmpty()) continue
       val nums = itemNums.toList()
+      val prices = CouponPrices.extract(zoneText, b.cents)
       cards +=
         RawCouponCard(
           discountCents = b.cents,
@@ -130,6 +134,8 @@ object CouponCardParser {
           keywords = keywords,
           quantityLimit = limit,
           dateOverride = CouponDates.findCardOverride(zoneText, referenceYear),
+          regularPriceCents = prices.regularCents,
+          finalPriceCents = prices.finalCents,
         )
     }
     return cards

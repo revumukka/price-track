@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -39,10 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +54,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.ui.AccountsViewModel
 import com.revanthmukka.pricetrack.ui.common.AccountChip
-import com.revanthmukka.pricetrack.ui.common.AccountEditDialog
+import com.revanthmukka.pricetrack.ui.members.isUntouchedDefault
+import com.revanthmukka.pricetrack.ui.members.wizardTargetForAdd
 import com.revanthmukka.pricetrack.ui.theme.Spacing
 import kotlinx.coroutines.launch
 
@@ -76,40 +75,34 @@ private val pages =
 private const val CONNECT_PAGE = 1
 
 /**
- * Accounts block on the "Connect" page: shows the members set up so far and offers to add another
- * (for example a household card with its own costco.com login). Skippable; Settings can do it later.
+ * Members block on the "Bring in your purchases" page: the people set up so far and one button that
+ * opens the member wizard. Skippable; Settings, Members can do it later.
  */
 @Composable
-fun OnboardingAccounts(viewModel: AccountsViewModel) {
+fun OnboardingMembers(
+  viewModel: AccountsViewModel,
+  onOpenWizard: (Long) -> Unit,
+) {
   val accounts by viewModel.accounts.collectAsStateWithLifecycle()
-  var adding by rememberSaveable { mutableStateOf(false) }
   Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 480.dp)) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.CenterHorizontally)) {
-      accounts.forEach { AccountChip(it) }
+    val configured = accounts.filterNot { it.isUntouchedDefault() }
+    if (configured.isNotEmpty()) {
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.CenterHorizontally)) {
+        configured.forEach { AccountChip(it) }
+      }
+      Spacer(Modifier.height(Spacing.sm))
     }
-    Spacer(Modifier.height(Spacing.sm))
-    OutlinedButton(onClick = { adding = true }) {
+    OutlinedButton(onClick = { onOpenWizard(wizardTargetForAdd(accounts)) }, modifier = Modifier.heightIn(min = 48.dp)) {
       Icon(Icons.Outlined.PersonAdd, contentDescription = null)
       Spacer(Modifier.width(Spacing.sm))
-      Text(stringResource(R.string.action_add_account))
+      Text(stringResource(if (configured.isEmpty()) R.string.action_add_people else R.string.action_add_account))
     }
     Text(
-      stringResource(R.string.onb_accounts_hint),
+      stringResource(R.string.accounts_help),
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center,
       modifier = Modifier.padding(top = Spacing.xs),
-    )
-  }
-  if (adding) {
-    AccountEditDialog(
-      existing = null,
-      defaultColor = accounts.size,
-      onDismiss = { adding = false },
-      onSave = { label, role, color, card ->
-        adding = false
-        viewModel.add(label, role, color, card)
-      },
     )
   }
 }

@@ -214,6 +214,8 @@ class PriceCheckService
             matchKeywords = "",
             dedupKey = key,
             fetchedAt = now,
+            finalPriceCents = cents,
+            regularPriceCents = existing?.regularPriceCents,
           )
         if (existing == null) dao.insert(deal) else dao.update(deal)
       }

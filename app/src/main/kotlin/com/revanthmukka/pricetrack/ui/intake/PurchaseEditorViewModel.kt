@@ -5,12 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.revanthmukka.pricetrack.data.db.AccountEntity
+import com.revanthmukka.pricetrack.data.db.ReturnCandidateRow
 import com.revanthmukka.pricetrack.data.intake.IntakeInbox
 import com.revanthmukka.pricetrack.data.intake.TextExtractor
 import com.revanthmukka.pricetrack.data.net.Expect
 import com.revanthmukka.pricetrack.data.net.HttpFetcher
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
+import com.revanthmukka.pricetrack.data.repo.ReturnsRepository
 import com.revanthmukka.pricetrack.data.repo.StoreRepository
 import com.revanthmukka.pricetrack.data.repo.StoreSetup
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
@@ -24,6 +26,7 @@ import com.revanthmukka.pricetrack.domain.price.BestBuyApi
 import com.revanthmukka.pricetrack.domain.price.PriceExtractor
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseItemDraft
+import com.revanthmukka.pricetrack.domain.returns.ReturnRequest
 import com.revanthmukka.pricetrack.domain.store.ClaimWindows
 import com.revanthmukka.pricetrack.domain.store.IdTypes
 import com.revanthmukka.pricetrack.domain.store.StoreIds
@@ -67,6 +70,10 @@ data class EditorDraft(
   val location: String = "",
   val accountId: Long? = null,
   val items: List<EditItem> = emptyList(),
+  /** A return or refund confirmation: saving marks the matching purchases as returned. */
+  val isReturn: Boolean = false,
+  /** The return didn't match on its own: the user picks the returned items. */
+  val pickingReturn: Boolean = false,
 )
 
 data class PurchaseEditorState(
@@ -75,9 +82,20 @@ data class PurchaseEditorState(
   /** Where the details came from ("Read from your screenshot", ...) or a hint when nothing was found. */
   val note: String? = null,
   val saving: Boolean = false,
+  /** Purchases a return could apply to, when the user has to pick. */
+  val returnCandidates: List<ReturnCandidateRow> = emptyList(),
 ) {
   val date: LocalDate get() = LocalDate.parse(draft.date)
-  val canSave: Boolean get() = !saving && !working && draft.store != null && draft.items.any { it.name.isNotBlank() && it.unitPriceCents > 0 }
+  val canSave: Boolean
+    get() =
+      !saving &&
+        !working &&
+        draft.store != null &&
+        if (draft.isReturn) {
+          !draft.pickingReturn && draft.items.any { it.name.isNotBlank() || it.productId.isNotBlank() }
+        } else {
+          draft.items.any { it.name.isNotBlank() && it.unitPriceCents > 0 }
+        }
 }
 
 sealed interface EditorEvent {
@@ -108,6 +126,7 @@ class PurchaseEditorViewModel
     accounts: AccountRepository,
     private val settings: SettingsRepository,
     private val http: HttpFetcher,
+    private val returns: ReturnsRepository,
     private val savedState: SavedStateHandle,
     private val clock: Clock,
   ) : ViewModel() {
@@ -145,6 +164,8 @@ class PurchaseEditorViewModel
           else -> if (_state.value.draft.items.isEmpty()) edit { it.copy(items = listOf(EditItem())) }
         }
       }
+      // Back after rotation or folding while picking returned items.
+      if (_state.value.draft.pickingReturn) loadReturnCandidates()
     }
 
     fun edit(transform: (EditorDraft) -> EditorDraft) {
@@ -225,7 +246,13 @@ class PurchaseEditorViewModel
           date = (order.purchaseDate ?: LocalDate.parse(d.date)).toString(),
           orderId = order.orderId.ifBlank { d.orderId },
           items = items.ifEmpty { d.items },
+          isReturn = order.isReturn,
         )
+      }
+      if (order.isReturn) {
+        setNote("This looks like a return or refund. Saving marks the matching purchases as returned, so they get no more suggestions.")
+        if (items.isEmpty()) edit { it.copy(items = listOf(EditItem())) }
+        return
       }
       // Shared text that is really just a product link (with a few words around it) goes to the link flow.
       val onlyLink = order.isLinkShare()
@@ -330,10 +357,73 @@ class PurchaseEditorViewModel
       }
     }
 
+    fun setReturn(isReturn: Boolean) = edit { it.copy(isReturn = isReturn, pickingReturn = false) }
+
+    private fun loadReturnCandidates() {
+      val store = _state.value.draft.store ?: return
+      viewModelScope.launch { _state.update { it.copy(returnCandidates = returns.candidates(store)) } }
+    }
+
+    /** Marks a return: matched by order number and item number or name; otherwise the user picks. */
+    private fun saveReturn(
+      s: PurchaseEditorState,
+      store: String,
+    ) {
+      _state.update { it.copy(saving = true) }
+      viewModelScope.launch {
+        try {
+          val requests =
+            s.draft.items.filter { it.name.isNotBlank() || it.productId.isNotBlank() }.map {
+              ReturnRequest(
+                store = store,
+                returnDate = s.date,
+                itemNumber = it.productId.trim(),
+                name = it.name.trim(),
+                qty = it.qty.coerceAtLeast(1),
+                accountId = s.draft.accountId,
+                orderId = s.draft.orderId.trim(),
+              )
+            }
+          val result = returns.apply(requests, ReturnsRepository.SOURCE_EMAIL)
+          if (result.unmatchedUnits == 0 && result.returnedUnits > 0) {
+            events.send(EditorEvent.Saved("Marked ${result.returnedUnits} item${if (result.returnedUnits == 1) "" else "s"} as returned."))
+          } else {
+            edit { it.copy(pickingReturn = true) }
+            setNote(
+              if (result.returnedUnits > 0) {
+                "Marked ${result.returnedUnits} as returned. Pick any other items that went back."
+              } else {
+                "Price Track couldn't match this return to a purchase. Pick the items that went back."
+              },
+            )
+            loadReturnCandidates()
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (
+          @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+          events.send(EditorEvent.Error("Couldn't mark the return: ${e.message ?: e.javaClass.simpleName}"))
+        } finally {
+          _state.update { it.copy(saving = false) }
+        }
+      }
+    }
+
+    /** The user picked the returned purchases from the list. */
+    fun markPickedReturned(itemIds: Set<Long>) {
+      if (itemIds.isEmpty()) return
+      viewModelScope.launch {
+        itemIds.forEach { returns.markReturned(it, source = ReturnsRepository.SOURCE_EMAIL) }
+        events.send(EditorEvent.Saved("Marked ${itemIds.size} item${if (itemIds.size == 1) "" else "s"} as returned."))
+      }
+    }
+
     fun save() {
       val s = _state.value
       val store = s.draft.store ?: return
       if (!s.canSave) return
+      if (s.draft.isReturn) return saveReturn(s, store)
       _state.update { it.copy(saving = true) }
       viewModelScope.launch {
         try {
