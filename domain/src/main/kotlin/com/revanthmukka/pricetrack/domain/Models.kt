@@ -80,6 +80,16 @@ data class ParsedReceiptItem(
   val netUnitCents: Long get() = (unitPriceCents - instantSavingsCents).coerceAtLeast(0)
 }
 
+/** A returned (negative) line on a Costco receipt or a refund receipt. */
+data class ParsedReturnLine(
+  val itemNumber: String,
+  val description: String,
+  /** Units returned (positive). */
+  val qty: Int,
+  /** Refunded amount for the line (positive cents). */
+  val amountCents: Long,
+)
+
 data class ParsedReceipt(
   val barcode: String,
   val purchaseDate: LocalDate,
@@ -92,6 +102,10 @@ data class ParsedReceipt(
   val warnings: List<String>,
   /** Membership card used for this receipt, when the payload exposes it (blank otherwise). */
   val membershipNumber: String = "",
+  /** Returned lines (negative quantities or amounts) found on this receipt. */
+  val returns: List<ParsedReturnLine> = emptyList(),
+  /** The whole receipt is a refund/return transaction (type field, negative total, or only returns). */
+  val isRefund: Boolean = false,
 ) {
   val computedTotalCents: Long get() = items.sumOf { it.netUnitCents * it.qty }
 

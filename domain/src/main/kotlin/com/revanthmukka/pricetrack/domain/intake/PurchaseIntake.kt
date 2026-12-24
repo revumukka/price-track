@@ -32,6 +32,8 @@ data class ParsedOrder(
   val totalCents: Long? = null,
   /** Product links found in the text (for the link flow when no lines were found). */
   val links: List<ProductRef> = emptyList(),
+  /** The text is a return or refund confirmation; [lines] are the returned items. */
+  val isReturn: Boolean = false,
 )
 
 /** A store product identified from a URL. */
