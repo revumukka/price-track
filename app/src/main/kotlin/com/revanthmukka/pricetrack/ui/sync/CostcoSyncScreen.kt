@@ -123,6 +123,10 @@ fun CostcoSyncScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
       if (uri != null) viewModel.saveRawExport(uri)
     }
+  val pickReceiptsFile =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) viewModel.importReceiptsFile(uri)
+    }
 
   LaunchedEffect(viewModel, webView) {
     val view = webView ?: return@LaunchedEffect
@@ -146,7 +150,7 @@ fun CostcoSyncScreen(
             "multiProfile" to WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE),
           ),
       )
-    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Costco Price Watch diagnostics", text))) }
+    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Price Track diagnostics", text))) }
   }
   // SPA navigations don't always fire page callbacks, so re-check the session periodically.
   LaunchedEffect(webView) {
@@ -224,6 +228,7 @@ fun CostcoSyncScreen(
         onDone = onDone,
         onCopyDiagnostics = copyDiagnostics,
         onSkip = viewModel::nextAccount,
+        onImportFile = { pickReceiptsFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
       )
     },
   ) { padding ->
@@ -284,6 +289,7 @@ private fun SyncPanel(
   onDone: () -> Unit,
   onCopyDiagnostics: () -> Unit,
   onSkip: () -> Unit,
+  onImportFile: () -> Unit,
 ) {
   Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
     Column(
@@ -389,6 +395,10 @@ private fun SyncPanel(
             TextButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
             TextButton(onClick = onCopyDiagnostics) { Text(stringResource(R.string.action_copy_diagnostics)) }
             if (state.hasNext) TextButton(onClick = onSkip) { Text(stringResource(R.string.action_skip_account)) }
+          }
+          // Always keep the file alternative in reach when the costco.com import fails.
+          OutlinedButton(onClick = onImportFile, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.action_import_receipts_file))
           }
         }
       }
