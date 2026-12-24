@@ -291,6 +291,7 @@ fun ReceiptsScreen(
                 onShowBarcode = onShowBarcode,
                 onMarkReturned = viewModel::markReturned,
                 onUndoReturn = viewModel::undoReturn,
+                onResolveRefund = viewModel::resolveRefund,
                 sharedScope = if (singlePane) this@SharedTransitionLayout else null,
                 visibilityScope = this,
               )
@@ -498,12 +499,33 @@ private fun ReceiptDetailPane(
   onShowBarcode: (String, String, String) -> Unit,
   onMarkReturned: (Long) -> Unit,
   onUndoReturn: (Long) -> Unit,
+  onResolveRefund: (itemId: Long, asReturn: Boolean) -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
 ) {
   var confirmDelete by rememberSaveable { mutableStateOf(false) }
   var itemToDelete by rememberSaveable { mutableStateOf<Long?>(null) }
   var adding by rememberSaveable { mutableStateOf(false) }
+  var reviewingItem by rememberSaveable { mutableStateOf<Long?>(null) }
+  receipt.items.firstOrNull { it.id == reviewingItem }?.let { item ->
+    AlertDialog(
+      onDismissRequest = { reviewingItem = null },
+      title = { Text(stringResource(R.string.refund_review_title)) },
+      text = { Text(stringResource(R.string.refund_review_body, Money.format(item.reviewRefundCents ?: 0), item.description)) },
+      confirmButton = {
+        TextButton(onClick = {
+          reviewingItem = null
+          onResolveRefund(item.id, false)
+        }) { Text(stringResource(R.string.refund_is_adjustment)) }
+      },
+      dismissButton = {
+        TextButton(onClick = {
+          reviewingItem = null
+          onResolveRefund(item.id, true)
+        }) { Text(stringResource(R.string.refund_is_return)) }
+      },
+    )
+  }
   val r = receipt.receipt
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
@@ -582,6 +604,7 @@ private fun ReceiptDetailPane(
           onCheckPrice = { onCheckPrice(item.id) },
           onMarkReturned = { onMarkReturned(item.id) },
           onUndoReturn = { onUndoReturn(item.id) },
+          onReviewRefund = { reviewingItem = item.id },
         )
       }
     }
@@ -658,6 +681,7 @@ private fun ItemRow(
   onCheckPrice: () -> Unit,
   onMarkReturned: () -> Unit,
   onUndoReturn: () -> Unit,
+  onReviewRefund: () -> Unit = {},
 ) {
   val savings =
     if (item.instantSavingsCents > 0) " · " + stringResource(R.string.instant_savings_short, Money.format(item.instantSavingsCents)) else ""
@@ -681,6 +705,17 @@ private fun ItemRow(
             container = MaterialTheme.colorScheme.surfaceContainerHighest,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+        }
+        item.claimedCents?.let {
+          Spacer(Modifier.height(Spacing.xs))
+          Pill(
+            text = stringResource(R.string.claimed_badge, Money.format(it)),
+            container = AppTheme.extended.savingsContainer,
+            content = AppTheme.extended.onSavingsContainer,
+          )
+        }
+        if (item.reviewRefundCents != null) {
+          TextButton(onClick = onReviewRefund, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.refund_review)) }
         }
         item.lastPriceCents?.let {
           if (!item.fullyReturned) {

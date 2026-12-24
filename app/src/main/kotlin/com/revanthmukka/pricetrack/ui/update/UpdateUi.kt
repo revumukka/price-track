@@ -89,7 +89,7 @@ class UpdateViewModel
     ) {
       viewModelScope.launch {
         when (val outcome = repo.check()) {
-          is CheckOutcome.Available -> if (repo.state.value.available) events.send(UpdateEvent.OpenSheet) else events.send(UpdateEvent.Message(upToDate))
+          is CheckOutcome.Available -> events.send(if (repo.offers(outcome.release)) UpdateEvent.OpenSheet else UpdateEvent.Message(upToDate))
           CheckOutcome.UpToDate -> events.send(UpdateEvent.Message(upToDate))
           is CheckOutcome.Blocked ->
             events.send(

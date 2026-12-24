@@ -35,6 +35,11 @@ data class ParsedOrder(
   val links: List<ProductRef> = emptyList(),
   /** The text is a return or refund confirmation; [lines] are the returned items. */
   val isReturn: Boolean = false,
+  /**
+   * The text confirms a price adjustment or price match refund: [lines] are the items, with the
+   * refunded difference as their price when shown, and [totalCents] the refund total.
+   */
+  val isPriceAdjustment: Boolean = false,
 )
 
 /** A store product identified from a URL. */
@@ -91,10 +96,12 @@ object PurchaseTextParser {
     links: List<ProductRef>,
   ): ParsedOrder {
     val plain = if (IntakeText.looksLikeHtml(raw)) IntakeText.htmlToText(raw) else raw
-    val isReturn = ReturnText.isReturn(plain)
+    val isPriceAdjustment = ReturnText.isPriceAdjustment(plain)
+    val isReturn = !isPriceAdjustment && ReturnText.isReturn(plain)
+    val refund = isReturn || isPriceAdjustment
     val allLines = sourceLines(plain)
     // In a return email, headers like "Return received" would otherwise read as product names.
-    val sourceLines = if (isReturn) allLines.filterNot { ReturnText.isFurniture(it.text) } else allLines
+    val sourceLines = if (refund) allLines.filterNot { ReturnText.isFurniture(it.text) } else allLines
     val parser = StoreParsers.forStore(store)
     val drafts = parser.items(sourceLines).ifEmpty { if (parser !== GenericParser) GenericParser.items(sourceLines) else emptyList() }
     val lines = LinkMatcher.attach(drafts, sourceLines, store)
@@ -105,10 +112,11 @@ object PurchaseTextParser {
       purchaseDate = PurchaseDates.find(plain, today),
       lines = lines,
       totalCents =
-        (if (isReturn) ReturnText.refundTotal(allLines.map { it.text }) else null)
+        (if (refund) ReturnText.refundTotal(allLines.map { it.text }) else null)
           ?: OrderTotals.find(sourceLines.map { it.text }),
       links = links,
       isReturn = isReturn,
+      isPriceAdjustment = isPriceAdjustment,
     )
   }
 

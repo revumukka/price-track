@@ -30,6 +30,24 @@ internal object ReturnText {
   private val FURNITURE =
     r("""^\s*(?:returns?|returned|refunds?|refunded|rma|reason(?:\s+for\s+return)?\s*:|drop\s*-?\s*off|credit\s+(?:issued|of|to|amount|total)|we(?:'|’)?ve|we\s+have)\b""")
 
+  private val ADJUSTMENT_CUES =
+    listOf(
+      r("""\bprice\s+adjustments?\b"""),
+      r("""\bprice\s+match(?:ed|ing)?\b"""),
+      r("""\bprice\s+protection\b"""),
+      r("""\brefund(?:ed)?\s+(?:you\s+)?the\s+(?:price\s+)?difference\b"""),
+      r("""\bdifference\s+(?:has\s+been\s+|was\s+)?(?:refunded|credited)\b"""),
+    )
+
+  /** A price adjustment or price match refund confirmation (money back for a lower price, item kept). */
+  fun isPriceAdjustment(text: String): Boolean {
+    for (line in text.lineSequence()) {
+      if (line.isBlank() || POLICY.containsMatchIn(line)) continue
+      if (ADJUSTMENT_CUES.any { it.containsMatchIn(line) }) return true
+    }
+    return false
+  }
+
   fun isReturn(text: String): Boolean {
     for (line in text.lineSequence()) {
       if (line.isBlank() || POLICY.containsMatchIn(line)) continue
@@ -43,6 +61,7 @@ internal object ReturnText {
     val t = line.trim()
     if (t.isEmpty()) return false
     if (FURNITURE.containsMatchIn(t)) return true
+    if (ADJUSTMENT_CUES.any { it.containsMatchIn(t) } && !Regex("""\$\s?\d""").containsMatchIn(t)) return true
     return CUES.any { it.containsMatchIn(t) }
   }
 

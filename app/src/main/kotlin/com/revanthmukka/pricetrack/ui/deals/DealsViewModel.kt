@@ -129,6 +129,14 @@ class DealsViewModel
       }
     }
 
+    /** The shelf price the user typed for a deal without a printed price (null clears it). */
+    fun setShelfPrice(
+      id: Long,
+      cents: Long?,
+    ) {
+      viewModelScope.launch { repo.setShelfPrice(id, cents) }
+    }
+
     fun delete(id: Long) {
       viewModelScope.launch {
         repo.delete(id)

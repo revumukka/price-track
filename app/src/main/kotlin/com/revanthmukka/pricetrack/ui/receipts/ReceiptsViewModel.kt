@@ -225,6 +225,21 @@ class ReceiptsViewModel
       }
     }
 
+    fun resolveRefund(
+      itemId: Long,
+      asReturn: Boolean,
+    ) {
+      viewModelScope.launch {
+        if (asReturn) {
+          returns.reviewAsReturn(itemId)
+        } else {
+          val cents = repo.item(itemId)?.reviewRefundCents ?: 0
+          returns.markClaimed(itemId, cents)
+        }
+        messages.send(if (asReturn) "Marked as returned" else "Moved to History")
+      }
+    }
+
     fun undoReturn(itemId: Long) {
       viewModelScope.launch {
         returns.undoReturn(itemId)

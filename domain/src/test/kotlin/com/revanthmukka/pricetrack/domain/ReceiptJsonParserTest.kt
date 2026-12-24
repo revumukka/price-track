@@ -77,7 +77,7 @@ class ReceiptJsonParserTest {
     assertEquals(500L, huggies.instantSavingsCents) // $10 off across 2 units
     assertEquals(4499L, huggies.netUnitCents)
     // The negative TV line is kept as a return, not an item and not a warning.
-    assertEquals(listOf(ParsedReturnLine("999111", "RETURNED TV", 1, 49999L)), first.returns)
+    assertEquals(listOf(ParsedReturnLine("999111", "RETURNED TV", 1, 49999L, com.revanthmukka.pricetrack.domain.returns.RefundKind.RETURN)), first.returns)
     assertFalse(first.isRefund)
     assertTrue(first.warnings.none { it.contains("999111") })
 

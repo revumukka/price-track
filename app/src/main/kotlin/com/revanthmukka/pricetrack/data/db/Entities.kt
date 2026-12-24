@@ -120,6 +120,15 @@ data class ReceiptItemEntity(
   val returnedAt: Instant? = null,
   /** Where the return came from: costco:<refund barcode>, email, manual. */
   @ColumnInfo(defaultValue = "") val returnSource: String = "",
+  /** A price adjustment for this item was already claimed (detected from a refund, or marked by the user). */
+  val claimedAt: Instant? = null,
+  val claimedCents: Long? = null,
+  /** detected:costco:<barcode>, detected:email, manual. */
+  @ColumnInfo(defaultValue = "") val claimSource: String = "",
+  /** A refund for this item that couldn't be classified: the user picks Return or Price adjustment. */
+  val reviewRefundCents: Long? = null,
+  @ColumnInfo(defaultValue = "0") val reviewRefundQty: Int = 0,
+  @ColumnInfo(defaultValue = "") val reviewRefundSource: String = "",
 ) {
   val openQty: Int get() = (qty - returnedQty).coerceAtLeast(0)
   val fullyReturned: Boolean get() = returnedQty >= qty
@@ -155,6 +164,8 @@ data class DealEntity(
   val regularPriceCents: Long? = null,
   /** Final price after the discount ("YOUR COST"), when known. */
   val finalPriceCents: Long? = null,
+  /** Shelf price the user typed in when the book doesn't print one. */
+  val shelfPriceCents: Long? = null,
 )
 
 @Entity(
@@ -212,6 +223,8 @@ data class CouponPageEntity(
   val ocrText: String,
   val dealsExtracted: Int,
   val scannedAt: Instant,
+  /** Coupon parser version that read this page; older pages are read again once (CouponPageVersions.CURRENT). */
+  @ColumnInfo(defaultValue = "1") val parserVersion: Int = 1,
 )
 
 /** Per-store user settings that override the built-in policy table. */

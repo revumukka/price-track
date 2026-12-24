@@ -156,7 +156,13 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "This phone can't install the update."
             PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough storage to install the update."
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "Installing was blocked on this phone."
-            else -> "The update couldn't be installed" + (message?.let { " ($it)" } ?: "") + "."
+            else ->
+              if (message?.contains("VERIFICATION", ignoreCase = true) == true) {
+                // Play Protect (or another verifier) stopped it; trying again usually works.
+                context.getString(com.revanthmukka.pricetrack.R.string.update_verification_blocked)
+              } else {
+                "The update couldn't be installed" + (message?.let { " ($it)" } ?: "") + "."
+              }
           }
         updates.onInstallOutcome(InstallOutcome.Failure(text))
       }

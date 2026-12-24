@@ -121,6 +121,9 @@ class ImportRepository
                   returnedQty = i.returnedQty.coerceIn(0, i.qty.coerceAtLeast(1)),
                   returnedAt = i.returnedAt?.let { runCatching { Instant.parse(it) }.getOrNull() },
                   returnSource = i.returnSource.take(80),
+                  claimedAt = i.claimedAt?.let { runCatching { Instant.parse(it) }.getOrNull() },
+                  claimedCents = i.claimedCents,
+                  claimSource = i.claimSource.take(80),
                 ),
               )
             itemIdByKey["${p.store}|${p.orderId}|${PurchaseKeys.itemKey(i.productId, i.name)}"] = itemId

@@ -12,6 +12,7 @@ import com.revanthmukka.pricetrack.data.net.Expect
 import com.revanthmukka.pricetrack.data.net.HttpFetcher
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
+import com.revanthmukka.pricetrack.data.repo.RefundRequest
 import com.revanthmukka.pricetrack.data.repo.ReturnsRepository
 import com.revanthmukka.pricetrack.data.repo.StoreRepository
 import com.revanthmukka.pricetrack.data.repo.StoreSetup
@@ -26,6 +27,7 @@ import com.revanthmukka.pricetrack.domain.price.BestBuyApi
 import com.revanthmukka.pricetrack.domain.price.PriceExtractor
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseItemDraft
+import com.revanthmukka.pricetrack.domain.returns.RefundKind
 import com.revanthmukka.pricetrack.domain.returns.ReturnRequest
 import com.revanthmukka.pricetrack.domain.store.ClaimWindows
 import com.revanthmukka.pricetrack.domain.store.IdTypes
@@ -74,6 +76,8 @@ data class EditorDraft(
   val isReturn: Boolean = false,
   /** The return didn't match on its own: the user picks the returned items. */
   val pickingReturn: Boolean = false,
+  /** With [isReturn]: the refund is a price adjustment (item kept), not a return. */
+  val isPriceAdjustment: Boolean = false,
 )
 
 data class PurchaseEditorState(
@@ -246,11 +250,17 @@ class PurchaseEditorViewModel
           date = (order.purchaseDate ?: LocalDate.parse(d.date)).toString(),
           orderId = order.orderId.ifBlank { d.orderId },
           items = items.ifEmpty { d.items },
-          isReturn = order.isReturn,
+          isReturn = order.isReturn || order.isPriceAdjustment,
+          isPriceAdjustment = order.isPriceAdjustment,
         )
       }
+      if (order.isPriceAdjustment) {
+        setNote("A price adjustment refund. Save to move it to History.")
+        if (items.isEmpty()) edit { it.copy(items = listOf(EditItem(unitPriceCents = order.totalCents ?: 0))) }
+        return
+      }
       if (order.isReturn) {
-        setNote("This looks like a return or refund. Saving marks the matching purchases as returned, so they get no more suggestions.")
+        setNote("A return or refund. Save to mark it returned.")
         if (items.isEmpty()) edit { it.copy(items = listOf(EditItem())) }
         return
       }
@@ -357,7 +367,7 @@ class PurchaseEditorViewModel
       }
     }
 
-    fun setReturn(isReturn: Boolean) = edit { it.copy(isReturn = isReturn, pickingReturn = false) }
+    fun setReturn(isReturn: Boolean) = edit { it.copy(isReturn = isReturn, pickingReturn = false, isPriceAdjustment = isReturn && it.isPriceAdjustment) }
 
     private fun loadReturnCandidates() {
       val store = _state.value.draft.store ?: return
@@ -384,6 +394,33 @@ class PurchaseEditorViewModel
                 orderId = s.draft.orderId.trim(),
               )
             }
+          if (s.draft.isPriceAdjustment) {
+            val lines = s.draft.items.filter { it.name.isNotBlank() || it.productId.isNotBlank() }
+            val single = lines.size == 1
+            val refunds =
+              lines.map {
+                RefundRequest(
+                  store = store,
+                  date = s.date,
+                  itemNumber = it.productId.trim(),
+                  name = it.name.trim(),
+                  qty = it.qty.coerceAtLeast(1),
+                  amountCents = if (single && it.unitPriceCents == 0L) 0 else it.unitPriceCents * it.qty.coerceAtLeast(1),
+                  accountId = s.draft.accountId,
+                  orderId = s.draft.orderId.trim(),
+                  hint = RefundKind.PRICE_ADJUSTMENT,
+                )
+              }
+            val r = returns.applyRefunds(refunds, ReturnsRepository.SOURCE_EMAIL)
+            if (r.claimed > 0 && r.unmatchedUnits == 0) {
+              events.send(EditorEvent.Saved("Moved ${r.claimed} price adjustment${if (r.claimed == 1) "" else "s"} to History."))
+            } else {
+              edit { it.copy(pickingReturn = true) }
+              setNote("No matching purchase. Pick the item.")
+              loadReturnCandidates()
+            }
+            return@launch
+          }
           val result = returns.apply(requests, ReturnsRepository.SOURCE_EMAIL)
           if (result.unmatchedUnits == 0 && result.returnedUnits > 0) {
             events.send(EditorEvent.Saved("Marked ${result.returnedUnits} item${if (result.returnedUnits == 1) "" else "s"} as returned."))
@@ -414,6 +451,14 @@ class PurchaseEditorViewModel
     fun markPickedReturned(itemIds: Set<Long>) {
       if (itemIds.isEmpty()) return
       viewModelScope.launch {
+        val draft = _state.value.draft
+        if (draft.isPriceAdjustment) {
+          val total = draft.items.sumOf { it.unitPriceCents * it.qty.coerceAtLeast(1) }
+          val share = if (itemIds.isEmpty()) 0 else total / itemIds.size
+          itemIds.forEach { returns.markClaimed(it, share, ReturnsRepository.SOURCE_EMAIL) }
+          events.send(EditorEvent.Saved("Moved ${itemIds.size} to History."))
+          return@launch
+        }
         itemIds.forEach { returns.markReturned(it, source = ReturnsRepository.SOURCE_EMAIL) }
         events.send(EditorEvent.Saved("Marked ${itemIds.size} item${if (itemIds.size == 1) "" else "s"} as returned."))
       }

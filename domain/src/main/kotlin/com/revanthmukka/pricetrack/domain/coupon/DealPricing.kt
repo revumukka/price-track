@@ -18,6 +18,13 @@ sealed interface DealPrice {
     val offCents: Long,
   ) : DealPrice
 
+  /** The user typed the shelf price: "Final $Y" with "Shelf $Z (you entered), $X off". */
+  data class FromShelf(
+    val finalCents: Long,
+    val shelfCents: Long,
+    val offCents: Long,
+  ) : DealPrice
+
   /** Only the discount is known: "$X off". */
   data class OffOnly(
     val offCents: Long,
@@ -30,8 +37,9 @@ object DealPricing {
    * In order of precision:
    *  1. a fixed-price deal with its promo price: Final(promo, regular, regular - promo);
    *  2. a printed final price: Final(final, regular or final + discount, discount);
-   *  3. the unit price the user paid and the discount: FromPaid(paid - discount, paid, discount);
-   *  4. otherwise just the discount.
+   *  3. a shelf price the user typed in: FromShelf(shelf - discount, shelf, discount);
+   *  4. the unit price the user paid and the discount: FromPaid(paid - discount, paid, discount);
+   *  5. otherwise just the discount. Nothing is ever made up.
    */
   fun describe(
     promoType: PromoType,
@@ -40,6 +48,7 @@ object DealPricing {
     regularPriceCents: Long?,
     finalPriceCents: Long?,
     paidUnitCents: Long?,
+    shelfPriceCents: Long? = null,
   ): DealPrice {
     if (promoType == PromoType.FIXED_PRICE && promoPriceCents != null) {
       val off = regularPriceCents?.let { (it - promoPriceCents).coerceAtLeast(0) }
@@ -48,6 +57,9 @@ object DealPricing {
     if (finalPriceCents != null) {
       val regular = regularPriceCents ?: discountCents?.let { finalPriceCents + it }
       return DealPrice.Final(finalPriceCents, regular, discountCents)
+    }
+    if (shelfPriceCents != null && shelfPriceCents > 0 && discountCents != null) {
+      return DealPrice.FromShelf((shelfPriceCents - discountCents).coerceAtLeast(0), shelfPriceCents, discountCents)
     }
     if (paidUnitCents != null && discountCents != null) {
       return DealPrice.FromPaid((paidUnitCents - discountCents).coerceAtLeast(0), paidUnitCents, discountCents)
@@ -77,7 +89,12 @@ object CouponPrices {
 
   /** Group 1: "$" (or an OCR "S" read for it), 2: dollars, 3: cents. */
   private const val PRICE = """(?:(\$|S(?=\d))\s?)?(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{2}))?(?![\d,])"""
-  private val LABEL = Regex("""(?i)\bYOUR\s*COST\b""")
+
+  /** "YOUR COST" and its OCR variants: "YOURCOST", "YOUR C0ST", "Y0UR COST", "Your Cost". */
+  private val LABEL = Regex("""(?i)\bY[O0]UR\s*C[O0]ST\b""")
+
+  /** "$10.99 After $4 OFF": the price right before an "after $X off" note is the price after the discount. */
+  private val AFTER_OFF = Regex("""(?i)$PRICE[*+]?\s*(?:after|w/|with)\s*(?:\$|S(?=\d))?\s?\d{1,4}(?:\.\d{2})?\s*(?:off|instant\s*savings|savings)\b""")
   private val AFTER_LABEL = Regex("""^[\s*+:.\-]*$PRICE[*+]?""")
   private val BEFORE_LABEL = Regex("""(?<![\d.,/$])$PRICE[*+]?[\s*+:\-]*$""")
   private val OFF_AFTER = Regex("""(?i)^\s*[*+]?\s*off\b""")
@@ -102,7 +119,15 @@ object CouponPrices {
     return CardPrices(regular, finalCents)
   }
 
-  private fun finalPrice(text: String): Long? {
+  private fun finalPrice(text: String): Long? = labeledFinal(text) ?: afterOff(text)
+
+  private fun afterOff(text: String): Long? =
+    AFTER_OFF.findAll(text).firstNotNullOfOrNull { m -> cents(m, requireDollarOrCents = true) }
+
+  /** True when the text has a YOUR COST label at all (used to decide whether to look past a card's edges). */
+  fun hasFinalLabel(text: String): Boolean = LABEL.containsMatchIn(text) || AFTER_OFF.containsMatchIn(text)
+
+  private fun labeledFinal(text: String): Long? {
     for (label in LABEL.findAll(text)) {
       val after = text.substring(label.range.last + 1)
       val a = AFTER_LABEL.find(after)

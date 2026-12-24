@@ -17,7 +17,6 @@ import com.revanthmukka.pricetrack.domain.account.StoredReceiptOwner
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseKeys
 import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
-import com.revanthmukka.pricetrack.domain.returns.ReturnRequest
 import com.revanthmukka.pricetrack.domain.store.IdTypes
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.domain.store.Stores
@@ -41,6 +40,10 @@ data class ImportSummary(
   val reassigned: Int = 0,
   /** Units marked returned from refund receipts or returned lines. */
   val returned: Int = 0,
+  /** Price adjustments found in refund receipts that were already claimed (moved to History). */
+  val claimed: Int = 0,
+  /** Refunds the user needs to classify. */
+  val review: Int = 0,
 ) {
   val message: String
     get() =
@@ -52,6 +55,8 @@ data class ImportSummary(
         if (reassigned > 0) append(" ($reassigned moved to this member by membership card)")
         if (returned > 0) append(", $returned returned item${if (returned == 1) "" else "s"} marked")
         append('.')
+        if (claimed > 0) append(" Found $claimed price adjustment${if (claimed == 1) "" else "s"} you already claimed, moved to History.")
+        if (review > 0) append(" $review refund${if (review == 1) "" else "s"} to review.")
       }
 }
 
@@ -72,6 +77,8 @@ class ReceiptRepository
     fun observeReceipt(id: Long): Flow<ReceiptWithItems?> = dao.observeWithItems(id)
 
     fun observeCount(): Flow<Int> = dao.observeCount()
+
+    suspend fun item(id: Long) = dao.item(id)
 
     /** Parses Costco GraphQL / exported JSON and imports it with de-duplication. */
     suspend fun importJson(
@@ -100,7 +107,7 @@ class ReceiptRepository
       var items = 0
       // Returned lines are applied after every receipt in the file is saved, so a refund listed
       // before its original purchase still finds it.
-      val pendingReturns = mutableListOf<Pair<String, List<ReturnRequest>>>()
+      val pendingReturns = mutableListOf<Pair<String, List<RefundRequest>>>()
       db.withTransaction {
         val accounts = db.accountDao().all().associate { it.id to AccountIdentity(it.id, it.membershipNumber) }
         val incoming = accounts[accountId] ?: AccountIdentity(accountId, "")
@@ -118,7 +125,16 @@ class ReceiptRepository
                 pendingReturns +=
                   "costco:${receipt.barcode.ifBlank { receipt.dedupKey }}" to
                   receipt.returns.map { r ->
-                    ReturnRequest(StoreIds.COSTCO, receipt.purchaseDate, r.itemNumber, r.description, r.qty, decision.accountId)
+                    RefundRequest(
+                      store = StoreIds.COSTCO,
+                      date = receipt.purchaseDate,
+                      itemNumber = r.itemNumber,
+                      name = r.description,
+                      qty = r.qty,
+                      amountCents = r.amountCents,
+                      accountId = decision.accountId,
+                      hint = r.hint,
+                    )
                   }
               }
             }
@@ -132,10 +148,17 @@ class ReceiptRepository
         }
       }
       var returned = 0
-      for ((origin, requests) in pendingReturns) returned += returns.apply(requests, origin, recompute = false).returnedUnits
-      if (imported > 0) matching.recompute()
+      var claimed = 0
+      var review = 0
+      for ((origin, requests) in pendingReturns) {
+        val r = returns.applyRefunds(requests, origin, recompute = false)
+        returned += r.returnedUnits
+        claimed += r.claimed
+        review += r.review
+      }
+      if (imported > 0 || claimed > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
-      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned, returned)
+      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned, returned, claimed, review)
     }
 
     private suspend fun insert(

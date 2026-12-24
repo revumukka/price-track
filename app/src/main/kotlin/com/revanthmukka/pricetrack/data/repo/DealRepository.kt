@@ -64,7 +64,14 @@ class DealRepository
       matching.recompute()
     }
 
-    suspend fun scannedPages(postUrl: String): Set<String> = dao.scannedPages(postUrl).toSet()
+    /** Pages already read by the current coupon parser; older pages are read again once. */
+    suspend fun scannedPages(postUrl: String): Set<String> = dao.scannedPages(postUrl, CouponPageVersions.CURRENT).toSet()
+
+    /** The shelf price the user typed for a deal (null clears it). */
+    suspend fun setShelfPrice(
+      dealId: Long,
+      cents: Long?,
+    ) = dao.setShelfPrice(dealId, cents)
 
     suspend fun knownPageRanges(postUrl: String): List<DateRange> =
       dao.pageRanges(postUrl).mapNotNull { r ->
@@ -169,3 +176,13 @@ class DealRepository
       return digest.joinToString("") { "%02x".format(it) }.take(32)
     }
   }
+
+/**
+ * Version of the coupon page reading (OCR cards, dates, prices). Raise it when parsing improves:
+ * pages read by an older version are downloaded and read once more, and their deals are updated in
+ * place (same ids, so suggestions stay linked).
+ */
+object CouponPageVersions {
+  /** 2 = 2.3.1: YOUR COST / final prices (pages cached before 2.2.0 had none). */
+  const val CURRENT = 2
+}

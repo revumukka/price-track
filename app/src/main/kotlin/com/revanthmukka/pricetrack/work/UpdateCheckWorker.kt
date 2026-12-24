@@ -22,7 +22,7 @@ class UpdateCheckWorker
   ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
       val outcome = runCatching { updates.check() }.getOrNull()
-      if (outcome is CheckOutcome.Available && updates.state.value.available && updates.claimNotification(outcome.release)) {
+      if (outcome is CheckOutcome.Available && updates.offers(outcome.release) && updates.claimNotification(outcome.release)) {
         runCatching { notifier.notifyUpdate(outcome.release.version.toString()) }
       }
       return Result.success()

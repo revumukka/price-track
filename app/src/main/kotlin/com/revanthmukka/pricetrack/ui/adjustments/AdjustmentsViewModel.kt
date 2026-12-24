@@ -174,6 +174,22 @@ class AdjustmentsViewModel
       }
     }
 
+    /** The user says what a flagged refund was. */
+    fun resolveRefund(
+      row: AdjustmentRow,
+      asReturn: Boolean,
+    ) {
+      viewModelScope.launch {
+        if (asReturn) {
+          returns.reviewAsReturn(row.receiptItemId)
+          events.send(AdjustmentsEvent.Returned(row.receiptItemId))
+        } else {
+          returns.markClaimed(row.receiptItemId, row.reviewRefundCents ?: row.totalSavingsCents)
+          events.send(AdjustmentsEvent.Resolved(row.id, "Moved to History"))
+        }
+      }
+    }
+
     fun undoReturn(itemId: Long) {
       viewModelScope.launch { returns.undoReturn(itemId) }
     }

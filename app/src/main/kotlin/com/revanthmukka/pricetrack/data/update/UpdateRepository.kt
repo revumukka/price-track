@@ -195,6 +195,10 @@ class UpdateRepository
         }
       }
 
+    /** Offered right now (newer and not skipped), computed from the store so it never lags a check. */
+    fun offers(release: AvailableRelease): Boolean =
+      UpdatePolicy.shouldOffer(release, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), store.current().skippedVersion)
+
     /** True once per version: the background check notifies a new version only one time. */
     fun claimNotification(release: AvailableRelease): Boolean {
       val v = release.version.toString()
@@ -235,7 +239,10 @@ class UpdateRepository
       job =
         scope.launch {
           try {
-            val file = downloadAndVerify(release)
+            // A file verified earlier for this release (for example after Android's own check stopped
+            // the install) is installed again without downloading; it is re-verified first.
+            val reusable = verifiedFile?.takeIf { it.exists() && it.name == safeName(release) }
+            val file = reusable ?: downloadAndVerify(release)
             verifiedFile = file
             installVerified()
           } catch (e: CancellationException) {
@@ -290,6 +297,7 @@ class UpdateRepository
           clearDownloads()
           phase.value = UpdatePhase.Idle
         }
+        // The verified file is kept so "Update now" can try the install again.
         is InstallOutcome.Failure -> phase.value = UpdatePhase.Failed(outcome.message)
       }
     }
@@ -306,7 +314,7 @@ class UpdateRepository
 
     private suspend fun downloadAndVerify(release: AvailableRelease): File {
       val dir = updatesDir.apply { mkdirs() }
-      val name = release.apk.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+      val name = safeName(release)
       val part = File(dir, "$name.part")
       val target = File(dir, name)
       phase.value = UpdatePhase.Downloading(0, release.apk.sizeBytes)
@@ -355,6 +363,8 @@ class UpdateRepository
       }
       return target
     }
+
+    private fun safeName(release: AvailableRelease) = release.apk.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     private fun fetchChecksum(
       url: String,

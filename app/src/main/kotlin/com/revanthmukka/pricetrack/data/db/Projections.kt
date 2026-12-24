@@ -46,6 +46,10 @@ data class AdjustmentRow(
   val store: String = "costco",
   val productUrl: String = "",
   val idType: String = "costco_item",
+  /** "detected" when the claim was found in a refund receipt or email; "returned" for returns. */
+  val resolvedReason: String = "",
+  /** A refund for this item that needs the user to say Return or Price adjustment. */
+  val reviewRefundCents: Long? = null,
 )
 
 data class ReceiptSummary(
@@ -138,6 +142,8 @@ data class ReturnCandidateRow(
   val returnedQty: Int,
   val purchaseDate: LocalDate,
   val orderId: String,
+  val netUnitCents: Long = 0,
+  val claimedAt: java.time.Instant? = null,
 )
 
 data class PaidRow(

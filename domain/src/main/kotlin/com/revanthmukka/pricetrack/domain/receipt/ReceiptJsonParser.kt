@@ -6,6 +6,8 @@ import com.revanthmukka.pricetrack.domain.ParsedReceiptItem
 import com.revanthmukka.pricetrack.domain.ParsedReturnLine
 import com.revanthmukka.pricetrack.domain.ReceiptParseResult
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
+import com.revanthmukka.pricetrack.domain.returns.RefundClassifier
+import com.revanthmukka.pricetrack.domain.returns.RefundKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -166,8 +168,14 @@ object ReceiptJsonParser {
     }
 
     for ((ref, total) in pendingModifiers) {
-      val target = items.lastOrNull { it.itemNumber == ref } ?: continue
-      target.instantSavings += Money.divide(total, target.qty)
+      val target = items.lastOrNull { it.itemNumber == ref }
+      if (target != null) {
+        target.instantSavings += Money.divide(total, target.qty)
+      } else if (returns.none { it.itemNumber == ref }) {
+        // A "/ITEM" credit with no item on this receipt is money back on an earlier purchase: the
+        // shape of a price adjustment at the membership counter.
+        returns += MutableReturn(ref, "PRICE ADJ /$ref", 1, total, RefundKind.PRICE_ADJUSTMENT)
+      }
     }
     for ((ref, total) in reversedModifiers) {
       val target = returns.lastOrNull { it.itemNumber == ref } ?: continue
@@ -179,7 +187,7 @@ object ReceiptJsonParser {
     val total = data.dec("total") ?: data.dec("totalAmount")
     val parsedItems =
       items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.instantSavings) }
-    val parsedReturns = returns.map { ParsedReturnLine(it.itemNumber, it.description, it.qty, it.amountCents) }
+    val parsedReturns = returns.map { ParsedReturnLine(it.itemNumber, it.description, it.qty, it.amountCents, it.hint ?: RefundClassifier.hintFrom(it.description)) }
     if (parsedItems.isEmpty() && parsedReturns.isEmpty()) warnings += "No valid items found in JSON payload."
     val totalCents = total?.let(Money::toCents)
     val typeSaysRefund = typeKeys.any { refundTypeRegex.containsMatchIn(data.str(it)) }
@@ -237,6 +245,7 @@ object ReceiptJsonParser {
     val description: String,
     val qty: Int,
     var amountCents: Long,
+    val hint: RefundKind? = null,
   )
 
   private fun JsonElement?.isPresent(): Boolean = this != null && this !is JsonNull

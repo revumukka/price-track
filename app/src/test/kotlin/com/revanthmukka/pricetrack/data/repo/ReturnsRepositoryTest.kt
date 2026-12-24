@@ -128,6 +128,70 @@ class ReturnsRepositoryTest {
       assertEquals(1500L, openSavings()["7654321"])
     }
 
+  private fun refundLine(
+    barcode: String,
+    item: String,
+    desc: String,
+    units: Int,
+    amount: String,
+  ) = """
+    [{"warehouseName": "SAMPLE TOWN", "warehouseNumber": "1001", "documentType": "Refund",
+      "transactionDate": "2026-12-16", "transactionBarcode": "$barcode", "total": -$amount,
+      "itemArray": [{"itemNumber": "$item", "itemDescription01": "$desc", "unit": -$units, "amount": -$amount}]}]
+    """.trimIndent()
+
+  @Test
+  fun `a claimed price adjustment moves to history and is not a return`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      // $10.00 back on the air fryer, which had an open $10 suggestion: claimed at the counter.
+      val summary = receipts.importJson(refundLine("21000100000002612160101", "1234567", "SAMPLE AIR FRYER", 1, "10.00"), "test")
+      assertEquals(1, summary.claimed)
+      assertEquals(0, summary.returned)
+      val fryer = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "1234567" && it.qty == 1 }
+      assertEquals(0, fryer.returnedQty)
+      assertEquals(1000L, fryer.claimedCents)
+      assertTrue(fryer.claimSource.startsWith("detected:"))
+      assertEquals(setOf("7654321"), openSavings().keys)
+      val history = db.adjustmentDao().observeHistory().first().single { it.receiptItemId == fryer.id }
+      assertEquals(AdjustmentStatus.ADJUSTED, history.status)
+      assertEquals(1000L, history.actualRefundCents)
+      assertEquals("detected", history.resolvedReason)
+      // A deal sync later never suggests it again.
+      matching.recompute()
+      assertEquals(setOf("7654321"), openSavings().keys)
+    }
+
+  @Test
+  fun `a price adjustment line by its words, and a full refund is still a return`() =
+    runTest {
+      receipts.importJson(purchase, "test")
+      val pa = receipts.importJson(refundLine("21000100000002612160102", "7654321", "PRICE ADJ SAMPLE TOWELS", 4, "20.00"), "test")
+      assertEquals(1, pa.claimed)
+      val ret = receipts.importJson(refundLine("21000100000002612160103", "1234567", "SAMPLE AIR FRYER", 1, "89.99"), "test")
+      assertEquals(1, ret.returned)
+      assertEquals(0, ret.claimed)
+      assertTrue(openSavings().isEmpty())
+    }
+
+  @Test
+  fun `an unclear partial refund asks the user`() =
+    runTest {
+      // No open suggestion for this item (no deal), and $3 back on a $12.99 towel: unclear.
+      db.dealDao().all().filter { it.itemNumber == "7654321" }.forEach { db.dealDao().delete(it.id) }
+      receipts.importJson(purchase, "test")
+      val r = receipts.importJson(refundLine("21000100000002612160104", "7654321", "SAMPLE TOWELS", 1, "3.00"), "test")
+      assertEquals(1, r.review)
+      val towels = db.receiptDao().allWithItems().flatMap { it.items }.single { it.itemNumber == "7654321" }
+      assertEquals(300L, towels.reviewRefundCents)
+      assertEquals(0, towels.returnedQty)
+      // The user says it was a return.
+      returns.reviewAsReturn(towels.id)
+      val after = db.receiptDao().item(towels.id)!!
+      assertEquals(1, after.returnedQty)
+      assertEquals(null, after.reviewRefundCents)
+    }
+
   @Test
   fun `manual return and undo`() =
     runTest {

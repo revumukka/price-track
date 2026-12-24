@@ -331,7 +331,16 @@ fun SettingsScreen(
           onChange = updateViewModel::setWifiOnly,
         )
         Spacer(Modifier.height(Spacing.sm))
-        Text(stringResource(R.string.about_privacy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var privacyMore by rememberSaveable { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(stringResource(R.string.about_privacy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+          androidx.compose.material3.TextButton(onClick = { privacyMore = !privacyMore }) {
+            Text(stringResource(if (privacyMore) R.string.show_less else R.string.learn_more))
+          }
+        }
+        if (privacyMore) {
+          Text(stringResource(R.string.privacy_details), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(Spacing.sm))
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(Spacing.xxl))

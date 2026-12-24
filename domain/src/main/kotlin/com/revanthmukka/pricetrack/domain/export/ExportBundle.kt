@@ -14,7 +14,8 @@ data class ExportBundle(
   val format: String = FORMAT,
   val version: Int = VERSION,
   /**
-   * Backward-compatible additions within [version]: 0 = 2.0/2.1, 1 = 2.2 (returned items). Readers
+   * Backward-compatible additions within [version]: 0 = 2.0/2.1, 1 = 2.2 (returned items),
+   * 2 = 2.3.1 (claimed price adjustments on items, shelf prices on manual deals). Readers
    * accept any minor; older readers ignore the new optional fields.
    */
   val formatMinor: Int = 0,
@@ -30,7 +31,7 @@ data class ExportBundle(
   companion object {
     const val FORMAT = "price-track-export"
     const val VERSION = 1
-    const val FORMAT_MINOR = 1
+    const val FORMAT_MINOR = 2
   }
 }
 
@@ -80,6 +81,11 @@ data class ExportItem(
   val returnedAt: String? = null,
   /** Where the return came from: manual, email, or costco:<receipt barcode> (format minor 1). */
   val returnSource: String = "",
+  /** ISO-8601 instant when a price adjustment for this item was claimed (format minor 2). */
+  val claimedAt: String? = null,
+  val claimedCents: Long? = null,
+  /** detected:costco:<barcode>, detected:email or manual (format minor 2). */
+  val claimSource: String = "",
 )
 
 @Serializable

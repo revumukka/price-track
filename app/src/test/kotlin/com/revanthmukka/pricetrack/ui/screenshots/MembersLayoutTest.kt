@@ -216,6 +216,8 @@ class MembersLayoutTest {
     compose.onNodeWithText("Receipt barcode").assertIsDisplayed()
     compose.onNodeWithText("Final $299.99").assertIsDisplayed()
     compose.onNodeWithText("Final about $19.99").assertIsDisplayed()
+    // No book price and never bought: "$3.00 off" with a way to add the shelf price.
+    compose.onNodeWithText("Add price").assertIsDisplayed()
     compose.onRoot().captureRoboImage("../docs/screenshots/pricetrack-deals-final-prices.png")
   }
 }

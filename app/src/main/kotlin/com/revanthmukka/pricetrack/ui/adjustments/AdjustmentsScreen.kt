@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -154,6 +155,7 @@ fun AdjustmentsScreen(
   val clipboard = LocalClipboard.current
   val uriHandler = LocalUriHandler.current
   var adjusting by rememberSaveable { mutableStateOf<Long?>(null) }
+  var reviewing by rememberSaveable { mutableStateOf<Long?>(null) }
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val undoLabel = stringResource(R.string.action_undo)
   val returnedMessage = stringResource(R.string.marked_returned)
@@ -236,6 +238,7 @@ fun AdjustmentsScreen(
             viewModel.markReturned(it)
           },
           onAddMembers = onAddMembers,
+          onReviewRefund = { reviewing = it.id },
         )
       }
     }
@@ -244,6 +247,16 @@ fun AdjustmentsScreen(
     state.stores[store]?.let { policy -> HowToClaimSheet(policy, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onDismiss = { howToClaim = null }) }
   }
 
+  state.rows.firstOrNull { it.id == reviewing }?.let { row ->
+    RefundReviewDialog(
+      row = row,
+      onDismiss = { reviewing = null },
+      onPick = { asReturn ->
+        reviewing = null
+        viewModel.resolveRefund(row, asReturn)
+      },
+    )
+  }
   val target = state.rows.firstOrNull { it.id == adjusting }
   if (target != null) {
     MarkAdjustedDialog(
@@ -277,8 +290,9 @@ internal fun AdjustmentsBody(
   onAddPurchase: () -> Unit = {},
   onMarkReturned: (AdjustmentRow) -> Unit = {},
   onAddMembers: () -> Unit = {},
+  onReviewRefund: (AdjustmentRow) -> Unit = {},
 ) {
-  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase, onMarkReturned, onAddMembers)
+  val extra = GridExtras(onStoreFilter, onOpenCheckQueue, onHowToClaim, onAddPurchase, onMarkReturned, onAddMembers, onReviewRefund)
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     tabletop ->
@@ -354,6 +368,15 @@ internal fun AdjustmentGrid(
         }
       }
     } else {
+      if (state.rows.any { it.store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO }) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "claim-tip") {
+          Text(
+            stringResource(R.string.claim_tip),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
       items(state.rows, key = { it.id }) { row ->
         AdjustmentCard(
           row = row,
@@ -369,6 +392,7 @@ internal fun AdjustmentGrid(
           showStore = state.storesPresent.size > 1 || row.store != com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO,
           onHowToClaim = { extra.onHowToClaim(row.store) },
           onMarkReturned = { extra.onMarkReturned(row) },
+          onReviewRefund = { extra.onReviewRefund(row) },
         )
       }
     }
@@ -459,6 +483,7 @@ fun AdjustmentCard(
   showStore: Boolean = false,
   onHowToClaim: () -> Unit = {},
   onMarkReturned: () -> Unit = {},
+  onReviewRefund: () -> Unit = {},
 ) {
   val rebuy = policy?.kind == AdjustmentKind.RETURN_AND_REBUY
   val daysLeft = row.daysLeft(today)
@@ -663,6 +688,13 @@ fun AdjustmentCard(
         row.quantityLimit?.let {
           Pill(stringResource(R.string.limit_n, it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         }
+        if (row.reviewRefundCents != null) {
+          AssistChip(
+            onClick = onReviewRefund,
+            label = { Text(stringResource(R.string.refund_review), maxLines = 1) },
+            leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(18.dp)) },
+          )
+        }
         if (row.matchType.needsVerification) {
           Pill(
             stringResource(R.string.auto_matched_verify),
@@ -752,7 +784,24 @@ data class GridExtras(
   val onAddPurchase: () -> Unit = {},
   val onMarkReturned: (AdjustmentRow) -> Unit = {},
   val onAddMembers: () -> Unit = {},
+  val onReviewRefund: (AdjustmentRow) -> Unit = {},
 )
+
+/** "What was this refund?": a refund for the item that couldn't be classified on its own. */
+@Composable
+private fun RefundReviewDialog(
+  row: AdjustmentRow,
+  onDismiss: () -> Unit,
+  onPick: (asReturn: Boolean) -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.refund_review_title)) },
+    text = { Text(stringResource(R.string.refund_review_body, Money.format(row.reviewRefundCents ?: 0), row.description)) },
+    confirmButton = { TextButton(onClick = { onPick(false) }) { Text(stringResource(R.string.refund_is_adjustment)) } },
+    dismissButton = { TextButton(onClick = { onPick(true) }) { Text(stringResource(R.string.refund_is_return)) } },
+  )
+}
 
 /** "Add the people who shop": shown while only the untouched default member exists. */
 @Composable

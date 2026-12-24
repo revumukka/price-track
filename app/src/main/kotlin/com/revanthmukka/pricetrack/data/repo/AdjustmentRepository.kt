@@ -66,12 +66,20 @@ class AdjustmentRepository
         val row = dao.get(id) ?: return@withTransaction
         dao.resolve(id, status, refundCents, now)
         dao.supersedeSiblings(row.receiptItemId, id, now)
+        // A claimed adjustment is recorded on the item too, so it is never suggested again.
+        if (status == AdjustmentStatus.ADJUSTED) {
+          db.receiptDao().setClaimed(row.receiptItemId, now, refundCents, ReturnsRepository.SOURCE_MANUAL)
+        }
       }
     }
 
     /** Restores the suggestion and every sibling it superseded, then refreshes statuses. */
     suspend fun reopen(id: Long) {
-      dao.reopen(id, Instant.now(clock))
+      db.withTransaction {
+        // The item's claim goes too, so it can be suggested again.
+        dao.get(id)?.let { db.receiptDao().setClaimed(it.receiptItemId, null, null, "") }
+        dao.reopen(id, Instant.now(clock))
+      }
       matching.recompute()
     }
 

@@ -38,10 +38,10 @@
         <item quantity="other">%d upcoming</item>
     </plurals>
     <string name="empty_no_receipts_title">Bring in your receipts</string>
-    <string name="empty_no_receipts_body">Share an order email or a product link to Price Track, scan a barcode, add a purchase by hand, or sync your Costco receipts. Price Track then counts down each store\'s price adjustment window and tells you when the price drops.</string>
+    <string name="empty_no_receipts_body">Share an order email, scan a barcode, or sync Costco.</string>
     <string name="action_sync_costco">Sync from Costco</string>
     <string name="empty_no_matches_title">No price drops yet</string>
-    <string name="empty_no_matches_body">New coupon books and weekly deals are checked automatically. When an item you bought drops in price, it shows up here.</string>
+    <string name="empty_no_matches_body">Price drops on things you bought show up here.</string>
     <string name="action_browse_deals">Browse deals</string>
     <string name="last_deal_sync">Last deal sync: %1$s</string>
     <string name="action_details">Details</string>
@@ -62,10 +62,10 @@
     <string name="limit_n">Limit %1$d</string>
     <string name="auto_matched_verify">Auto-matched by name · verify</string>
     <string name="action_view_coupon">View coupon</string>
-    <string name="action_mark_adjusted">Mark adjusted</string>
+    <string name="action_mark_adjusted">Already claimed?</string>
     <string name="action_dismiss">Dismiss</string>
-    <string name="dialog_adjusted_title">Mark as adjusted</string>
-    <string name="dialog_adjusted_body">How much did the membership counter refund for %1$s?</string>
+    <string name="dialog_adjusted_title">Already claimed</string>
+    <string name="dialog_adjusted_body">How much did you get back for %1$s?</string>
     <string name="field_refund">Refund amount</string>
 
     <!-- Receipts -->
@@ -78,9 +78,9 @@
     <string name="field_instant_savings_help">Discount already taken at the register (optional)</string>
     <string name="select_receipt_title">Pick a receipt</string>
     <string name="select_receipt_body">Choose a receipt to see its items.</string>
-    <string name="action_import_json">Import a file (Costco receipts JSON, Amazon order history CSV or a Price Track export)</string>
+    <string name="action_import_json">Import a file</string>
     <string name="empty_receipts_title">No receipts yet</string>
-    <string name="empty_receipts_body">Share an order confirmation email, PDF or screenshot to Price Track, add a purchase, or tap Sync from Costco.</string>
+    <string name="empty_receipts_body">Share an order email, or add a purchase.</string>
     <plurals name="n_items">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
@@ -107,7 +107,7 @@
     <string name="search_deals">Search by name or item #</string>
     <string name="show_expired">Show expired</string>
     <string name="empty_deals_title">No deals yet</string>
-    <string name="empty_deals_body">Deals come from the Costco coupon book and weekly coupons (read on your phone) and from price checks of the things you bought.</string>
+    <string name="empty_deals_body">Coupon books and price checks show up here.</string>
     <string name="empty_deals_filtered_title">Nothing matches</string>
     <string name="empty_deals_filtered_body">Try a different search or filter.</string>
     <string name="dialog_delete_deal_title">Delete this deal?</string>
@@ -130,7 +130,7 @@
     <!-- History -->
     <string name="lifetime_saved">Lifetime saved</string>
     <string name="empty_history_title">Nothing here yet</string>
-    <string name="empty_history_body">Adjustments you claim or dismiss show up here, and you can reopen any of them.</string>
+    <string name="empty_history_body">Claimed and dismissed items show up here.</string>
     <string name="status_adjusted">Adjusted</string>
     <string name="status_dismissed">Dismissed</string>
     <string name="refunded_amount">Refunded %1$s</string>
@@ -140,34 +140,34 @@
     <!-- Settings -->
     <string name="settings_matching">Matching</string>
     <string name="setting_min_savings">Minimum savings ($)</string>
-    <string name="setting_min_savings_help">Hide suggestions below this amount.</string>
+    <string name="setting_min_savings_help">Hide smaller suggestions.</string>
     <string name="setting_expiring">Expiring soon (days)</string>
-    <string name="setting_expiring_help">Highlight items with this many days or fewer left.</string>
+    <string name="setting_expiring_help">Highlight items with this many days left.</string>
     <string name="setting_lookback">Receipt history to import (months)</string>
-    <string name="setting_lookback_help">How far back Sync from Costco looks.</string>
+    <string name="setting_lookback_help">How far back Costco sync looks.</string>
     <string name="settings_sync">Sync and notifications</string>
     <string name="setting_background_sync">Background deal sync</string>
-    <string name="setting_background_sync_help">Checks coupon books and the prices of items still in their window, then re-matches your purchases.</string>
+    <string name="setting_background_sync_help">Checks deals and prices a few times a day.</string>
     <string name="setting_interval">Check every</string>
     <string name="every_hours">%1$d h</string>
     <string name="setting_notifications">Notifications</string>
-    <string name="setting_notifications_help">New adjustments and items about to expire.</string>
+    <string name="setting_notifications_help">New savings and closing windows.</string>
     <string name="settings_appearance">Appearance</string>
     <string name="setting_dynamic_color">Use wallpaper colors</string>
-    <string name="setting_dynamic_color_help">Material You dynamic color instead of the Price Track palette (Android 12+).</string>
-    <string name="costco_session_help">Your Costco password is never stored. You sign in on costco.com inside the app, and the sign-in stays on this phone.</string>
+    <string name="setting_dynamic_color_help">Match your wallpaper (Android 12+).</string>
+    <string name="costco_session_help">Your Costco password is never stored.</string>
     <string name="action_sign_out_costco">Sign out of Costco</string>
     <string name="about_version">Price Track %1$s (%2$d)</string>
-    <string name="about_privacy">Everything you save stays on this phone. Coupon books are read on the device, and prices are checked with one polite request per item, or by you on the store\'s own page.</string>
-    <string name="disclaimer">Not affiliated with any retailer. Store names are used only to show where you shopped.</string>
+    <string name="about_privacy">Everything stays on this phone.</string>
+    <string name="disclaimer">Not affiliated with any retailer.</string>
 
     <!-- Onboarding -->
     <string name="action_enable_notifications">Turn on notifications</string>
     <string name="page_of">Page %1$d of %2$d</string>
     <string name="onb1_title">Get money back on price drops</string>
-    <string name="onb1_body">Many stores refund the difference when something you bought drops in price within their window (Costco 30 days, Best Buy 15, Target 14, Home Depot 30). Price Track counts down each window and spots the drops for you.</string>
+    <string name="onb1_body">Stores refund price drops within a window. Price Track watches for you.</string>
     <string name="onb2_title">Bring in your purchases</string>
-    <string name="onb2_body">Share an order email, PDF, screenshot or product link to Price Track, scan a barcode, or sign in to costco.com inside the app to import warehouse receipts. Everything stays on your phone.</string>
+    <string name="onb2_body">Share order emails, scan barcodes, or sync Costco. Data stays on your phone.</string>
     <string name="onb3_title">Never miss a refund</string>
     <string name="onb3_body">Get a heads-up when a new adjustment appears or one is about to expire.</string>
 
@@ -208,7 +208,7 @@
 
     <!-- Coupon sheet -->
     <string name="coupon_text_label">Coupon text</string>
-    <string name="coupon_text_help">Read from the coupon scan on your phone. Check the image if something looks off.</string>
+    <string name="coupon_text_help">Read on your phone. Check the image if it looks off.</string>
     <string name="action_open_scan">Open coupon image</string>
 
     <!-- Keyboard shortcuts helper -->
@@ -242,7 +242,7 @@
     <string name="account_color_n">Use color %1$d</string>
     <string name="sync_account_n_of">Member %1$d of %2$d: %3$s</string>
     <string name="sync_account">Member: %1$s</string>
-    <string name="sync_shared_session_note">This phone can\'t keep separate Costco sign-ins, so you\'ll need to sign in again when switching members.</string>
+    <string name="sync_shared_session_note">Switching members needs a new Costco sign-in on this phone.</string>
     <string name="sync_shared_session_reset">Switched members, so the previous Costco sign-in was cleared. Sign in as this member.</string>
     <string name="sync_next_account">Next: %1$s…</string>
     <string name="action_skip_account">Skip this member</string>
@@ -253,7 +253,7 @@
     <string name="notif_receipts_title_account">Sync %1$s\'s Costco receipts</string>
     <string name="bought_with">Bought with</string>
     <string name="also_seen_in">Also seen under %1$s</string>
-    <string name="accounts_help">Add a member if someone in your household has their own card or Costco login.</string>
+    <string name="accounts_help">Add a member if someone has their own card.</string>
     <string name="action_add_account">Add another member</string>
     <string name="action_edit">Edit</string>
     <string name="action_move_up">Move up</string>
@@ -278,12 +278,12 @@
         <item quantity="other">Goes through all %1$d members, one after another</item>
     </plurals>
     <string name="settings_data">Your data</string>
-    <string name="export_help">Back up everything to a file, or bring in data from another phone or from Costco Price Watch (Settings, Export data for Price Track). Files stay wherever you save them.</string>
+    <string name="export_help">Back up, or move data from another phone.</string>
     <plurals name="notif_tap_check_title">
         <item quantity="one">%1$d price to check</item>
         <item quantity="other">%1$d prices to check</item>
     </plurals>
-    <string name="notif_tap_check_body">A store didn\'t allow automatic price checks. Tap to open the product pages and check them yourself.</string>
+    <string name="notif_tap_check_body">A store blocked automatic checks. Tap to check yourself.</string>
     <plurals name="notif_deadline_title">
         <item quantity="one">Claim window closing for %1$d item</item>
         <item quantity="other">Claim windows closing for %1$d items</item>
@@ -316,17 +316,17 @@
     </plurals>
     <string name="editor_current_price">Price on the store page today: %1$s</string>
     <string name="check_queue_title">Check prices</string>
-    <string name="check_queue_help">These stores didn\'t allow an automatic check. Open each page and Price Track reads the price you see. It never gets around a store\'s checks.</string>
+    <string name="check_queue_help">These stores blocked automatic checks. Open a page to read its price.</string>
     <string name="check_queue_empty_title">Nothing to check</string>
     <string name="check_queue_empty_body">Prices that a store wouldn\'t let Price Track check automatically show up here.</string>
     <string name="check_title">Check the price</string>
     <string name="check_paid">You paid %1$s</string>
     <string name="check_found">On this page: %1$s</string>
     <string name="check_save_price">Save this price</string>
-    <string name="check_not_found">Looking for the price on this page. If it doesn\'t show up, type the price you see.</string>
+    <string name="check_not_found">Looking for the price. If it doesn\'t show, type it.</string>
     <string name="check_type_price">Price you see</string>
     <string name="check_no_link_title">No product page for this item</string>
-    <string name="check_no_link_body">Share the product link from the store\'s app to Price Track to check its price here.</string>
+    <string name="check_no_link_body">Share the product link to Price Track to check it.</string>
     <string name="share_target_label">Add to Price Track</string>
     <string name="filter_all_stores">All stores</string>
     <string name="action_add_purchase">Add a purchase</string>
@@ -356,7 +356,7 @@
     <string name="last_checked_price">Last checked price %1$s</string>
     <string name="cd_check_price">Check the price of %1$s</string>
     <string name="settings_stores">Stores</string>
-    <string name="stores_help">Each store has its own rules. Change a window if your membership or store allows more time.</string>
+    <string name="stores_help">Change a window if your store allows more time.</string>
     <plurals name="store_window_days">
         <item quantity="one">Price adjustments for %1$d day</item>
         <item quantity="other">Price adjustments for %1$d days</item>
@@ -375,15 +375,15 @@
     </plurals>
     <string name="settings_prices">Price checks</string>
     <string name="setting_price_checks">Check prices automatically</string>
-    <string name="setting_price_checks_help">One polite request per item now and then. If a store doesn\'t allow it, you get a "tap to check" notice instead.</string>
+    <string name="setting_price_checks_help">One polite check per item now and then.</string>
     <string name="bestbuy_key">Best Buy API key (optional)</string>
-    <string name="bestbuy_key_help">With your own free key, Best Buy prices come from Best Buy\'s official Products API. Data provided by Best Buy. The key stays on this phone.</string>
+    <string name="bestbuy_key_help">Optional. Uses Best Buy\'s official price data.</string>
     <string name="bestbuy_key_howto">How to get a key (developer.bestbuy.com)</string>
     <string name="action_export_data">Export data</string>
     <string name="action_import_data">Import data</string>
     <string name="action_add_instant_savings">Add Sam\'s Club Instant Savings</string>
     <string name="book_title">Sam\'s Club Instant Savings</string>
-    <string name="book_help">The official book can\'t be read automatically. Open it, take screenshots of the pages (or copy the list), then add them here. Text is read on your phone.</string>
+    <string name="book_help">Screenshot the book\'s pages or copy the list, then add them here.</string>
     <string name="book_open_official">Open the Instant Savings book</string>
     <string name="book_add_screenshots">Add screenshots</string>
     <string name="book_paste_label">Or paste the list here</string>
@@ -414,13 +414,13 @@
     <string name="wiz_chip_parent">Parent</string>
     <string name="wiz_chip_roommate">Roommate</string>
     <string name="wiz_number_title">Membership number (optional)</string>
-    <string name="wiz_number_body">Type the number on the card, or scan the barcode on the back. It\'s used for Show card at the register and stays on this phone.</string>
+    <string name="wiz_number_body">Type it, or scan the barcode on the back.</string>
     <string name="wiz_number">Membership number</string>
     <string name="wiz_scan_card">Scan your card</string>
     <string name="wiz_detected">Looks like a %1$s card</string>
     <string name="wiz_store_title">Which store is this card for?</string>
     <string name="wiz_costco_title">Connect Costco (optional)</string>
-    <string name="wiz_costco_body">Sign in on costco.com inside Price Track to bring in the warehouse receipts for this card. Your password goes only to Costco.</string>
+    <string name="wiz_costco_body">Bring in this card\'s warehouse receipts. Your password goes only to Costco.</string>
     <string name="wiz_costco_connect">Sign in to Costco for %1$s</string>
     <string name="wiz_skip">Skip for now</string>
     <string name="wiz_done_title">%1$s is set up</string>
@@ -435,7 +435,7 @@
     <string name="action_done">Done</string>
     <string name="action_add_people">Add the people who shop</string>
     <string name="home_members_title">Who shops?</string>
-    <string name="home_members_body">Add the people who shop and their cards, so Price Track knows whose receipt is whose and can show the right card at the register.</string>
+    <string name="home_members_body">Add who shops and their cards, to show the right card.</string>
     <string name="member_costco_connected">Costco sign-in: Connected</string>
     <string name="member_costco_not_connected">Costco sign-in: Not connected</string>
     <string name="action_connect">Connect</string>
@@ -448,7 +448,7 @@
     <string name="card_none_title">No card numbers yet</string>
     <string name="card_none_body">Add a membership number to a member, then show its barcode at the register.</string>
     <string name="card_add_number">Add a card number</string>
-    <string name="card_note">If the register can\'t scan this, use the store\'s official app or your physical card.</string>
+    <string name="card_note">Won\'t scan? Use the store\'s app or your card.</string>
     <string name="card_shortcut_short">My card</string>
     <string name="card_shortcut_long">Show my card</string>
     <string name="card_tile_label">Show my card</string>
@@ -467,7 +467,7 @@
     <string name="marked_returned">Marked as returned. No more suggestions for it.</string>
     <string name="editor_is_return">This is a return or refund</string>
     <string name="return_pick_title">Which item was returned?</string>
-    <string name="return_pick_body">Price Track couldn\'t match this return to a purchase. Pick the items that went back.</string>
+    <string name="return_pick_body">No match found. Pick the items that went back.</string>
     <string name="return_pick_none">No purchases from this store to match.</string>
     <string name="action_mark_picked_returned">Mark returned</string>
 
@@ -488,7 +488,7 @@
     <string name="update_download_anyway">Download anyway</string>
     <string name="update_wait_wifi">Wait for Wi-Fi</string>
     <string name="update_permission_title">Allow Price Track to install updates</string>
-    <string name="update_permission_body">Android asks once before an app can install updates. Turn on Allow from this source, then come back. The update is checked against its published checksum and this app\'s signature first.</string>
+    <string name="update_permission_body">Turn on Allow from this source, then come back.</string>
     <string name="update_open_settings">Open settings</string>
     <string name="update_installing">Confirm the update in the Android prompt. Price Track restarts when it\'s done.</string>
     <string name="update_no_notes">No release notes.</string>
@@ -498,9 +498,29 @@
     <string name="update_never_checked">Not checked yet</string>
     <string name="update_to">Update to %1$s</string>
     <string name="update_auto">Automatically check for updates</string>
-    <string name="update_auto_help">Once a day, Price Track asks GitHub for the latest release. Nothing about you is sent.</string>
+    <string name="update_auto_help">Daily check of GitHub. Nothing about you is sent.</string>
     <string name="update_wifi_only">Download updates on Wi-Fi only</string>
-    <string name="update_wifi_only_help">Checks and downloads wait for Wi-Fi; you can still download on mobile data after a prompt.</string>
+    <string name="update_wifi_only_help">Wait for Wi-Fi to check and download.</string>
     <string name="update_up_to_date">Price Track is up to date.</string>
     <string name="update_blocked">GitHub asked to wait. Try again after %1$s.</string>
+
+    <!-- 2.3.1 -->
+    <string name="add_price">Add price</string>
+    <string name="shelf_price_off">Shelf %1$s, %2$s off</string>
+    <string name="shelf_dialog_title">Add the shelf price</string>
+    <string name="shelf_dialog_field">Price on the shelf tag</string>
+    <string name="action_clear">Clear</string>
+    <string name="learn_more">Learn more</string>
+    <string name="show_less">Show less</string>
+    <string name="privacy_details">Coupon books are read on the phone. Prices are checked with one polite request per item, or by you on the store\'s page. Update checks contact only GitHub.</string>
+    <string name="claim_tip">Claimed at the counter? Sync Costco and it moves to History.</string>
+    <string name="refund_review">Refund found, review</string>
+    <string name="refund_review_title">What was this refund?</string>
+    <string name="refund_review_body">%1$s back for %2$s.</string>
+    <string name="refund_is_return">Return</string>
+    <string name="refund_is_adjustment">Price adjustment</string>
+    <string name="detected_automatically">Detected automatically</string>
+    <string name="claimed_badge">Claimed %1$s</string>
+    <string name="editor_is_price_adjustment">This is a price adjustment refund</string>
+    <string name="update_verification_blocked">Android\'s app check stopped the update. Try again.</string>
 </resources>

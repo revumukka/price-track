@@ -88,6 +88,14 @@ Price Track never suggests a price adjustment for something you took back:
 Returned items get no suggestions, reminders or price checks, disappear from Home and the widget, and
 show a Returned badge in the purchase.
 
+## Claimed price adjustments
+
+Claimed a price adjustment at the counter? Sync your Costco receipts: the refund shows up there, and
+Price Track moves the item to History ("Detected automatically"). A refund equal to what you paid is
+a return; a smaller one that matches the saving is a price adjustment; anything unclear asks you.
+Price adjustment emails from other stores work the same way when shared. Each card also has an
+**Already claimed?** button.
+
 ## Cards and barcodes
 
 - **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
@@ -105,7 +113,8 @@ Barcodes are drawn on the phone with ZXing; nothing is sent anywhere.
 - **Costco**: the current coupon book and weekly coupons are read from public Costco Insider pages
   with on-device text recognition, as in Costco Price Watch 1.0.2 (feed first, polite, cached). When a
   coupon shows its "YOUR COST" price, the Deals tab shows the final price after the discount ("Final
-  $29.99, Reg $34.99, $5 off"); otherwise it works it out from what you paid when you bought that item.
+  $29.99, Reg $34.99, $5 off"). Otherwise it uses a shelf price you add (tap **Add price**) or what you
+  paid for that item. Pages read before 2.3.1 are read again once so older deals get their prices.
 - **Sam's Club Instant Savings**: the official book sits behind a bot challenge, so Price Track never
   fetches it. Open it from the Deals tab (book icon), take screenshots of the pages or copy the list,
   and share or paste them into Price Track. Offers, item numbers, "Item numbers vary" offers (matched

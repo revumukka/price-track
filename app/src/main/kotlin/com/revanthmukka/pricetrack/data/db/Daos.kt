@@ -55,7 +55,7 @@ interface ReceiptDao {
     SELECT ri.id, ri.itemNumber, ri.description, ri.qty - ri.returnedQty AS qty, ri.unitPriceCents, ri.instantSavingsCents,
            r.purchaseDate, ri.expiresOn, r.store
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
-    WHERE ri.returnedQty < ri.qty
+    WHERE ri.returnedQty < ri.qty AND ri.claimedAt IS NULL
     """,
   )
   suspend fun matchItems(): List<MatchItemRow>
@@ -110,7 +110,7 @@ interface ReceiptDao {
            ri.qty - ri.returnedQty AS qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
            ri.remindedAtDaysLeft, r.purchaseDate
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
-    WHERE ri.expiresOn >= :today AND ri.returnedQty < ri.qty
+    WHERE ri.expiresOn >= :today AND ri.returnedQty < ri.qty AND ri.claimedAt IS NULL
     ORDER BY ri.expiresOn
     """,
   )
@@ -122,7 +122,7 @@ interface ReceiptDao {
            ri.qty - ri.returnedQty AS qty, ri.expiresOn, ri.lastPriceCents, ri.lastPriceAt, ri.priceStatus, ri.needsTapCheck,
            ri.remindedAtDaysLeft, r.purchaseDate
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
-    WHERE ri.expiresOn >= :today AND ri.needsTapCheck = 1 AND ri.returnedQty < ri.qty
+    WHERE ri.expiresOn >= :today AND ri.needsTapCheck = 1 AND ri.returnedQty < ri.qty AND ri.claimedAt IS NULL
     ORDER BY ri.expiresOn
     """,
   )
@@ -162,7 +162,7 @@ interface ReceiptDao {
   @Query(
     """
     SELECT ri.id AS itemId, r.store, r.accountId, ri.itemNumber, ri.description AS name, ri.qty, ri.returnedQty,
-           r.purchaseDate, r.barcode AS orderId
+           r.purchaseDate, r.barcode AS orderId, ri.netUnitCents, ri.claimedAt
     FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId
     WHERE r.store = :store AND ri.returnedQty < ri.qty
     ORDER BY r.purchaseDate DESC
@@ -181,6 +181,22 @@ interface ReceiptDao {
 
   @Query("SELECT * FROM receipt_items WHERE id = :id")
   suspend fun item(id: Long): ReceiptItemEntity?
+
+  @Query("UPDATE receipt_items SET claimedAt = :at, claimedCents = :cents, claimSource = :source WHERE id = :id")
+  suspend fun setClaimed(
+    id: Long,
+    at: Instant?,
+    cents: Long?,
+    source: String,
+  )
+
+  @Query("UPDATE receipt_items SET reviewRefundCents = :cents, reviewRefundQty = :qty, reviewRefundSource = :source WHERE id = :id")
+  suspend fun setReviewRefund(
+    id: Long,
+    cents: Long?,
+    qty: Int,
+    source: String,
+  )
 
   @Query("UPDATE receipt_items SET productUrl = :url WHERE id = :id")
   suspend fun setProductUrl(
@@ -244,6 +260,9 @@ interface DealDao {
   @Query("SELECT * FROM deals WHERE dedupKey = :key LIMIT 1")
   suspend fun findByDedupKey(key: String): DealEntity?
 
+  @Query("SELECT * FROM deals WHERE id = :id")
+  suspend fun get(id: Long): DealEntity?
+
   @Insert
   suspend fun insert(deal: DealEntity): Long
 
@@ -253,8 +272,18 @@ interface DealDao {
   @Query("DELETE FROM deals WHERE id = :id")
   suspend fun delete(id: Long)
 
-  @Query("SELECT pageUrl FROM coupon_pages WHERE postUrl = :postUrl")
-  suspend fun scannedPages(postUrl: String): List<String>
+  /** Pages of a post already read by at least [minVersion] of the coupon parser. */
+  @Query("SELECT pageUrl FROM coupon_pages WHERE postUrl = :postUrl AND parserVersion >= :minVersion")
+  suspend fun scannedPages(
+    postUrl: String,
+    minVersion: Int,
+  ): List<String>
+
+  @Query("UPDATE deals SET shelfPriceCents = :cents WHERE id = :id")
+  suspend fun setShelfPrice(
+    id: Long,
+    cents: Long?,
+  )
 
   @Query("SELECT promoStart, promoEnd FROM coupon_pages WHERE postUrl = :postUrl")
   suspend fun pageRanges(postUrl: String): List<PageRangeRow>
@@ -276,12 +305,12 @@ interface AdjustmentDao {
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
-           r.store, ri.productUrl, ri.idType
+           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
     JOIN deals d ON d.id = a.dealId
-    WHERE a.status IN ('ELIGIBLE', 'UPCOMING') AND ri.returnedQty < ri.qty
+    WHERE a.status IN ('ELIGIBLE', 'UPCOMING') AND ri.returnedQty < ri.qty AND ri.claimedAt IS NULL
     """,
   )
   fun observeOpen(): Flow<List<AdjustmentRow>>
@@ -294,7 +323,7 @@ interface AdjustmentDao {
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
-           r.store, ri.productUrl, ri.idType
+           r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
@@ -370,6 +399,27 @@ interface AdjustmentDao {
   )
 
   /** Auto-dismiss the other open suggestions for the same receipt item. */
+
+  /** The open (eligible or upcoming) suggestion for an item, best savings first. */
+  @Query(
+    "SELECT * FROM adjustments WHERE receiptItemId = :itemId AND status IN ('ELIGIBLE', 'UPCOMING') " +
+      "ORDER BY totalSavingsCents DESC LIMIT 1",
+  )
+  suspend fun openForItem(itemId: Long): AdjustmentEntity?
+
+  /** Marks a suggestion claimed on [at] (the refund date), with why: "detected" or "manual". */
+  @Query(
+    "UPDATE adjustments SET status = 'ADJUSTED', actualRefundCents = :refund, resolvedAt = :at, updatedAt = :now, " +
+      "resolvedReason = :reason, supersededById = NULL WHERE id = :id",
+  )
+  suspend fun resolveClaimed(
+    id: Long,
+    refund: Long,
+    at: Instant,
+    now: Instant,
+    reason: String,
+  )
+
   @Query(
     """
     UPDATE adjustments SET status = 'DISMISSED', supersededById = :resolvedId, resolvedAt = :now, updatedAt = :now

@@ -1,5 +1,6 @@
 package com.revanthmukka.pricetrack.ui.deals
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -205,6 +207,7 @@ fun DealsScreen(
           paidUnitCents = state.paid["${deal.store}|${deal.itemNumber}"],
           onDelete = { deleting = deal.id },
           onOpen = { runCatching { uriHandler.openUri(deal.sourceUrl) } },
+          onSetShelfPrice = { viewModel.setShelfPrice(deal.id, it) },
           modifier = Modifier.animateItem(),
         )
       }
@@ -261,9 +264,21 @@ internal fun DealCard(
   onDelete: () -> Unit,
   onOpen: () -> Unit,
   modifier: Modifier = Modifier,
+  onSetShelfPrice: (Long?) -> Unit = {},
 ) {
   val expired = deal.promoEnd?.isBefore(today) == true
   var showCoupon by rememberSaveable { mutableStateOf(false) }
+  var editingShelf by rememberSaveable { mutableStateOf(false) }
+  if (editingShelf) {
+    ShelfPriceDialog(
+      initialCents = deal.shelfPriceCents,
+      onDismiss = { editingShelf = false },
+      onSave = {
+        editingShelf = false
+        onSetShelfPrice(it)
+      },
+    )
+  }
   if (showCoupon) {
     CouponSheet(
       title = deal.itemName.ifBlank { "Item ${deal.itemNumber}" },
@@ -285,9 +300,28 @@ internal fun DealCard(
             color = MaterialTheme.colorScheme.primary,
           )
         }
+        val price =
+          DealPricing.describe(
+            deal.promoType,
+            deal.discountCents,
+            deal.promoPriceCents,
+            deal.regularPriceCents,
+            deal.finalPriceCents,
+            paidUnitCents,
+            deal.shelfPriceCents,
+          )
+        // Tap the price to add or change the shelf price when the book doesn't print one.
+        val editable = price !is DealPrice.Final && deal.promoType == PromoType.AMOUNT_OFF
+        val addPrice = stringResource(R.string.add_price)
         DealPriceBlock(
-          price = DealPricing.describe(deal.promoType, deal.discountCents, deal.promoPriceCents, deal.regularPriceCents, deal.finalPriceCents, paidUnitCents),
+          price = price,
           muted = expired,
+          onAddPrice = if (editable) ({ editingShelf = true }) else null,
+          modifier =
+            Modifier
+              .padding(start = Spacing.sm)
+              .widthIn(max = 200.dp)
+              .then(if (editable) Modifier.clickable(onClickLabel = addPrice) { editingShelf = true } else Modifier),
         )
       }
       Text(
@@ -459,9 +493,11 @@ private fun AddDealSheet(
 internal fun DealPriceBlock(
   price: DealPrice,
   muted: Boolean,
+  modifier: Modifier = Modifier,
+  onAddPrice: (() -> Unit)? = null,
 ) {
   val color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else AppTheme.extended.savings
-  Column(horizontalAlignment = Alignment.End) {
+  Column(modifier, horizontalAlignment = Alignment.End) {
     when (price) {
       is DealPrice.Final -> {
         Text(stringResource(R.string.final_price, Money.format(price.finalCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
@@ -482,8 +518,55 @@ internal fun DealPriceBlock(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      is DealPrice.OffOnly ->
+      is DealPrice.FromShelf -> {
+        Text(stringResource(R.string.final_price, Money.format(price.finalCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+        Text(
+          stringResource(R.string.shelf_price_off, Money.format(price.shelfCents), Money.format(price.offCents)),
+          style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      is DealPrice.OffOnly -> {
         Text(stringResource(R.string.amount_off, Money.format(price.offCents)), style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle), color = color)
+        if (onAddPrice != null) {
+          TextButton(onClick = onAddPrice, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.add_price)) }
+        }
+      }
     }
   }
+}
+
+/** "Add the shelf price": the regular price on the shelf tag, so the row can show the final price. */
+@Composable
+private fun ShelfPriceDialog(
+  initialCents: Long?,
+  onDismiss: () -> Unit,
+  onSave: (Long?) -> Unit,
+) {
+  var text by rememberSaveable { mutableStateOf(initialCents?.let { Money.plain(it) }.orEmpty()) }
+  val cents = Money.parseCents(text)
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.shelf_dialog_title)) },
+    text = {
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it.take(10) },
+        label = { Text(stringResource(R.string.shelf_dialog_field)) },
+        prefix = { Text("$") },
+        singleLine = true,
+        isError = text.isNotEmpty() && (cents == null || cents <= 0),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+      )
+    },
+    confirmButton = {
+      TextButton(enabled = cents != null && cents > 0, onClick = { onSave(cents) }) { Text(stringResource(R.string.action_save)) }
+    },
+    dismissButton = {
+      Row {
+        if (initialCents != null) TextButton(onClick = { onSave(null) }) { Text(stringResource(R.string.action_clear)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+      }
+    },
+  )
 }

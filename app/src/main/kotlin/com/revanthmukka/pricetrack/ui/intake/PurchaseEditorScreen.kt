@@ -148,7 +148,7 @@ fun PurchaseEditorScreen(
                   .toggleable(value = true, role = Role.Switch, onValueChange = { viewModel.setReturn(false) }),
               leadingContent = { Icon(Icons.AutoMirrored.Outlined.AssignmentReturn, contentDescription = null) },
               trailingContent = { Switch(checked = true, onCheckedChange = null) },
-            ) { Text(stringResource(R.string.editor_is_return)) }
+            ) { Text(stringResource(if (draft.isPriceAdjustment) R.string.editor_is_price_adjustment else R.string.editor_is_return)) }
           }
         }
         if (draft.pickingReturn) {

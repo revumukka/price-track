@@ -79,6 +79,9 @@ class ExportRepository
                     returnedQty = i.returnedQty,
                     returnedAt = i.returnedAt?.toString(),
                     returnSource = i.returnSource,
+                    claimedAt = i.claimedAt?.toString(),
+                    claimedCents = i.claimedCents,
+                    claimSource = i.claimSource,
                   )
                 },
             )

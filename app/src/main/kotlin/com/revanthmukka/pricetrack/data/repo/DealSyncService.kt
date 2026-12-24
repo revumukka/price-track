@@ -233,6 +233,7 @@ class DealSyncService
               ocrText = page.text.take(20_000),
               dealsExtracted = dealsForPage.size,
               scannedAt = Instant.now(clock),
+              parserVersion = CouponPageVersions.CURRENT,
             )
           } else {
             deferred++

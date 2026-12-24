@@ -92,4 +92,48 @@ class MigrationTest {
       assertEquals(4875L, c.getLong(1))
     }
   }
+
+  @Test
+  fun v2_data_survives_upgrade_to_v3() {
+    helper.createDatabase(name, 2).use { db ->
+      db.execSQL(
+        "INSERT INTO accounts (id, label, colorIndex, role, sortOrder, membershipNumber, lastSyncAt, lastSyncOk, lastSyncMessage, " +
+          "lastReminderAt, createdAt, store) VALUES (1, 'Me', 0, 'PRIMARY', 0, '111122223333', NULL, 1, '', NULL, 1764600000000, 'costco')",
+      )
+      db.execSQL(
+        "INSERT INTO receipts (id, store, barcode, purchaseDate, warehouseName, warehouseNumber, channel, source, subtotalCents, " +
+          "totalCents, dedupKey, createdAt, accountId, alsoSeenIn, membershipNumber) VALUES (7, 'costco', '21000100000002612010001', " +
+          "'2026-12-01', 'SAMPLE TOWN', '1001', 'warehouse', 'costco_sync', 4598, 4875, 'bc:21000100000002612010001', 1764600000000, 1, '', '')",
+      )
+      db.execSQL(
+        "INSERT INTO receipt_items (id, receiptId, itemNumber, description, qty, unitPriceCents, instantSavingsCents, netUnitCents, " +
+          "expiresOn, idType, upc, productUrl, lastPriceCents, lastPriceAt, priceStatus, needsTapCheck, remindedAtDaysLeft, returnedQty, " +
+          "returnedAt, returnSource) VALUES (70, 7, '1234567', 'SAMPLE DIAPERS SZ4', 2, 4599, 0, 4599, '2026-12-31', 'costco_item', '', '', " +
+          "NULL, NULL, '', 0, NULL, 1, 1764700000000, 'manual')",
+      )
+      db.execSQL(
+        "INSERT INTO coupon_pages (pageUrl, store, postUrl, postTitle, promoStart, promoEnd, source, ocrText, dealsExtracted, scannedAt) " +
+          "VALUES ('https://example.invalid/p1.jpg', 'costco', 'https://example.invalid/post', 'Sample book', '2026-12-01', " +
+          "'2026-12-28', 'coupon_book', '', 3, 1764600000000)",
+      )
+    }
+
+    val db = helper.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3)
+
+    db.query("SELECT returnedQty, returnSource, claimedAt, claimedCents, claimSource, reviewRefundCents, reviewRefundQty FROM receipt_items WHERE id = 70").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(1, c.getInt(0))
+      assertEquals("manual", c.getString(1))
+      assertTrue(c.isNull(2))
+      assertTrue(c.isNull(3))
+      assertEquals("", c.getString(4))
+      assertTrue(c.isNull(5))
+      assertEquals(0, c.getInt(6))
+    }
+    // Pages read before 2.3.1 are version 1, so they are read again once.
+    db.query("SELECT parserVersion FROM coupon_pages").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(1, c.getInt(0))
+    }
+  }
 }

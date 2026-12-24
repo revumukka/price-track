@@ -209,6 +209,13 @@ private fun HistoryCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       if (account != null) AccountChip(account, Modifier.padding(top = Spacing.xs))
+      when (row.resolvedReason) {
+        "detected" -> stringResource(R.string.detected_automatically)
+        "returned" -> stringResource(R.string.returned_badge)
+        else -> null
+      }?.let {
+        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = Spacing.xs))
+      }
       Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
         Text(
           if (adjusted) {

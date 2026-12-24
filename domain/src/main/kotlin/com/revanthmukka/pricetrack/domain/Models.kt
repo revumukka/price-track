@@ -88,6 +88,8 @@ data class ParsedReturnLine(
   val qty: Int,
   /** Refunded amount for the line (positive cents). */
   val amountCents: Long,
+  /** What the receipt itself says the refund is, when it says so (see RefundClassifier). */
+  val hint: com.revanthmukka.pricetrack.domain.returns.RefundKind? = null,
 )
 
 data class ParsedReceipt(

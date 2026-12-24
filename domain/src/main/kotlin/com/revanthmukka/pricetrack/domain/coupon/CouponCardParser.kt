@@ -44,6 +44,10 @@ data class RawCouponCard(
  * 2550 px wide; the Android OCR step scales images to that width before recognition.
  */
 object CouponCardParser {
+  /** How far past an estimated card box the YOUR COST line may sit (pixels of the scan). */
+  private const val EDGE_SLACK_X = 60
+  private const val EDGE_SLACK_Y = 90
+
   const val TARGET_WIDTH = 2550
 
   private val itemNumRe = Regex("""\b(\d{6,7})\b""")
@@ -123,7 +127,17 @@ object CouponCardParser {
 
       if (itemNums.isEmpty() && !variable && keywords.isEmpty()) continue
       val nums = itemNums.toList()
-      val prices = CouponPrices.extract(zoneText, b.cents)
+      var prices = CouponPrices.extract(zoneText, b.cents)
+      if (prices.finalCents == null && !CouponPrices.hasFinalLabel(zoneText)) {
+        // The YOUR COST line often sits just below or right of the estimated card box.
+        val wider =
+          words
+            .filter { it.left in (b.x - 30)..(boxRight + EDGE_SLACK_X) && it.top in (b.y + 20)..(boxBottom + EDGE_SLACK_Y) }
+            .filterNot { w -> badges.any { o -> (o.x != b.x || o.y != b.y) && w.left >= o.x - 30 && w.top >= o.y + 20 && w.left < o.x + colWidth && w.top < o.y + cardHeight } }
+            .sortedWith(compareBy<OcrWord>({ it.top / 28 }, { it.left }))
+        val widerPrices = CouponPrices.extract(wider.joinToString(" ") { it.text }, b.cents)
+        if (widerPrices.finalCents != null) prices = widerPrices
+      }
       cards +=
         RawCouponCard(
           discountCents = b.cents,

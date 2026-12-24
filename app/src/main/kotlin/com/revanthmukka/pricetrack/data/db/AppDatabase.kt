@@ -33,7 +33,7 @@ class Converters {
     AccountEntity::class,
     StoreOverrideEntity::class,
   ],
-  version = 2,
+  version = 3,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -52,7 +52,7 @@ abstract class AppDatabase : RoomDatabase() {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -79,5 +79,24 @@ val MIGRATION_1_2 =
       db.execSQL("ALTER TABLE `adjustments` ADD COLUMN `resolvedReason` TEXT NOT NULL DEFAULT ''")
       db.execSQL("ALTER TABLE `deals` ADD COLUMN `regularPriceCents` INTEGER")
       db.execSQL("ALTER TABLE `deals` ADD COLUMN `finalPriceCents` INTEGER")
+    }
+  }
+
+/**
+ * Price Track 2.2 -> 2.3.1: claimed price adjustments and refunds to review on items, a shelf price
+ * on deals, and the coupon parser version per scanned page (so pages read before YOUR COST parsing
+ * are read again once). Columns are added in place; nothing is rebuilt or dropped.
+ */
+val MIGRATION_2_3 =
+  object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `claimedAt` INTEGER")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `claimedCents` INTEGER")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `claimSource` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `reviewRefundCents` INTEGER")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `reviewRefundQty` INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `reviewRefundSource` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `deals` ADD COLUMN `shelfPriceCents` INTEGER")
+      db.execSQL("ALTER TABLE `coupon_pages` ADD COLUMN `parserVersion` INTEGER NOT NULL DEFAULT 1")
     }
   }
