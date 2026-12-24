@@ -169,13 +169,19 @@ class CostcoSyncViewModel
         return
       }
       if (pageLoaded && retryAfterNavigation && host == BridgeProtocol.ALLOWED_HOST && _state.value.phase is SyncPhase.Importing) {
-        retryAfterNavigation = false
-        viewModelScope.launch {
-          lastMessageAt = System.currentTimeMillis()
-          delay(NAVIGATION_SETTLE_MS) // let the Orders page start its own API calls
-          val template = documents.asset("costco_receipts.js")
-          scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths, attempt = 2))
-        }
+        injectAttempt2()
+      }
+    }
+
+    /** Runs the importer again on the Orders page (after a page load, or a fallback timer for hash-only navigation). */
+    private fun injectAttempt2() {
+      if (!retryAfterNavigation) return
+      retryAfterNavigation = false
+      viewModelScope.launch {
+        lastMessageAt = System.currentTimeMillis()
+        delay(NAVIGATION_SETTLE_MS) // let the Orders page start its own API calls
+        val template = documents.asset("costco_receipts.js")
+        scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths, attempt = 2))
       }
     }
 
@@ -259,7 +265,12 @@ class CostcoSyncViewModel
         is BridgeMessage.Navigate -> {
           retryAfterNavigation = true
           _state.update { it.copy(phase = SyncPhase.Importing("Opening your Costco orders…", null)) }
-          viewModelScope.launch { navigations.send(msg.url) }
+          viewModelScope.launch {
+            navigations.send(msg.url)
+            // A hash-only change inside costco.com/myaccount may not report a page load; don't wait forever.
+            delay(NAVIGATION_FALLBACK_MS)
+            if (_state.value.phase is SyncPhase.Importing) injectAttempt2()
+          }
         }
         is BridgeMessage.Error -> {
           // Keep whatever arrived before the failure so the user does not lose it.
@@ -373,6 +384,7 @@ class CostcoSyncViewModel
 
     private companion object {
       const val NAVIGATION_SETTLE_MS = 2_500L
+      const val NAVIGATION_FALLBACK_MS = 8_000L
       const val NEXT_ACCOUNT_DELAY_MS = 1_500L
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 20_000L
