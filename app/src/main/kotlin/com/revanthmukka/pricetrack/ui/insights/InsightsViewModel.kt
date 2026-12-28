@@ -6,9 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.DealEntity
+import com.revanthmukka.pricetrack.data.db.ItemInfoEntity
 import com.revanthmukka.pricetrack.data.repo.AccountRepository
 import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.InsightsRepository
+import com.revanthmukka.pricetrack.data.repo.ItemInfoRepository
+import com.revanthmukka.pricetrack.data.repo.RecategorizeProgress
 import com.revanthmukka.pricetrack.domain.insights.Categorizer
 import com.revanthmukka.pricetrack.domain.insights.InsightsCsv
 import com.revanthmukka.pricetrack.domain.insights.InsightsFilter
@@ -18,6 +21,7 @@ import com.revanthmukka.pricetrack.domain.insights.PeriodKind
 import com.revanthmukka.pricetrack.domain.insights.PriceHistory
 import com.revanthmukka.pricetrack.domain.insights.PricePoint
 import com.revanthmukka.pricetrack.domain.insights.PurchaseLine
+import com.revanthmukka.pricetrack.domain.insights.ReceiptNameDecoder
 import com.revanthmukka.pricetrack.domain.insights.RepeatPurchases
 import com.revanthmukka.pricetrack.domain.insights.Rhythm
 import com.revanthmukka.pricetrack.domain.insights.SpendingStats
@@ -61,7 +65,16 @@ data class InsightsUiState(
   val rhythms: List<Rhythm> = emptyList(),
   /** Any purchase at all, before filters. */
   val hasPurchases: Boolean = false,
+  /** Readable name per item ("Kirkland Signature Ultra Filtered Milk" for "KS ULF MLK"). */
+  val names: Map<ItemKey, String> = emptyMap(),
+  /** Non-null while categories are being improved in the background. */
+  val progress: RecategorizeProgress? = null,
 ) {
+  fun nameOf(
+    key: ItemKey,
+    description: String,
+  ): String = names[key] ?: description
+
   val loading: Boolean get() = stats == null
   val accountsById: Map<Long, AccountEntity> get() = accounts.associateBy { it.id }
   val multipleAccounts: Boolean get() = accounts.size > 1
@@ -78,7 +91,92 @@ data class ItemDetail(
   val purchases: List<PurchaseLine>,
   val prices: List<PricePoint>,
   val deals: List<DealEntity>,
+  /** Readable name; the receipt text ([description]) shows small underneath when it differs. */
+  val name: String = description,
 )
+
+/** One item in a category: totals for the filters, and every purchase newest first. */
+data class CategoryItem(
+  val key: ItemKey,
+  val itemNumber: String,
+  val description: String,
+  val name: String,
+  val cents: Long,
+  val qty: Int,
+  val trips: Int,
+  val last: LocalDate,
+  val purchases: List<PurchaseLine>,
+)
+
+/** A category for the current filters: total, units and its items (most money first). */
+data class CategoryDetail(
+  val category: String,
+  val cents: Long,
+  val qty: Int,
+  val items: List<CategoryItem>,
+)
+
+/** item_info's readable name, else the decoded receipt text, else the receipt text itself. */
+fun readableName(
+  description: String,
+  info: ItemInfoEntity?,
+): String = info?.readableName?.takeIf { it.isNotBlank() } ?: ReceiptNameDecoder.decode(description).readable.ifBlank { description }
+
+/** User overrides first, then item_info's category, then the decoded receipt text (see [Categorizer]). */
+fun categorizer(
+  overrides: Map<String, String>,
+  info: Map<String, ItemInfoEntity>,
+): Categorizer = Categorizer(overrides, automatic = info.mapValues { it.value.category })
+
+/** Member and store filters only apply when there is more than one to pick from. */
+private fun effectiveFilter(
+  lines: List<PurchaseLine>,
+  accounts: List<AccountEntity>,
+  requested: InsightsFilter,
+): Pair<InsightsFilter, List<String>> {
+  val stores = lines.mapTo(LinkedHashSet()) { it.store }.sortedBy { Stores.displayName(it) }
+  val filter =
+    requested.copy(
+      accountId = requested.accountId?.takeIf { id -> accounts.size > 1 && accounts.any { it.id == id } },
+      store = requested.store?.takeIf { it in stores && stores.size > 1 },
+    )
+  return filter to stores
+}
+
+/** Pure: the items in [category] for the filters (used by the ViewModel and tests). */
+fun categoryDetail(
+  category: String,
+  lines: List<PurchaseLine>,
+  overrides: Map<String, String>,
+  info: Map<String, ItemInfoEntity>,
+  accounts: List<AccountEntity>,
+  requested: InsightsFilter,
+  today: LocalDate,
+): CategoryDetail {
+  val (filter, _) = effectiveFilter(lines, accounts, requested)
+  val categorize = categorizer(overrides, info)
+  val inCategory = filter.apply(lines, today).filter { categorize.categorize(it) == category }
+  val newestFirst = compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId }
+  val items =
+    inCategory
+      .groupBy { it.key }
+      .map { (key, l) ->
+        val sorted = l.sortedWith(newestFirst)
+        val latest = sorted.first()
+        CategoryItem(
+          key = key,
+          itemNumber = latest.itemNumber,
+          description = latest.description,
+          name = readableName(latest.description, info[latest.itemNumber]),
+          cents = l.sumOf { it.totalCents },
+          qty = l.sumOf { it.qty },
+          trips = l.mapTo(HashSet()) { it.receiptId }.size,
+          last = latest.date,
+          purchases = sorted,
+        )
+      }.sortedWith(compareByDescending<CategoryItem> { it.cents }.thenBy { it.name })
+  return CategoryDetail(category, inCategory.sumOf { it.totalCents }, inCategory.sumOf { it.qty }, items)
+}
 
 /** Pure: the Insights state for these inputs (runs on Dispatchers.Default in the ViewModel; used by tests). */
 fun insightsState(
@@ -88,16 +186,15 @@ fun insightsState(
   accounts: List<AccountEntity>,
   requested: InsightsFilter,
   today: LocalDate,
+  info: Map<String, ItemInfoEntity> = emptyMap(),
 ): InsightsUiState {
-  val stores = lines.mapTo(LinkedHashSet()) { it.store }.sortedBy { Stores.displayName(it) }
-  val filter =
-    requested.copy(
-      accountId = requested.accountId?.takeIf { id -> accounts.size > 1 && accounts.any { it.id == id } },
-      store = requested.store?.takeIf { it in stores && stores.size > 1 },
-    )
-  val categorizer = Categorizer(overrides)
+  val (filter, stores) = effectiveFilter(lines, accounts, requested)
+  val categorizer = categorizer(overrides, info)
   val scoped = filter.allTime(lines)
   val histories = RepeatPurchases.priceHistories(scoped)
+  // Latest description per item, then its readable name.
+  val latest = HashMap<ItemKey, PurchaseLine>()
+  scoped.forEach { l -> latest.merge(l.key, l) { a, b -> if (compareValuesBy(a, b, { it.date }, { it.lineId }) >= 0) a else b } }
   return InsightsUiState(
     stats = SpendingStats.of(filter.apply(lines, today), scoped, categorizer::categorize, filter.claims(claims, today), today),
     accounts = accounts,
@@ -109,6 +206,7 @@ fun insightsState(
     bestPrices = RepeatPurchases.bestPrices(histories),
     rhythms = RepeatPurchases.rhythms(scoped),
     hasPurchases = lines.isNotEmpty(),
+    names = latest.mapValues { (_, l) -> readableName(l.description, info[l.itemNumber]) },
   )
 }
 
@@ -117,10 +215,11 @@ fun itemDetail(
   lines: List<PurchaseLine>,
   overrides: Map<String, String>,
   deals: List<DealEntity>,
+  info: Map<String, ItemInfoEntity> = emptyMap(),
 ): ItemDetail? {
   val purchases = lines.filter { it.key == key }.sortedWith(compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId })
   val latest = purchases.firstOrNull() ?: return null
-  val categorizer = Categorizer(overrides)
+  val categorizer = categorizer(overrides, info)
   val prices =
     purchases
       .groupBy { it.date }
@@ -136,6 +235,7 @@ fun itemDetail(
     purchases = purchases,
     prices = prices,
     deals = deals,
+    name = readableName(latest.description, info[latest.itemNumber]),
   )
 }
 
@@ -145,6 +245,7 @@ class InsightsViewModel
   @Inject
   constructor(
     private val repo: InsightsRepository,
+    itemInfo: ItemInfoRepository,
     adjustments: AdjustmentRepository,
     accountRepo: AccountRepository,
     private val documents: DocumentReader,
@@ -153,6 +254,7 @@ class InsightsViewModel
   ) : ViewModel() {
     private val lines = repo.observeLines().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     private val overrides = repo.observeOverrides().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    private val info = itemInfo.observeInfo().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     private val accounts = accountRepo.observeAccounts().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     private val claims =
       adjustments
@@ -180,10 +282,27 @@ class InsightsViewModel
         )
       }.distinctUntilChanged()
 
+    private val sources = combine(lines, overrides, info, ::Triple)
+
     val state: StateFlow<InsightsUiState> =
-      combine(lines, overrides, claims, accounts, filter) { l, o, c, a, f -> insightsState(l, o, c, a, f, LocalDate.now(clock)) }
+      combine(sources, claims, accounts, filter) { (l, o, i), c, a, f -> insightsState(l, o, c, a, f, LocalDate.now(clock), i) }
         .flowOn(Dispatchers.Default)
+        // Progress ticks often, so it joins the finished state instead of recomputing it.
+        .combine(itemInfo.progress) { s, p -> s.copy(progress = p) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
+
+    private val selectedCategory = savedState.getStateFlow(KEY_CATEGORY, "")
+
+    /** The category drill-down, or null when closed. */
+    val category: StateFlow<CategoryDetail?> =
+      selectedCategory
+        .flatMapLatest { name ->
+          if (name.isEmpty()) {
+            flowOf(null)
+          } else {
+            combine(sources, accounts, filter) { (l, o, i), a, f -> categoryDetail(name, l, o, i, a, f, LocalDate.now(clock)) }.flowOn(Dispatchers.Default)
+          }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val selected = savedState.getStateFlow(KEY_ITEM, "")
 
@@ -192,7 +311,7 @@ class InsightsViewModel
         .flatMapLatest { raw ->
           val key = decodeKey(raw) ?: return@flatMapLatest flowOf(null)
           val deals = if (key.id.all { it.isDigit() }) repo.observeDeals(key.id, key.store) else flowOf(emptyList())
-          combine(lines, overrides, deals) { l, o, d -> itemDetail(key, l, o, d) }.flowOn(Dispatchers.Default)
+          combine(sources, deals) { (l, o, i), d -> itemDetail(key, l, o, d, i) }.flowOn(Dispatchers.Default)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val messages = Channel<String>(Channel.BUFFERED)
@@ -220,6 +339,27 @@ class InsightsViewModel
       savedState[KEY_ITEM] = ""
     }
 
+    fun openCategory(name: String) {
+      savedState[KEY_CATEGORY] = name
+    }
+
+    fun closeCategory() {
+      savedState[KEY_CATEGORY] = ""
+    }
+
+    /** Sticks [category] to every item number in [itemNumbers] (category_overrides). */
+    fun moveToCategory(
+      itemNumbers: Collection<String>,
+      category: String,
+    ) {
+      val numbers = itemNumbers.filter { it.isNotBlank() }.distinct()
+      if (numbers.isEmpty()) return
+      viewModelScope.launch {
+        numbers.forEach { repo.setCategory(it, category) }
+        messages.send(if (numbers.size == 1) "Moved 1 item to $category" else "Moved ${numbers.size} items to $category")
+      }
+    }
+
     /** Sticks [category] to the item number, or to its whole department when [wholeDepartment]. */
     fun setCategory(
       item: ItemDetail,
@@ -228,7 +368,7 @@ class InsightsViewModel
     ) {
       viewModelScope.launch {
         repo.setCategory(item.itemNumber, category, item.department?.takeIf { wholeDepartment })
-        messages.send("${item.description.take(30)}: $category")
+        messages.send("${item.name.take(30)}: $category")
       }
     }
 
@@ -245,6 +385,7 @@ class InsightsViewModel
           runCatching {
             val all = lines.first()
             val o = overrides.first()
+            val i = info.first()
             val list = accounts.first()
             val s = state.value
             val f = InsightsFilter(s.accountFilter, s.storeFilter, s.period)
@@ -253,7 +394,7 @@ class InsightsViewModel
               withContext(Dispatchers.Default) {
                 val chosen = f.apply(all, today)
                 val labels = list.associate { it.id to it.label }
-                InsightsCsv.build(chosen, Categorizer(o)::categorize, { labels[it].orEmpty() }, Stores::displayName) to chosen.size
+                InsightsCsv.build(chosen, categorizer(o, i)::categorize, { labels[it].orEmpty() }, Stores::displayName) to chosen.size
               }
             documents.writeText(uri, csv)
             count
@@ -274,6 +415,7 @@ class InsightsViewModel
       const val KEY_FROM = "insights_from"
       const val KEY_TO = "insights_to"
       const val KEY_ITEM = "insights_item"
+      const val KEY_CATEGORY = "insights_category"
       const val ALL = -1L
       const val NONE = Long.MIN_VALUE
 

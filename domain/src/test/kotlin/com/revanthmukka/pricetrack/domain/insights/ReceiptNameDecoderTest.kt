@@ -263,6 +263,17 @@ class ReceiptNameDecoderTest {
     assertTrue("duplicate keys: $dupes", dupes.isEmpty())
   }
 
+  @Test
+  fun categorizer_uses_overrides_then_item_info_then_the_decoder() {
+    val cat = Categorizer(overrides = mapOf("1" to c.PET), departments = emptyMap(), automatic = mapOf("1" to c.HOME, "2" to c.HOME, "3" to " "))
+    assertEquals(c.PET, cat.categorize("1", "KS ULF MLK"))
+    assertEquals(c.HOME, cat.categorize("2", "KS ULF MLK"))
+    assertEquals(c.DAIRY, cat.categorize("3", "KS ULF MLK"))
+    assertEquals(c.GAS, cat.categorize("2", "UNLEADED", gas = true))
+    assertEquals(c.FROZEN, cat.categorize("4", "FRZN CHKN BRST"))
+    assertEquals(c.HOME, cat.categorize("5", "KS GAS GRILL"))
+  }
+
   // CostcoBreadcrumbs
 
   @Test

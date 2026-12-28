@@ -86,7 +86,8 @@ fun ItemDetailContent(
   ) {
     item(key = "title") {
       Column {
-        Text(item.description, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(item.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        ReceiptText(item.name, item.description)
         val number = item.itemNumber.takeIf { it.isNotBlank() }?.let { "#$it · " }.orEmpty()
         Text(number + Stores.displayName(item.key.store), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -144,7 +145,7 @@ fun ItemDetailContent(
 }
 
 @Composable
-private fun PurchaseRow(
+internal fun PurchaseRow(
   p: PurchaseLine,
   account: AccountEntity?,
 ) {
@@ -206,7 +207,7 @@ fun CategoryDialog(
     title = { Text(stringResource(R.string.insights_change_category)) },
     text = {
       Column {
-        Text(item.description, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         LazyColumn(Modifier.heightIn(max = maxHeight).padding(top = Spacing.sm)) {
           items(options, key = { it }) { c ->
             Row(
@@ -245,4 +246,16 @@ fun CategoryDialog(
       }
     },
   )
+}
+
+/** The original receipt text ("KS ULF MLK"), small, under a readable name; nothing when they match. */
+@Composable
+internal fun ReceiptText(
+  name: String,
+  description: String,
+  modifier: Modifier = Modifier,
+) {
+  val receipt = description.trim()
+  if (receipt.isEmpty() || receipt.equals(name.trim(), ignoreCase = true)) return
+  Text(receipt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }

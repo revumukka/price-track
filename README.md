@@ -118,6 +118,9 @@ History > Insights shows what you spend, worked out on the phone from your recei
 average basket; spend by member, warehouse, online vs warehouse and category; gas on its own (gallons, price per gallon);
 top and most frequent items, price changes, buying rhythm and a 12 month trend. Filter by member, store and period, tap an
 item for its history and deals, long press to change its category (it sticks to the item number), and export a CSV.
+Receipt shorthand is decoded on the phone ("KS ULF MLK" reads Kirkland Signature Ultra Filtered Milk, in Dairy & Eggs), with
+the receipt text kept underneath. Tap a category (or its donut slice) to see every item and purchase in it, search and sort
+them, and long press to select items and move them to another category.
 
 ## Swipe down to refresh
 

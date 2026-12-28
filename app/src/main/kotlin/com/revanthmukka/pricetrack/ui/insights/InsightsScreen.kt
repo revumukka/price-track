@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -109,6 +110,7 @@ data class InsightsActions(
   val onStore: (String?) -> Unit = {},
   val onPeriod: (Period) -> Unit = {},
   val onOpenItem: (ItemKey) -> Unit = {},
+  val onOpenCategory: (String) -> Unit = {},
   val onEditCategory: (ItemKey) -> Unit = {},
   val onOpenSavings: () -> Unit = {},
   val onExport: () -> Unit = {},
@@ -124,6 +126,7 @@ fun InsightsPane(
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
+  val category by viewModel.category.collectAsStateWithLifecycle()
   // "sheet" shows the item detail; "category" jumps straight to the category picker (long press).
   var mode by rememberSaveable { mutableStateOf(MODE_SHEET) }
   LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
@@ -146,11 +149,26 @@ fun InsightsPane(
           mode = MODE_CATEGORY
           viewModel.openItem(it)
         },
+        onOpenCategory = viewModel::openCategory,
         onOpenSavings = onOpenSavings,
         onExport = { export.launch(viewModel.csvFileName()) },
       ),
     modifier = modifier,
   )
+  // The category sheet comes first so an item opened from it stacks on top.
+  category?.let { c ->
+    CategorySheet(
+      detail = c,
+      accountsById = state.accountsById,
+      showMembers = state.multipleAccounts,
+      onDismiss = viewModel::closeCategory,
+      onOpenItem = {
+        mode = MODE_SHEET
+        viewModel.openItem(it)
+      },
+      onMove = viewModel::moveToCategory,
+    )
+  }
   val item = detail ?: return
   if (mode == MODE_CATEGORY) {
     CategoryDialog(
@@ -200,6 +218,14 @@ fun InsightsContent(
         Modifier.widthIn(max = if (wide) TwoColumnMaxWidth else Spacing.contentMaxWidth).fillMaxWidth().padding(horizontal = Spacing.lg),
       ) {
         if (state.hasPurchases) Filters(state, actions)
+        state.progress?.let { p ->
+          Text(
+            stringResource(R.string.categories_improving, p.done, p.total),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Spacing.xs),
+          )
+        }
       }
       when {
         stats == null -> Unit
@@ -246,7 +272,7 @@ private fun MoneyCards(
   actions: InsightsActions,
 ) {
   TotalsCard(stats, actions.onExport)
-  if (stats.trips > 0) CategoriesCard(stats)
+  if (stats.trips > 0) CategoriesCard(stats, actions.onOpenCategory)
   TrendCard(stats)
   WhereCard(state, stats)
   if (stats.gas.fillUps > 0) GasCard(stats)
@@ -260,14 +286,14 @@ private fun ItemCards(
   actions: InsightsActions,
 ) {
   if (stats.topItems.isNotEmpty()) {
-    ItemListCard(stringResource(R.string.insights_top_items), stats.topItems, actions) { Money.format(it.cents) }
+    ItemListCard(stringResource(R.string.insights_top_items), stats.topItems, state, actions) { Money.format(it.cents) }
   }
   if (stats.frequent.isNotEmpty()) {
-    ItemListCard(stringResource(R.string.insights_frequent), stats.frequent, actions) { pluralStringResource(R.plurals.savings_trips, it.trips, it.trips) }
+    ItemListCard(stringResource(R.string.insights_frequent), stats.frequent, state, actions) { pluralStringResource(R.plurals.savings_trips, it.trips, it.trips) }
   }
-  if (state.increases.isNotEmpty()) PriceChangeCard(stringResource(R.string.insights_increases), state.increases, best = false, actions)
-  if (state.bestPrices.isNotEmpty()) PriceChangeCard(stringResource(R.string.insights_best_prices), state.bestPrices, best = true, actions)
-  if (state.rhythms.isNotEmpty()) RhythmCard(state.rhythms, actions)
+  if (state.increases.isNotEmpty()) PriceChangeCard(stringResource(R.string.insights_increases), state.increases, best = false, state, actions)
+  if (state.bestPrices.isNotEmpty()) PriceChangeCard(stringResource(R.string.insights_best_prices), state.bestPrices, best = true, state, actions)
+  if (state.rhythms.isNotEmpty()) RhythmCard(state.rhythms, state, actions)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -416,14 +442,17 @@ internal fun SectionCard(
 }
 
 @Composable
-private fun CategoriesCard(stats: SpendingStats) {
+private fun CategoriesCard(
+  stats: SpendingStats,
+  onOpen: (String) -> Unit,
+) {
   val slices = stats.categories
   val top = slices.first()
   val total = stats.totalCents.coerceAtLeast(1)
   val summary = stringResource(R.string.insights_categories_summary, top.key, Money.format(top.cents), percent(top.cents, total))
   var shown by rememberSaveable { mutableIntStateOf(PAGE) }
   SectionCard(stringResource(R.string.insights_categories)) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Donut(slices.map { it.cents }, summary) }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Donut(slices.map { it.cents }, summary, onSlice = { onOpen(slices[it].key) }) }
     // The accessible version of the chart: every category, biggest first.
     slices.take(shown).forEachIndexed { i, s ->
       ShareRow(
@@ -433,6 +462,7 @@ private fun CategoriesCard(stats: SpendingStats) {
         fraction = s.cents.toFloat() / total,
         color = sliceColor(i),
         dot = true,
+        onClick = { onOpen(s.key) },
       )
     }
     ShowMore(slices.size, shown) { shown += PAGE_STEP }
@@ -604,6 +634,7 @@ private fun ItemRow(
 private fun ItemListCard(
   title: String,
   items: List<ItemTotal>,
+  state: InsightsUiState,
   actions: InsightsActions,
   trailing: @Composable (ItemTotal) -> String,
 ) {
@@ -613,7 +644,9 @@ private fun ItemListCard(
       ItemRow(item.key, actions) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
-            Text(item.description, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
+            val name = state.nameOf(item.key, item.description)
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
+            ReceiptText(name, item.description)
             Text(
               stringResource(R.string.insights_item_caption, pluralStringResource(R.plurals.insights_units, item.qty, item.qty), Money.format(item.avgUnitCents)),
               style = MaterialTheme.typography.bodySmall,
@@ -634,6 +667,7 @@ private fun PriceChangeCard(
   title: String,
   items: List<PriceHistory>,
   best: Boolean,
+  state: InsightsUiState,
   actions: InsightsActions,
 ) {
   var shown by rememberSaveable(title) { mutableIntStateOf(PAGE) }
@@ -644,7 +678,9 @@ private fun PriceChangeCard(
       ItemRow(h.key, actions) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
-            Text(h.description, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
+            val name = state.nameOf(h.key, h.description)
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
+            ReceiptText(name, h.description)
             Text(
               if (best) {
                 stringResource(R.string.insights_best_caption, Money.format(h.lowest.unitCents), h.lowest.date.pretty(), Money.format(h.latest.unitCents))
@@ -674,6 +710,7 @@ private fun PriceChangeCard(
 @Composable
 private fun RhythmCard(
   rhythms: List<Rhythm>,
+  state: InsightsUiState,
   actions: InsightsActions,
 ) {
   var shown by rememberSaveable { mutableIntStateOf(PAGE) }
@@ -681,7 +718,9 @@ private fun RhythmCard(
     rhythms.take(shown).forEach { r ->
       ItemRow(r.key, actions) {
         Column(Modifier.fillMaxWidth()) {
-          Text(r.description, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
+          val name = state.nameOf(r.key, r.description)
+          Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
+          ReceiptText(name, r.description)
           Text(
             pluralStringResource(R.plurals.insights_rhythm_line, r.everyDays, r.everyDays, r.next.compact()),
             style = MaterialTheme.typography.bodySmall,
@@ -713,8 +752,11 @@ private fun ShareRow(
   color: Color,
   account: AccountEntity? = null,
   dot: Boolean = false,
+  onClick: (() -> Unit)? = null,
 ) {
-  Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+  val open = stringResource(R.string.categories_show_items)
+  val click = if (onClick == null) Modifier else Modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = open, onClick = onClick).heightIn(min = 48.dp)
+  Column(Modifier.fillMaxWidth().then(click).semantics(mergeDescendants = true) {}) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       if (account != null) {
         AccountAvatar(account)
