@@ -73,6 +73,12 @@ data class InsightsUiState(
   val progress: RecategorizeProgress? = null,
   /** Costco.com lookups of purchased items; shown while some are still pending. */
   val coverage: com.revanthmukka.pricetrack.data.repo.CatalogCoverage? = null,
+  /** Items in the filters that need a look: Needs review or a low-confidence guess. */
+  val reviewCount: Int = 0,
+  /** Non-null shows the on-device AI consent card. */
+  val aiConsent: AiConsent? = null,
+  /** Non-null offers "Categorization report". */
+  val report: com.revanthmukka.pricetrack.domain.insights.CategorizationReport? = null,
 ) {
   fun nameOf(
     key: ItemKey,
@@ -97,6 +103,13 @@ data class ItemDetail(
   val deals: List<DealEntity>,
   /** Readable name; the receipt text ([description]) shows small underneath when it differs. */
   val name: String = description,
+  /** "Category from: Costco.com · Confidence: High"; null for Needs review. */
+  val origin: CategoryOrigin? = null,
+)
+
+/** The consent card: [downloading] is 0..1 while the on-device model downloads. */
+data class AiConsent(
+  val downloading: Float? = null,
 )
 
 /** One item in a category: totals for the filters, and every purchase newest first. */
@@ -110,8 +123,11 @@ data class CategoryItem(
   val trips: Int,
   val last: LocalDate,
   val purchases: List<PurchaseLine>,
-  /** In Other: the category this item probably belongs in (one tap accepts it), or null. */
+  /** In Other, Needs review or Review: the category this item probably belongs in (one tap accepts it), or null. */
   val suggestion: String? = null,
+  /** The item's category now (it differs from the drill-down's only in Review). */
+  val category: String = "",
+  val origin: CategoryOrigin? = null,
 )
 
 /** A category for the current filters: total, units and its items (most money first). */
@@ -137,6 +153,7 @@ fun categorizer(
     overrides,
     automatic = info.mapValues { it.value.category },
     names = info.mapValues { (_, i) -> i.costcoName.ifBlank { i.readableName } },
+    trustedOther = info.values.filter { it.category == Categories.OTHER && it.categorySource == "COSTCO" }.mapTo(HashSet()) { it.itemNumber },
   )
 
 /**
@@ -150,7 +167,7 @@ fun suggestCategory(
   suggested: String? = null,
 ): String? {
   if (itemNumber.isBlank()) return null
-  suggested?.trim()?.takeIf { it.isNotEmpty() && it != Categories.OTHER }?.let { return it }
+  suggested?.trim()?.takeIf { it.isNotEmpty() && it != Categories.OTHER && it != Categories.NEEDS_REVIEW }?.let { return it }
   return CategoryResolver.bestDecoded(ReceiptNameDecoder.decode(name), ReceiptNameDecoder.decode(description))?.category?.takeIf { it != Categories.GAS }
 }
 
@@ -187,8 +204,21 @@ fun categoryDetail(
 ): CategoryDetail {
   val (filter, _) = effectiveFilter(lines, accounts, requested)
   val categorize = categorizer(overrides, info)
-  val inCategory = filter.apply(lines, today).filter { categorize.categorize(it) == category }
   val newestFirst = compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId }
+  val filtered = filter.apply(lines, today)
+  val inCategory =
+    if (category == REVIEW_QUEUE) {
+      // An item is reviewed as a whole, from its latest purchase.
+      val flagged =
+        filtered
+          .groupBy { it.key }
+          .filterValues { l -> l.maxWith(compareBy<PurchaseLine> { it.date }.thenBy { it.lineId }).let { needsReview(categorize.categorize(it), categoryOrigin(it, categorize.categorize(it), overrides, info)) } }
+          .keys
+      filtered.filter { it.key in flagged && !it.fuelLine }
+    } else {
+      filtered.filter { categorize.categorize(it) == category }
+    }
+  val suggests = category == Categories.OTHER || category == Categories.NEEDS_REVIEW || category == REVIEW_QUEUE
   val items =
     inCategory
       .groupBy { it.key }
@@ -196,6 +226,7 @@ fun categoryDetail(
         val sorted = l.sortedWith(newestFirst)
         val latest = sorted.first()
         val name = readableName(latest.description, info[latest.itemNumber])
+        val current = categorize.categorize(latest)
         CategoryItem(
           key = key,
           itemNumber = latest.itemNumber,
@@ -206,7 +237,9 @@ fun categoryDetail(
           trips = l.mapTo(HashSet()) { it.receiptId }.size,
           last = latest.date,
           purchases = sorted,
-          suggestion = if (category == Categories.OTHER) suggestCategory(latest.itemNumber, name, latest.description, suggestions[latest.itemNumber]) else null,
+          suggestion = if (suggests) suggestCategory(latest.itemNumber, name, latest.description, suggestions[latest.itemNumber]) else null,
+          category = current,
+          origin = categoryOrigin(latest, current, overrides, info),
         )
       }.sortedWith(compareByDescending<CategoryItem> { it.cents }.thenBy { it.name })
   return CategoryDetail(category, inCategory.sumOf { it.totalCents }, inCategory.sumOf { it.qty }, items)
@@ -229,8 +262,18 @@ fun insightsState(
   // Latest description per item, then its readable name.
   val latest = HashMap<ItemKey, PurchaseLine>()
   scoped.forEach { l -> latest.merge(l.key, l) { a, b -> if (compareValuesBy(a, b, { it.date }, { it.lineId }) >= 0) a else b } }
+  val inPeriod = filter.apply(lines, today)
+  val reviewCount =
+    inPeriod
+      .filter { !it.fuelLine }
+      .groupBy { it.key }
+      .count { (_, l) ->
+        val last = l.maxWith(compareBy<PurchaseLine> { it.date }.thenBy { it.lineId })
+        val category = categorizer.categorize(last)
+        needsReview(category, categoryOrigin(last, category, overrides, info))
+      }
   return InsightsUiState(
-    stats = SpendingStats.of(filter.apply(lines, today), scoped, categorizer::categorize, filter.claims(claims, today), today),
+    stats = SpendingStats.of(inPeriod, scoped, categorizer::categorize, filter.claims(claims, today), today),
     accounts = accounts,
     accountFilter = filter.accountId,
     stores = stores,
@@ -241,6 +284,7 @@ fun insightsState(
     rhythms = RepeatPurchases.rhythms(scoped),
     hasPurchases = lines.isNotEmpty(),
     names = latest.mapValues { (_, l) -> readableName(l.description, info[l.itemNumber]) },
+    reviewCount = reviewCount,
   )
 }
 
@@ -254,6 +298,7 @@ fun itemDetail(
   val purchases = lines.filter { it.key == key }.sortedWith(compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId })
   val latest = purchases.firstOrNull() ?: return null
   val categorizer = categorizer(overrides, info)
+  val category = categorizer.categorize(latest)
   val prices =
     purchases
       .groupBy { it.date }
@@ -263,13 +308,14 @@ fun itemDetail(
     key = key,
     itemNumber = latest.itemNumber,
     description = latest.description,
-    category = categorizer.categorize(latest),
+    category = category,
     overridden = categorizer.isOverridden(latest.itemNumber, latest.department),
     department = latest.department,
     purchases = purchases,
     prices = prices,
     deals = deals,
     name = readableName(latest.description, info[latest.itemNumber]),
+    origin = categoryOrigin(latest, category, overrides, info),
   )
 }
 

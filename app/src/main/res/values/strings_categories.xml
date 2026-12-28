@@ -31,4 +31,27 @@
     </plurals>
     <string name="categories_accept_all">Accept all</string>
     <string name="categories_suggestion">Move to %1$s</string>
+    <string name="categories_from_costco">Costco.com</string>
+    <string name="categories_from_ai">On-device AI</string>
+    <string name="categories_from_you">Your choice</string>
+    <string name="categories_from_learned">Learned</string>
+    <string name="categories_from_rules">Rules</string>
+    <string name="categories_confidence_low">Low</string>
+    <string name="categories_confidence_medium">Medium</string>
+    <string name="categories_confidence_high">High</string>
+    <string name="categories_origin">Category from: %1$s · Confidence: %2$s</string>
+    <string name="categories_origin_short">%1$s · %2$s confidence</string>
+    <string name="categories_review_entry">Review (%1$d)</string>
+    <string name="categories_review_title">Review</string>
+    <string name="categories_keep">Keep %1$s</string>
+    <string name="categories_ai_prompt">Use on-device AI to sort items? Downloads once, stays on your phone.</string>
+    <string name="categories_ai_turn_on">Turn on</string>
+    <string name="categories_ai_not_now">Not now</string>
+    <string name="categories_ai_downloading">Downloading… %1$d%%</string>
+    <string name="categories_report">Categorization report</string>
+    <string name="categories_report_sources">Where categories come from</string>
+    <string name="categories_report_unknown">Needs review: %1$s</string>
+    <string name="categories_report_confidence">Average confidence: %1$s (%2$s)</string>
+    <string name="categories_report_lowest">Least sure</string>
+    <string name="categories_report_copy">Copy</string>
 </resources>

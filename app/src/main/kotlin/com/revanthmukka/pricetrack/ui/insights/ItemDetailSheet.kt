@@ -97,6 +97,7 @@ fun ItemDetailContent(
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
           Text(stringResource(R.string.insights_category), style = MaterialTheme.typography.labelLarge)
           Text(item.category, style = MaterialTheme.typography.bodyLarge)
+          OriginLine(item.origin)
         }
         OutlinedButton(onClick = { editing = true }) { Text(stringResource(R.string.insights_change_category)) }
       }
@@ -197,9 +198,10 @@ fun CategoryDialog(
   onPick: (String, Boolean) -> Unit,
   onReset: () -> Unit,
 ) {
-  var chosen by rememberSaveable(item.key.id) { mutableStateOf(item.category) }
+  // Needs review is a state, not a pick: start with nothing chosen.
+  var chosen by rememberSaveable(item.key.id) { mutableStateOf(item.category.takeIf { it != Categories.NEEDS_REVIEW }.orEmpty()) }
   var whole by rememberSaveable(item.key.id) { mutableStateOf(false) }
-  val options = (Categories.ALL + listOfNotNull(item.category.takeIf { it !in Categories.ALL })).distinct()
+  val options = (Categories.ALL + listOfNotNull(item.category.takeIf { it !in Categories.ALL && it != Categories.NEEDS_REVIEW })).distinct()
   val windowHeight = LocalWindowInfo.current.containerSize.height
   val maxHeight = with(LocalDensity.current) { (windowHeight * 0.45f).toDp() }.coerceAtLeast(160.dp)
   AlertDialog(
@@ -238,7 +240,7 @@ fun CategoryDialog(
         }
       }
     },
-    confirmButton = { TextButton(onClick = { onPick(chosen, whole) }) { Text(stringResource(R.string.action_save)) } },
+    confirmButton = { TextButton(enabled = chosen.isNotBlank(), onClick = { onPick(chosen, whole) }) { Text(stringResource(R.string.action_save)) } },
     dismissButton = {
       Row {
         if (item.overridden) TextButton(onClick = onReset) { Text(stringResource(R.string.insights_reset_category)) }

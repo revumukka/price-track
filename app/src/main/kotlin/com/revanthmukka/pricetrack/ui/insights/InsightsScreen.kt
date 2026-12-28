@@ -1,5 +1,6 @@
 package com.revanthmukka.pricetrack.ui.insights
 
+import android.content.ClipData
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -47,12 +48,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -84,6 +88,7 @@ import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
 import com.revanthmukka.pricetrack.ui.theme.Spacing
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.Instant
@@ -111,6 +116,10 @@ data class InsightsActions(
   val onPeriod: (Period) -> Unit = {},
   val onOpenItem: (ItemKey) -> Unit = {},
   val onOpenCategory: (String) -> Unit = {},
+  val onOpenReview: () -> Unit = {},
+  val onEnableAi: () -> Unit = {},
+  val onDismissAi: () -> Unit = {},
+  val onCopyReport: (String) -> Unit = {},
   val onEditCategory: (ItemKey) -> Unit = {},
   val onOpenSavings: () -> Unit = {},
   val onExport: () -> Unit = {},
@@ -127,6 +136,8 @@ fun InsightsPane(
   val state by viewModel.state.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
   val category by viewModel.category.collectAsStateWithLifecycle()
+  val clipboard = LocalClipboard.current
+  val scope = rememberCoroutineScope()
   // "sheet" shows the item detail; "category" jumps straight to the category picker (long press).
   var mode by rememberSaveable { mutableStateOf(MODE_SHEET) }
   LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
@@ -150,6 +161,10 @@ fun InsightsPane(
           viewModel.openItem(it)
         },
         onOpenCategory = viewModel::openCategory,
+        onOpenReview = { viewModel.openCategory(REVIEW_QUEUE) },
+        onCopyReport = { text ->
+          scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Categorization report", text))) }
+        },
         onOpenSavings = onOpenSavings,
         onExport = { export.launch(viewModel.csvFileName()) },
       ),
@@ -227,6 +242,9 @@ fun InsightsContent(
             modifier = Modifier.padding(top = Spacing.xs),
           )
         }
+        state.aiConsent?.let { c ->
+          AiConsentCard(visible = true, downloading = c.downloading, onEnable = actions.onEnableAi, onDismiss = actions.onDismissAi, modifier = Modifier.padding(top = Spacing.sm))
+        }
         state.coverage?.takeIf { it.pending > 0 && state.hasPurchases }?.let { c ->
           Text(
             stringResource(R.string.items_identifying, c.resolved, c.total),
@@ -281,7 +299,7 @@ private fun MoneyCards(
   actions: InsightsActions,
 ) {
   TotalsCard(stats, actions.onExport)
-  if (stats.trips > 0) CategoriesCard(stats, actions.onOpenCategory)
+  if (stats.trips > 0) CategoriesCard(state, stats, actions)
   TrendCard(stats)
   WhereCard(state, stats)
   if (stats.gas.fillUps > 0) GasCard(stats)
@@ -452,15 +470,26 @@ internal fun SectionCard(
 
 @Composable
 private fun CategoriesCard(
+  state: InsightsUiState,
   stats: SpendingStats,
-  onOpen: (String) -> Unit,
+  actions: InsightsActions,
 ) {
+  val onOpen = actions.onOpenCategory
+  var reporting by rememberSaveable { mutableStateOf(false) }
   val slices = stats.categories
   val top = slices.first()
   val total = stats.totalCents.coerceAtLeast(1)
   val summary = stringResource(R.string.insights_categories_summary, top.key, Money.format(top.cents), percent(top.cents, total))
   var shown by rememberSaveable { mutableIntStateOf(PAGE) }
-  SectionCard(stringResource(R.string.insights_categories)) {
+  SectionCard(
+    stringResource(R.string.insights_categories),
+    trailing =
+      if (state.reviewCount > 0) {
+        { TextButton(onClick = actions.onOpenReview) { Text(stringResource(R.string.categories_review_entry, state.reviewCount)) } }
+      } else {
+        null
+      },
+  ) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Donut(slices.map { it.cents }, summary, onSlice = { onOpen(slices[it].key) }) }
     // The accessible version of the chart: every category, biggest first.
     slices.take(shown).forEachIndexed { i, s ->
@@ -475,6 +504,10 @@ private fun CategoriesCard(
       )
     }
     ShowMore(slices.size, shown) { shown += PAGE_STEP }
+    state.report?.let { r ->
+      TextButton(onClick = { reporting = true }) { Text(stringResource(R.string.categories_report)) }
+      if (reporting) CategorizationReportDialog(r, onCopy = actions.onCopyReport, onDismiss = { reporting = false })
+    }
   }
 }
 

@@ -73,7 +73,7 @@ class InsightsTest {
       "KS TRAIL MIX" to Categories.SNACKS,
       "55IN 4K TV" to Categories.ELECTRONICS,
       "UNLEADED" to Categories.GAS,
-      "XYZ 123" to Categories.OTHER,
+      "XYZ 123" to Categories.NEEDS_REVIEW,
     ).forEach { (desc, want) -> assertEquals(desc, want, c.categorize("1", desc)) }
   }
 
@@ -90,9 +90,11 @@ class InsightsTest {
     assertEquals(Categories.HOME, c.categorize("222", "ORG BANANAS", 17))
     // Bundled department map beats keywords.
     assertEquals(Categories.PRODUCE, c.categorize("333", "KS PAPER TWL", 65))
-    // Unknown department: keywords first, then "Dept 99".
+    // Unknown department: keywords first, then Needs review (never a silent Other or "Dept 99").
     assertEquals(Categories.DAIRY, c.categorize("444", "KS 2% MILK", 99))
-    assertEquals("Dept 99", c.categorize("555", "XYZ 123", 99))
+    assertEquals(Categories.NEEDS_REVIEW, c.categorize("555", "XYZ 123", 99))
+    // The user's own Other stays Other.
+    assertEquals(Categories.OTHER, Categorizer(overrides = mapOf("556" to Categories.OTHER), departments = emptyMap()).categorize("556", "XYZ 123"))
     // Gas lines are Gas unless the user said otherwise.
     assertEquals(Categories.GAS, c.categorize("666", "REGULAR", null, gas = true))
     assertTrue(c.isOverridden("111", null))
