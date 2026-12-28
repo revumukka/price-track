@@ -93,12 +93,12 @@ class NanoInterpreter
         val response =
           kotlinx.coroutines.withTimeoutOrNull(GENERATE_MS) {
             client().generateContent(
-            generateContentRequest(TextPart(prompt)) {
-              temperature = 0.1f
-              topK = 1
-              this.maxOutputTokens = maxOutputTokens
-            },
-          )
+              generateContentRequest(TextPart(prompt)) {
+                temperature = 0.1f
+                topK = 1
+                this.maxOutputTokens = maxOutputTokens
+              },
+            )
           } ?: return null
         response.candidates.firstOrNull()?.text
       } catch (e: CancellationException) {

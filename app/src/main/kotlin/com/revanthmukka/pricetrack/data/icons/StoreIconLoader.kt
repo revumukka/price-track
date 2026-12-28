@@ -54,6 +54,11 @@ class StoreIconLoader
     /** Settings choice; StoreIcon redraws when it changes. */
     val style: StateFlow<String> = _style.asStateFlow()
 
+    /** "Get matching store icons" card in Settings, until dismissed. */
+    fun cusconPromptDismissed(): Boolean = prefs.getBoolean(KEY_CUSCON_DISMISSED, false)
+
+    fun dismissCusconPrompt() = prefs.edit { putBoolean(KEY_CUSCON_DISMISSED, true) }
+
     fun setStyle(value: String) {
       prefs.edit { putString(KEY_STYLE, value) }
       clear()
@@ -220,6 +225,7 @@ class StoreIconLoader
     private companion object {
       const val PREFS = "store_icons"
       const val KEY_STYLE = "style"
+      const val KEY_CUSCON_DISMISSED = "cuscon_dismissed"
       const val CACHE_ENTRIES = 64
 
       /** Launcher theme intents icon packs answer (action to optional category). */
