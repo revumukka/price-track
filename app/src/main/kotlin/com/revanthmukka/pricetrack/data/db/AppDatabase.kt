@@ -39,7 +39,7 @@ class Converters {
     PersonEntity::class,
     SkippedReceiptEntity::class,
   ],
-  version = 9,
+  version = 10,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -66,7 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -228,5 +228,15 @@ val MIGRATION_8_9 =
     override fun migrate(db: SupportSQLiteDatabase) {
       db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiCategory` TEXT NOT NULL DEFAULT ''")
       db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiConfidence` REAL NOT NULL DEFAULT 0")
+    }
+  }
+
+/** Price Track 2.6.4: on-device AI names, subcategories and input fingerprints per item (item_info). Columns added in place. */
+val MIGRATION_9_10 =
+  object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiName` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiSubcategory` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiInputHash` TEXT NOT NULL DEFAULT ''")
     }
   }

@@ -203,3 +203,15 @@ data class ItemPaidRow(
   val itemNumber: String,
   val cents: Long,
 )
+
+/** One purchased item number in any store (see ItemInfoDao.purchasedItems). */
+data class PurchasedItemRow(
+  val itemNumber: String,
+  val store: String,
+  val description: String,
+  val department: Int?,
+  val spentCents: Long,
+  val trips: Int,
+  val gas: Boolean,
+  val unitCents: Long?,
+)

@@ -331,4 +331,9 @@ data class ItemInfoEntity(
   /** Category from the phone's on-device AI (Gemini Nano), for items the rules left unsure; empty = not asked. */
   @ColumnInfo(defaultValue = "") val aiCategory: String = "",
   @ColumnInfo(defaultValue = "0") val aiConfidence: Double = 0.0,
+  /** On-device AI's readable name (checked against the inputs; empty when it used other words). */
+  @ColumnInfo(defaultValue = "") val aiName: String = "",
+  @ColumnInfo(defaultValue = "") val aiSubcategory: String = "",
+  /** Fingerprint of the inputs the AI saw, plus the prompt version: asked again only when they change. */
+  @ColumnInfo(defaultValue = "") val aiInputHash: String = "",
 )

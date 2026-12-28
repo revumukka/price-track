@@ -5,13 +5,17 @@ import androidx.core.content.edit
 import com.revanthmukka.pricetrack.data.db.AppDatabase
 import com.revanthmukka.pricetrack.data.db.ItemInfoEntity
 import com.revanthmukka.pricetrack.data.db.ItemSummaryRow
+import com.revanthmukka.pricetrack.data.db.PurchasedItemRow
 import com.revanthmukka.pricetrack.di.ApplicationScope
 import com.revanthmukka.pricetrack.domain.insights.CategoryEvidence
 import com.revanthmukka.pricetrack.domain.insights.CategoryResolver
 import com.revanthmukka.pricetrack.domain.insights.CategorySource
+import com.revanthmukka.pricetrack.domain.insights.Correction
 import com.revanthmukka.pricetrack.domain.insights.CostcoBreadcrumbs
 import com.revanthmukka.pricetrack.domain.insights.DepartmentLearner
 import com.revanthmukka.pricetrack.domain.insights.DepartmentVote
+import com.revanthmukka.pricetrack.domain.insights.ItemInputs
+import com.revanthmukka.pricetrack.domain.insights.ItemUnderstanding
 import com.revanthmukka.pricetrack.domain.insights.ReceiptNameDecoder
 import com.revanthmukka.pricetrack.domain.insights.ResolvedCategory
 import com.revanthmukka.pricetrack.domain.price.ProductInfo
@@ -62,7 +66,7 @@ class ItemInfoRepository
     @param:ApplicationContext private val context: Context,
     @param:ApplicationScope private val appScope: CoroutineScope,
     private val clock: Clock,
-    private val ai: com.revanthmukka.pricetrack.data.ai.OnDeviceCategorizer,
+    private val nano: com.revanthmukka.pricetrack.data.ai.NanoInterpreter,
   ) {
     private val _coverage = MutableStateFlow<CatalogCoverage?>(null)
 
@@ -98,33 +102,137 @@ class ItemInfoRepository
         "pending" to c.pending,
         "sources" to info.groupingBy { it.categorySource.ifBlank { "none" } }.eachCount(),
         "unmappedBreadcrumbs" to unmapped,
-        "onDeviceAi" to ai.available(),
+        "onDeviceAi" to nano.refreshStatus().name,
+        "report" to report(info),
       )
     }
 
+    /** Categorization quality: source mix, share needing review, average confidence, the 20 least sure (names cut to 12 chars). */
+    private fun report(info: List<ItemInfoEntity>): Map<String, Any> {
+      val rows = info.filter { it.category.isNotBlank() }
+      val unknown = rows.count { it.category == NEEDS_REVIEW || it.categorySource == CategorySource.OTHER.name }
+      return mapOf(
+        "unknownPct" to if (rows.isEmpty()) 0.0 else unknown * 100.0 / rows.size,
+        "avgConfidence" to if (rows.isEmpty()) 0.0 else rows.sumOf { it.confidence } / rows.size,
+        "lowest" to rows.sortedBy { it.confidence }.take(LOWEST).map { "${it.readableName.take(MASK)}: ${"%.2f".format(it.confidence)}" },
+      )
+    }
+
+    // ---- On-device AI (Gemini Nano): the main interpreter of receipt items ----
+
+    private val nanoPrefs get() = context.getSharedPreferences(NANO_PREFS, Context.MODE_PRIVATE)
+
+    /** Insights asks once "Use on-device AI to sort items?" when the model can be downloaded. */
+    val nanoStatus = nano.status
+    val nanoDownload = nano.downloadProgress
+
+    fun nanoAsked(): Boolean = nanoPrefs.getBoolean(KEY_NANO_ASKED, false)
+
+    /** "Not now": not asked again. */
+    fun dismissNano() = nanoPrefs.edit { putBoolean(KEY_NANO_ASKED, true) }
+
+    /** "Turn on": download the model once, then read every item. */
+    suspend fun enableNano() {
+      nanoPrefs.edit { putBoolean(KEY_NANO_ASKED, true) }
+      if (nano.refreshStatus() == com.revanthmukka.pricetrack.data.ai.NanoStatus.DOWNLOADABLE) nano.download()
+      understandWithNano()
+    }
+
+    private suspend fun purchased(): List<PurchasedItemRow> = dao.purchasedItems().filter { !it.gas && it.itemNumber.isNotBlank() }
+
+    private fun inputsFor(
+      item: PurchasedItemRow,
+      info: ItemInfoEntity?,
+      title: String,
+    ) = ItemInputs(
+      itemNumber = item.itemNumber,
+      store = item.store,
+      storeName = com.revanthmukka.pricetrack.domain.store.Stores.displayName(item.store),
+      receiptTexts = listOf(item.description),
+      department = item.department,
+      siteName = info?.costcoName.orEmpty(),
+      breadcrumb = info?.costcoBreadcrumb.orEmpty(),
+      couponTitle = title,
+      unitPriceCents = item.unitCents,
+    )
+
+    /** The user's own category picks, newest last, as (item text, category). */
+    private suspend fun corrections(info: Map<String, ItemInfoEntity>): List<Pair<String, String>> {
+      val text = purchased().associate { it.itemNumber to it.description }
+      return db.categoryDao().all().sortedBy { it.updatedAt }.mapNotNull { o ->
+        val name = info[o.itemNumber]?.readableName?.takeIf { it.isNotBlank() } ?: text[o.itemNumber] ?: return@mapNotNull null
+        name to o.category
+      }
+    }
+
     /**
-     * Asks the phone's on-device AI about items the rules left unsure (weak decoder guess or Other),
-     * biggest spend first, [limit] per run. Foreground only (AICore blocks background use). Nothing
-     * leaves the phone; on phones without the model it does nothing.
+     * Foreground only (AICore blocks background use): asks the on-device model about items it hasn't
+     * seen, or whose inputs changed (a Costco.com name arrived), biggest spend first, a few per prompt.
+     * Answers are validated (category from our list, no invented words) and cached by an input
+     * fingerprint, so each item is asked once per change. Does nothing when the phone has no model.
      */
-    suspend fun classifyWithAi(limit: Int = AI_PER_RUN) {
-      if (!ai.available()) return
-      val spend = dao.costcoItems().associateBy { it.itemNumber }
-      val unsure =
-        dao
-          .all()
-          .filter { it.aiCategory.isBlank() && it.categorySource in AI_SOURCES && spend[it.itemNumber]?.gas == false }
-          .sortedByDescending { spend[it.itemNumber]?.spentCents ?: 0 }
+    suspend fun understandWithNano(limit: Int = NANO_PER_RUN) {
+      if (nano.refreshStatus() != com.revanthmukka.pricetrack.data.ai.NanoStatus.AVAILABLE) return
+      val info = dao.all().associateBy { it.itemNumber }
+      val titles = db.dealDao().itemTitles().groupBy({ it.itemNumber }, { it.itemName }).mapValues { (_, v) -> v.maxByOrNull { it.length }.orEmpty() }
+      val todo =
+        purchased()
+          .map { inputsFor(it, info[it.itemNumber], titles[it.itemNumber].orEmpty()) to it.spentCents }
+          .filter { (inputs, _) -> info[inputs.itemNumber]?.aiInputHash != ItemUnderstanding.inputHash(inputs) }
+          .sortedByDescending { it.second }
           .take(limit)
-      if (unsure.isEmpty()) return
+          .map { it.first }
+      if (todo.isEmpty()) return
+      val examples = corrections(info).map { (t, c) -> Correction(t, c) }
       var changed = false
-      for (row in unsure) {
-        val text = listOf(row.readableName, spend[row.itemNumber]?.description.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(" / ")
-        val answer = ai.categorize(text) ?: continue
-        dao.get(row.itemNumber)?.let { dao.upsertAll(listOf(it.copy(aiCategory = answer.category, aiConfidence = answer.probability, updatedAt = Instant.now(clock)))) }
-        changed = true
+      for (batch in todo.chunked(NANO_BATCH)) {
+        val answers = ask(batch, examples) ?: batch.flatMap { one -> ask(listOf(one), emptyList()).orEmpty().entries.map { it.toPair() } }.toMap()
+        val now = Instant.now(clock)
+        val rows =
+          batch.mapNotNull { inputs ->
+            val answer = answers[inputs.itemNumber] ?: return@mapNotNull null
+            val decoded = ReceiptNameDecoder.decode(inputs.receiptTexts.first())
+            val checked = ItemUnderstanding.reconcile(answer, decoded)
+            val old = dao.get(inputs.itemNumber) ?: ItemInfoEntity(itemNumber = inputs.itemNumber, store = inputs.store, updatedAt = now)
+            old.copy(
+              aiName = checked.name,
+              aiCategory = checked.category,
+              aiSubcategory = checked.subcategory,
+              aiConfidence = checked.confidence,
+              aiInputHash = ItemUnderstanding.inputHash(inputs),
+              updatedAt = now,
+            )
+          }
+        if (rows.isNotEmpty()) {
+          dao.upsertAll(rows)
+          changed = true
+        }
       }
       if (changed) recategorize()
+    }
+
+    private suspend fun ask(
+      batch: List<ItemInputs>,
+      examples: List<Correction>,
+    ): Map<String, com.revanthmukka.pricetrack.domain.insights.Understanding>? =
+      nano.generate(ItemUnderstanding.prompt(batch, examples), maxOutputTokens = NANO_TOKENS_PER_ITEM * batch.size)?.let { ItemUnderstanding.parse(it, batch) }
+
+    /** On-device self-test: a fixed synthetic sample, read by the model; "27/30 right" (no network). */
+    suspend fun nanoSelfTest(): String {
+      if (nano.refreshStatus() != com.revanthmukka.pricetrack.data.ai.NanoStatus.AVAILABLE) return "On-device AI is not available on this phone."
+      val sample = ItemUnderstanding.SELF_TEST.mapIndexed { i, (text, _) -> ItemInputs("t$i", "costco", "Costco", listOf(text)) }
+      var right = 0
+      var answered = 0
+      for (batch in sample.chunked(NANO_BATCH)) {
+        val answers = ask(batch, emptyList()).orEmpty()
+        batch.forEach { inputs ->
+          val expected = ItemUnderstanding.SELF_TEST[inputs.itemNumber.drop(1).toInt()].second
+          val got = answers[inputs.itemNumber]?.category ?: return@forEach
+          answered++
+          if (got == expected) right++
+        }
+      }
+      return "$right/${sample.size} right ($answered answered)"
     }
 
     private val _progress = MutableStateFlow<RecategorizeProgress?>(null)
@@ -192,13 +300,21 @@ class ItemInfoRepository
     /** Re-resolves every Costco item's readable name and automatic category. */
     suspend fun recategorize() =
       mutex.withLock {
-        val items = dao.costcoItems()
+        // Every store's items (Costco.com breadcrumbs only exist for Costco ones).
+        val all = purchased()
+        val storeOf = all.associate { it.itemNumber to it.store }
+        val items = all.map { ItemSummaryRow(it.itemNumber, it.description, it.department, it.spentCents, it.trips, it.gas) }
         if (items.isEmpty()) return@withLock
         val known = dao.all().associateBy { it.itemNumber }
         val titles = db.dealDao().itemTitles().groupBy({ it.itemNumber }, { it.itemName }).mapValues { (_, v) -> v.maxByOrNull { it.length }.orEmpty() }
         _progress.value = RecategorizeProgress(0, items.size)
         try {
-          val plan = plan(items, known, titles).map(::withAi)
+          val corrected = corrections(known)
+          val plan =
+            plan(items, known, titles).map { row ->
+              val store = storeOf[row.itemNumber] ?: row.store
+              withSimilar(withNano(row), corrected).copy(store = store)
+            }
           val now = Instant.now(clock)
           plan.chunked(CHUNK).forEachIndexed { index, chunk ->
             dao.upsertAll(chunk.map { it.copy(updatedAt = now) })
@@ -217,31 +333,59 @@ class ItemInfoRepository
       private const val KEY_VERSION = "pipeline_version"
 
       /** Bump when the decoder or the resolver changes, so everyone's items are categorized again. */
-      private const val PIPELINE_VERSION = 2
+      private const val PIPELINE_VERSION = 3
       private const val CRUMB_SEPARATOR = " > "
       private const val CHUNK = 50
       private const val MAX_NAME = 200
       private val ITEM_DIGITS = 4..8
       private const val NOT_FOUND_RETRY_DAYS = 30L
       private const val MAX_UNMAPPED = 25
-      private const val AI_PER_RUN = 40
-      const val AI_SOURCE = "AI"
+      const val NANO_SOURCE = "NANO"
+      const val NEEDS_REVIEW = "Needs review"
+      private const val NANO_PER_RUN = 60
+      private const val NANO_BATCH = 5
+      private const val NANO_TOKENS_PER_ITEM = 90
+      private const val NANO_PREFS = "on_device_ai"
+      private const val KEY_NANO_ASKED = "asked"
+      private const val LOWEST = 20
+      private const val MASK = 12
+      private const val SIMILAR_CONFIDENCE = 0.8
 
-      /** Results the on-device AI may replace: a weak decoder guess or nothing. */
-      private val AI_SOURCES = setOf(CategorySource.DECODER_LOW.name, CategorySource.OTHER.name, AI_SOURCE)
+      /** Rules results the on-device AI outranks when it is sure (never Costco.com's own category). */
+      private val NANO_OUTRANKS =
+        setOf(CategorySource.LEARNED.name, CategorySource.DECODER_HIGH.name, CategorySource.COUPON.name, CategorySource.DECODER_LOW.name, CategorySource.OTHER.name, "AI")
 
       /**
-       * The on-device AI's answer, used only where the rules were unsure (below Costco.com, learned
-       * departments, confident decoder results and coupon titles; the user's own choice still wins on read).
+       * Precedence after the rules: the store's own breadcrumb stays; otherwise a sure on-device AI
+       * answer (confidence >= 0.6, for the current inputs) wins over learned departments and the
+       * decoder, and its checked name replaces a decoded one. Nothing sure at all is "Needs review",
+       * never a silent Other. (The user's own choice wins on read.)
        */
-      fun withAi(row: ItemInfoEntity): ItemInfoEntity =
-        if (row.aiCategory.isNotBlank() && row.categorySource in setOf(CategorySource.DECODER_LOW.name, CategorySource.OTHER.name)) {
-          row.copy(category = row.aiCategory, categorySource = AI_SOURCE, confidence = AI_CONFIDENCE)
-        } else {
-          row
-        }
+      fun withNano(row: ItemInfoEntity): ItemInfoEntity {
+        val sure = row.aiInputHash.isNotBlank() && row.aiCategory.isNotBlank() && row.aiConfidence >= ItemUnderstanding.MIN_CONFIDENCE
+        val withAi =
+          if (sure && row.categorySource in NANO_OUTRANKS) {
+            row.copy(
+              category = row.aiCategory,
+              categorySource = NANO_SOURCE,
+              confidence = row.aiConfidence,
+              readableName = if (row.costcoName.isBlank() && row.aiName.isNotBlank()) row.aiName.take(MAX_NAME) else row.readableName,
+            )
+          } else {
+            row
+          }
+        return if (withAi.categorySource == CategorySource.OTHER.name) withAi.copy(category = NEEDS_REVIEW) else withAi
+      }
 
-      private const val AI_CONFIDENCE = 0.6
+      /** A user correction carries to items with nearly the same name, unless Costco.com or the AI is sure. */
+      fun withSimilar(
+        row: ItemInfoEntity,
+        corrected: List<Pair<String, String>>,
+      ): ItemInfoEntity {
+        if (row.categorySource == CategorySource.COSTCO.name || row.categorySource == NANO_SOURCE) return row
+        val category = ItemUnderstanding.similarCorrection(row.readableName, corrected) ?: return row
+        return row.copy(category = category, categorySource = CategorySource.LEARNED.name, confidence = SIMILAR_CONFIDENCE)
+      }
 
       /**
        * Pure: the item_info rows for [items], from what Costco.com showed ([known]), coupon titles

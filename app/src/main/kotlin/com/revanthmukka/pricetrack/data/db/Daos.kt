@@ -650,4 +650,14 @@ interface ItemInfoDao {
       "WHERE r.store = 'costco' AND r.channel != 'refund' AND ri.itemNumber != '' GROUP BY ri.itemNumber",
   )
   suspend fun costcoItems(): List<ItemSummaryRow>
+
+  /** Every store's purchased items (one row per item number), for the on-device AI and categories. */
+  @Query(
+    "SELECT ri.itemNumber AS itemNumber, MAX(r.store) AS store, MAX(ri.description) AS description, MAX(ri.department) AS department, " +
+      "SUM(ri.netUnitCents * (ri.qty - ri.returnedQty)) AS spentCents, COUNT(DISTINCT ri.receiptId) AS trips, MAX(r.channel = 'gas') AS gas, " +
+      "MAX(ri.unitPriceCents) AS unitCents " +
+      "FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId " +
+      "WHERE r.channel != 'refund' AND ri.itemNumber != '' GROUP BY ri.itemNumber",
+  )
+  suspend fun purchasedItems(): List<PurchasedItemRow>
 }

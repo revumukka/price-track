@@ -43,8 +43,8 @@ android {
     applicationId = "com.revanthmukka.pricetrack"
     minSdk = 29
     targetSdk = 37
-    versionCode = versionCodeOverride ?: 21
-    versionName = versionNameOverride ?: "2.6.3"
+    versionCode = versionCodeOverride ?: 22
+    versionName = versionNameOverride ?: "2.6.4"
     buildConfigField("String", "UPDATE_LATEST_URL", "\"$updateUrl\"")
     manifestPlaceholders["networkSecurityConfig"] =
       if (e2eLocalCleartext) "@xml/network_security_config_e2e" else "@xml/network_security_config"
@@ -189,8 +189,8 @@ dependencies {
   implementation(libs.androidx.hilt.navigation.compose)
 
   implementation(libs.mlkit.text.recognition)
-  // On-device Gemini Nano (AICore) to sort items the other rules can't; used only when the phone has it.
-  implementation(libs.mlkit.genai.decision)
+  // On-device Gemini Nano (AICore, ML Kit Prompt API): reads receipt items into names and categories, on the phone only.
+  implementation(libs.mlkit.genai.prompt)
   implementation(libs.play.services.code.scanner)
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)

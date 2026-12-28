@@ -170,6 +170,7 @@ private fun effectiveFilter(
 }
 
 /** Pure: the items in [category] for the filters (used by the ViewModel and tests). */
+
 /** The on-device AI's category per item number, offered on Review Other (never applied without a tap there). */
 fun aiSuggestions(info: Map<String, ItemInfoEntity>): Map<String, String> =
   info.values.filter { it.aiCategory.isNotBlank() }.associate { it.itemNumber to it.aiCategory }

@@ -279,7 +279,7 @@ class AutoCostcoPricesViewModel
             val names =
               if (paused || lookups.isBusyFor(this@AutoCostcoPricesViewModel)) emptyList() else itemInfo.nameLookupCandidates(NAMES_PER_SESSION - namesThisSession)
             // Items the rules left unsure: the phone's on-device AI, when it has one (foreground only, nothing leaves the phone).
-            runCatching { itemInfo.classifyWithAi() }
+            runCatching { itemInfo.understandWithNano() }
             if ((!plan.runs && names.isEmpty()) || !lookups.claim(this@AutoCostcoPricesViewModel)) return@launch
             if (trigger == PriceTrigger.MANUAL_REFRESH) lookedUpThisSession = 0
             val stoppedByChallenge = plan.runs && !run(plan.items)

@@ -304,4 +304,19 @@ class MigrationTest {
       assertEquals(0.0, c.getDouble(3), 0.0)
     }
   }
+
+  @Test
+  fun v9_item_info_gets_ai_name_columns() {
+    helper.createDatabase(name, 9).use { db ->
+      db.execSQL("INSERT INTO item_info (itemNumber, category, aiCategory, aiConfidence, updatedAt) VALUES ('782796', 'Beverages', 'Beverages', 0.8, 0)")
+    }
+    val db = helper.runMigrationsAndValidate(name, 10, true, MIGRATION_9_10)
+    db.query("SELECT category, aiCategory, aiConfidence, aiName, aiSubcategory, aiInputHash FROM item_info").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("Beverages", c.getString(1))
+      assertEquals(0.8, c.getDouble(2), 0.0)
+      assertEquals("", c.getString(3))
+      assertEquals("", c.getString(5))
+    }
+  }
 }
