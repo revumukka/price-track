@@ -150,6 +150,13 @@ Barcodes are drawn on the phone with ZXing; nothing is sent anywhere.
   coupon shows its "YOUR COST" price, the Deals tab shows the final price after the discount ("Final
   $29.99, Reg $34.99, $5 off"). Otherwise it uses a shelf price you add (tap **Add price**) or what you
   paid for that item. Pages read before 2.3.1 are read again once so older deals get their prices.
+  The book prints cents small and raised ("SAVE $3³⁰"); Price Track reads the glyph sizes so that is
+  $3.30, not $330. When only the digits are known it picks the plausible amount (a known price, or
+  big-ticket words like TV or mattress) and marks unclear ones **Check amount** with the scan one tap away.
+- **Product names and categories**: receipt shorthand is decoded on the phone ("KS ULF MLK" becomes
+  Kirkland Signature Ultra Filtered Milk). In the same hidden page as Costco.com prices, Price Track
+  also reads the product's name and Costco's category for your most-bought items (about 20 per visit,
+  kept for good), and learns a receipt department's category once enough of your items in it agree.
 - **Costco.com prices**: automatic while the app is open. When Costco deals have no price (or their
   price is a week old), Price Track opens costco.com search in a hidden page of its own browser (the
   site's own pages and scripts, the same session as your Costco sign-in) and reads the price the site
