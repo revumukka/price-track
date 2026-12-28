@@ -36,6 +36,9 @@ interface ReceiptDao {
   suspend fun latestCostcoDate(accountId: Long): java.time.LocalDate?
 
   /** "Receipts: 312 since Mar 2024" per member. */
+  @Query("SELECT accountId, COUNT(*) AS count, MIN(purchaseDate) AS since FROM receipts GROUP BY accountId")
+  fun observeAccountCounts(): Flow<List<MemberReceiptCount>>
+
   @Query("SELECT accountId, COUNT(*) AS count, MIN(purchaseDate) AS since FROM receipts WHERE store = 'costco' GROUP BY accountId")
   fun observeCostcoCounts(): Flow<List<MemberReceiptCount>>
 
@@ -81,6 +84,22 @@ interface ReceiptDao {
   @Transaction
   @Query("SELECT * FROM receipts WHERE id = :id")
   fun observeWithItems(id: Long): Flow<ReceiptWithItems?>
+
+  @Query("SELECT * FROM receipts WHERE id = :id")
+  suspend fun receipt(id: Long): ReceiptEntity?
+
+  @Query("SELECT id, purchaseDate, warehouseName, totalCents, channel FROM receipts WHERE accountId = :accountId AND createdAt >= :since ORDER BY purchaseDate DESC, id DESC")
+  suspend fun createdSince(
+    accountId: Long,
+    since: Instant,
+  ): List<ReviewReceiptRow>
+
+  /** The most paid per unit for each item number (a known price for the deal amount check). */
+  @Query("SELECT itemNumber, MAX(unitPriceCents) AS cents FROM receipt_items WHERE unitPriceCents > 0 GROUP BY itemNumber")
+  suspend fun maxPaidByItem(): List<ItemPaidRow>
+
+  @Query("SELECT MAX(unitPriceCents) FROM receipt_items WHERE itemNumber = :itemNumber AND unitPriceCents > 0")
+  suspend fun maxPaid(itemNumber: String): Long?
 
   @Query("SELECT id FROM receipts WHERE dedupKey = :key LIMIT 1")
   suspend fun findIdByDedupKey(key: String): Long?
@@ -273,14 +292,38 @@ interface ReceiptDao {
 }
 
 @Dao
+interface PersonDao {
+  @Query("SELECT * FROM people ORDER BY id")
+  fun observeAll(): Flow<List<PersonEntity>>
+
+  @Query("SELECT * FROM people ORDER BY id")
+  suspend fun all(): List<PersonEntity>
+
+  @Insert
+  suspend fun insert(person: PersonEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertAll(people: List<PersonEntity>)
+
+  @Query("INSERT OR IGNORE INTO skipped_receipts (dedupKey, skippedAt) VALUES (:dedupKey, :at)")
+  suspend fun skipReceipt(
+    dedupKey: String,
+    at: Long,
+  )
+
+  @Query("SELECT dedupKey FROM skipped_receipts")
+  suspend fun skippedReceiptKeys(): List<String>
+}
+
+@Dao
 interface AccountDao {
-  @Query("SELECT * FROM accounts ORDER BY sortOrder, id")
+  @Query("SELECT * FROM store_accounts ORDER BY sortOrder, id")
   fun observeAll(): Flow<List<AccountEntity>>
 
-  @Query("SELECT * FROM accounts ORDER BY sortOrder, id")
+  @Query("SELECT * FROM store_accounts ORDER BY sortOrder, id")
   suspend fun all(): List<AccountEntity>
 
-  @Query("SELECT * FROM accounts WHERE id = :id")
+  @Query("SELECT * FROM store_accounts WHERE id = :id")
   suspend fun get(id: Long): AccountEntity?
 
   @Insert
@@ -292,10 +335,10 @@ interface AccountDao {
   @Update
   suspend fun updateAll(accounts: List<AccountEntity>)
 
-  @Query("DELETE FROM accounts WHERE id = :id")
+  @Query("DELETE FROM store_accounts WHERE id = :id")
   suspend fun delete(id: Long)
 
-  @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM accounts")
+  @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM store_accounts")
   suspend fun nextSortOrder(): Int
 }
 
@@ -367,6 +410,13 @@ interface DealDao {
 
 @Dao
 interface AdjustmentDao {
+  /** Merging duplicate deals: claimed/dismissed history moves to the kept deal (open ones are recomputed). */
+  @Query("UPDATE OR IGNORE adjustments SET dealId = :to WHERE dealId = :from AND status NOT IN ('ELIGIBLE', 'UPCOMING')")
+  suspend fun moveResolved(
+    from: Long,
+    to: Long,
+  )
+
   @Query(
     """
     SELECT a.id, a.receiptItemId, a.dealId, a.savingsPerUnitCents, a.totalSavingsCents, a.estimatedSaleCents,

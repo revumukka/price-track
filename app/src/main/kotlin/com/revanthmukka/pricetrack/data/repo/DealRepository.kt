@@ -1,5 +1,6 @@
 package com.revanthmukka.pricetrack.data.repo
 
+import androidx.core.content.edit
 import androidx.room.withTransaction
 import com.revanthmukka.pricetrack.data.db.AppDatabase
 import com.revanthmukka.pricetrack.data.db.CouponPageEntity
@@ -127,13 +128,70 @@ class DealRepository
       url: String,
       found: Boolean,
       warehouse: Boolean = false,
-    ) = dao.setOnlinePrice(dealId, onlineCents, finalCents, url.take(500), Instant.now(clock), onlineStatusOf(found, warehouse))
+    ) {
+      dao.setOnlinePrice(dealId, onlineCents, finalCents, url.take(500), Instant.now(clock), onlineStatusOf(found, warehouse))
+      recheckAmount(dealId)
+    }
 
     /** The shelf price the user typed for a deal (null clears it). */
     suspend fun setShelfPrice(
       dealId: Long,
       cents: Long?,
-    ) = dao.setShelfPrice(dealId, cents)
+    ) {
+      dao.setShelfPrice(dealId, cents)
+      recheckAmount(dealId)
+    }
+
+    /** A price for the deal just became known: fix a misread amount now and update suggestions. */
+    private suspend fun recheckAmount(dealId: Long) {
+      val deal = dao.get(dealId) ?: return
+      val fixed = sanitized(deal, db.receiptDao().maxPaid(deal.itemNumber)) ?: return
+      dao.update(fixed)
+      matching.recompute()
+    }
+
+    /**
+     * Once, after updating to 2.5.3: deals saved under the old dedup key (which included the amount,
+     * so a corrected re-read added a second row) get the new key; duplicates merge into one row (the
+     * newest reading's amounts, the oldest id; claimed history moves along). Then every amount is
+     * checked and suggestions are recomputed.
+     */
+    suspend fun repairOnce(prefs: android.content.SharedPreferences) {
+      if (prefs.getInt(KEY_REPAIR, 0) >= REPAIR_VERSION) return
+      db.withTransaction {
+        val groups =
+          dao.all().groupBy { d ->
+            dedupKey(d.itemNumber, d.store, d.source, d.promoType, d.promoStart, d.promoEnd, d.matchKeywords)
+          }
+        for ((key, rows) in groups) {
+          val keep = rows.minBy { it.id }
+          val newest = rows.maxWith(compareBy<DealEntity> { it.fetchedAt }.thenBy { it.id })
+          for (other in rows) {
+            if (other.id == keep.id) continue
+            db.adjustmentDao().moveResolved(other.id, keep.id)
+            dao.delete(other.id)
+          }
+          val merged =
+            keep.copy(
+              dedupKey = key,
+              discountCents = newest.discountCents,
+              promoPriceCents = newest.promoPriceCents,
+              regularPriceCents = newest.regularPriceCents ?: keep.regularPriceCents,
+              finalPriceCents = newest.finalPriceCents ?: keep.finalPriceCents,
+              quantityLimit = newest.quantityLimit ?: keep.quantityLimit,
+              notes = newest.notes,
+              ocrText = newest.ocrText.ifEmpty { keep.ocrText },
+              fetchedAt = newest.fetchedAt,
+              shelfPriceCents = rows.firstNotNullOfOrNull { it.shelfPriceCents },
+              onlinePriceCents = newest.onlinePriceCents ?: rows.firstNotNullOfOrNull { it.onlinePriceCents },
+              onlineFinalCents = newest.onlineFinalCents ?: rows.firstNotNullOfOrNull { it.onlineFinalCents },
+            )
+          if (merged != keep) dao.update(merged)
+        }
+      }
+      matching.recompute()
+      prefs.edit { putInt(KEY_REPAIR, REPAIR_VERSION) }
+    }
 
     suspend fun knownPageRanges(postUrl: String): List<DateRange> =
       dao.pageRanges(postUrl).mapNotNull { r ->
@@ -174,7 +232,7 @@ class DealRepository
         PromoType.AMOUNT_OFF -> require((deal.discountCents ?: 0) > 0) { "Enter the dollar amount off." }
         PromoType.FIXED_PRICE -> require(deal.promoPriceCents != null && deal.promoPriceCents >= 0) { "Enter the sale price." }
       }
-      val key = dedupKey(itemNumber, deal, keywordStr)
+      val key = dedupKey(itemNumber, deal.store, deal.source, deal.promoType, deal.promoStart, deal.promoEnd, keywordStr)
       val existing = dao.findByDedupKey(key)
       if (existing == null) {
         dao.insert(
@@ -201,43 +259,54 @@ class DealRepository
           ),
         )
       } else {
+        // A newer reading of the same deal replaces what the older one read (same id, so suggestions stay linked).
         dao.update(
           existing.copy(
             itemName = deal.itemName.trim().ifEmpty { existing.itemName }.take(200),
             sourceUrl = deal.sourceUrl.trim().ifEmpty { existing.sourceUrl },
             notes = deal.notes.trim().ifEmpty { existing.notes }.take(500),
-            quantityLimit = deal.quantityLimit ?: existing.quantityLimit,
+            discountCents = deal.discountCents,
+            promoPriceCents = deal.promoPriceCents,
+            quantityLimit = deal.quantityLimit,
             ocrText = deal.ocrText.trim().ifEmpty { existing.ocrText }.take(1_000),
-            regularPriceCents = deal.regularPriceCents ?: existing.regularPriceCents,
-            finalPriceCents = deal.finalPriceCents ?: existing.finalPriceCents,
+            regularPriceCents = deal.regularPriceCents,
+            finalPriceCents = deal.finalPriceCents,
+            // A Costco.com final computed from the old amount is recomputed by the amount check.
+            onlineFinalCents = if (deal.discountCents != existing.discountCents) null else existing.onlineFinalCents,
             fetchedAt = now,
           ),
         )
       }
     }
 
+    /** Identity of a deal: item, store, source, type, dates and keywords. Never the amount, so a corrected re-read updates the same row. */
     private fun dedupKey(
       itemNumber: String,
-      deal: NewDeal,
+      store: String,
+      source: String,
+      promoType: PromoType,
+      promoStart: LocalDate,
+      promoEnd: LocalDate?,
       keywords: String,
     ): String {
       val raw =
         listOf(
           itemNumber,
-          deal.store,
-          deal.source.lowercase(),
+          store,
+          source.lowercase(),
           "ALL",
-          deal.promoType.name,
-          deal.promoStart.toString(),
-          deal.promoEnd?.toString().orEmpty(),
-          deal.promoPriceCents?.toString().orEmpty(),
-          deal.discountCents?.toString().orEmpty(),
+          promoType.name,
+          promoStart.toString(),
+          promoEnd?.toString().orEmpty(),
           keywords,
         ).joinToString("|")
       val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
       return digest.joinToString("") { "%02x".format(it) }.take(32)
     }
   }
+
+private const val KEY_REPAIR = "deal_repair_version"
+private const val REPAIR_VERSION = 1
 
 /**
  * Version of the coupon page reading (OCR cards, dates, prices). Raise it when parsing improves:

@@ -6,7 +6,7 @@ object MembershipCards {
    * Best guess of the store from a typed or scanned card number, or null when unsure.
    *
    * Conservative heuristics on the digits only (spaces and dashes are ignored):
-   *  - Sam's Club: 13 to 17 digits starting with "101", or 14 to 17 digits (the card barcode);
+   *  - Sam's Club: 13 to 17 digits starting with "101" (the card barcode);
    *  - Costco: a 12-digit member number, or a 13-digit card barcode starting with "1".
    *
    * 13 digits starting with "101" is read as Sam's Club; the UI always asks to confirm.
@@ -18,7 +18,6 @@ object MembershipCards {
     val d = normalize(number)
     return when {
       d.length in 13..17 && d.startsWith("101") -> StoreIds.SAMS_CLUB
-      d.length in 14..17 -> StoreIds.SAMS_CLUB
       d.length == 12 -> StoreIds.COSTCO
       d.length == 13 && d.startsWith("1") -> StoreIds.COSTCO
       else -> null

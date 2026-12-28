@@ -38,6 +38,8 @@ class MatchingEngine
           val today = LocalDate.now(clock)
           val now = Instant.now(clock)
           db.withTransaction {
+            // Misread coupon amounts are fixed first, with every price known by now.
+            sanitizeDeals(db)
             val items =
               db.receiptDao().matchItems().map {
                 MatchItem(

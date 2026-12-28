@@ -13,7 +13,7 @@ class MembershipCardsTest {
   @Test fun sams_numbers() {
     assertEquals(StoreIds.SAMS_CLUB, MembershipCards.detectStore("10100000000000001"))
     assertEquals(StoreIds.SAMS_CLUB, MembershipCards.detectStore("1010000000001"))
-    assertEquals(StoreIds.SAMS_CLUB, MembershipCards.detectStore("71234567890123"))
+    assertNull(MembershipCards.detectStore("71234567890123"))
     assertEquals(StoreIds.SAMS_CLUB, MembershipCards.detectStore("101-2345-6789-0123"))
   }
 

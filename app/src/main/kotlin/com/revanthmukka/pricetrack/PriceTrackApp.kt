@@ -39,6 +39,8 @@ class PriceTrackApp :
 
   @Inject lateinit var itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository
 
+  @Inject lateinit var deals: com.revanthmukka.pricetrack.data.repo.DealRepository
+
   @Inject @ApplicationScope
   lateinit var appScope: CoroutineScope
 
@@ -57,6 +59,8 @@ class PriceTrackApp :
     updates.cleanUpOnStart()
     // Readable names and better categories for items saved before 2.5.2 (once, in the background).
     itemInfo.recategorizeIfNeeded()
+    // Once after 2.5.3: merge deals a corrected re-read had duplicated, then fix misread amounts.
+    appScope.launch { runCatching { deals.repairOnce(getSharedPreferences("deal_repair", MODE_PRIVATE)) } }
     // Keep the home-screen widget in step with what the app shows.
     appScope.launch {
       adjustments

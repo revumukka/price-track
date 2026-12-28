@@ -323,7 +323,8 @@ class CostcoSyncViewModel
         }
         is BridgeMessage.Error -> {
           // Never silent: the member's sync status shows the failure on Home too.
-          _state.value.account?.let { a -> viewModelScope.launch { accounts.recordSync(a.id, false, "Sync failed") } }
+          val status = BridgeProtocol.statusFor(msg.message)
+          _state.value.account?.let { a -> viewModelScope.launch { accounts.recordSync(a.id, false, "Sync failed", status) } }
           // Keep whatever arrived before the failure so the user does not lose it.
           if (collected.isNotEmpty()) {
             finish(BridgeProtocol.friendlyError(msg.message))
