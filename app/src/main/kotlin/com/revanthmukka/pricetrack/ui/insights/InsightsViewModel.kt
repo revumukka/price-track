@@ -170,6 +170,10 @@ private fun effectiveFilter(
 }
 
 /** Pure: the items in [category] for the filters (used by the ViewModel and tests). */
+/** The on-device AI's category per item number, offered on Review Other (never applied without a tap there). */
+fun aiSuggestions(info: Map<String, ItemInfoEntity>): Map<String, String> =
+  info.values.filter { it.aiCategory.isNotBlank() }.associate { it.itemNumber to it.aiCategory }
+
 fun categoryDetail(
   category: String,
   lines: List<PurchaseLine>,
@@ -330,7 +334,7 @@ class InsightsViewModel
           if (name.isEmpty()) {
             flowOf(null)
           } else {
-            combine(sources, accounts, filter) { (l, o, i), a, f -> categoryDetail(name, l, o, i, a, f, LocalDate.now(clock)) }.flowOn(Dispatchers.Default)
+            combine(sources, accounts, filter) { (l, o, i), a, f -> categoryDetail(name, l, o, i, a, f, LocalDate.now(clock), aiSuggestions(i)) }.flowOn(Dispatchers.Default)
           }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
