@@ -7,7 +7,6 @@ import com.revanthmukka.pricetrack.domain.DealSources
 import com.revanthmukka.pricetrack.domain.account.ReceiptOwnership
 import com.revanthmukka.pricetrack.domain.export.ExportAccount
 import com.revanthmukka.pricetrack.domain.export.ExportBundle
-import com.revanthmukka.pricetrack.domain.export.ExportCodec
 import com.revanthmukka.pricetrack.domain.export.ExportDeal
 import com.revanthmukka.pricetrack.domain.export.ExportItem
 import com.revanthmukka.pricetrack.domain.export.ExportPurchase

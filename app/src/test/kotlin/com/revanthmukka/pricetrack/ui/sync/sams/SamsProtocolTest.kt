@@ -39,7 +39,7 @@ class SamsProtocolTest {
     val template = File("src/main/assets/sams_receipts.js").readText()
     val script = SamsProtocol.script(template, attempt = 9, mode = "full", since = "bad", known = listOf("S410-001", "x'); alert(1);//"))
     assertFalse(Regex("__[A-Z]+__").containsMatchIn(script))
-    assertTrue(script.contains("var ATTEMPT = 3;"))
+    assertTrue(script.contains("var ATTEMPT = ${SamsProtocol.MAX_ATTEMPT};"))
     assertTrue(script.contains("var MODE = 'full';"))
     assertTrue(script.contains("var SINCE = '';"))
     assertTrue(script.contains("var KNOWN = [\"S410-001\"];"))

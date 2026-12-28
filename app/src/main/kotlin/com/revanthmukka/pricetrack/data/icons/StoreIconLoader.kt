@@ -175,7 +175,7 @@ class StoreIconLoader
 
       @Suppress("DiscouragedApi") // icon packs are looked up by name: that's the appfilter contract
       val id = res.getIdentifier(name, "drawable", pack).takeIf { it != 0 } ?: return null
-      return runCatching { res.getDrawable(id, null) }.getOrNull()
+      return runCatching { androidx.core.content.res.ResourcesCompat.getDrawable(res, id, null) }.getOrNull()
     }
 
     /** res/xml/appfilter.xml (compiled) or assets/appfilter.xml of an icon pack, as (component, drawable) pairs. */

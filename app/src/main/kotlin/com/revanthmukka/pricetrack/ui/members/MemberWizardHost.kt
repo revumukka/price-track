@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.ui.AccountsViewModel
 
 /** Wizard target meaning "a new member". */

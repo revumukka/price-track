@@ -197,7 +197,7 @@ class StoresLayoutTest {
   }
 
   @Test
-  @Config(qualifiers = "w411dp-h891dp-xxhdpi-night")
+  @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
   fun picker_dark() {
     compose.setContent {
       PriceTrackTheme(darkTheme = true) {
