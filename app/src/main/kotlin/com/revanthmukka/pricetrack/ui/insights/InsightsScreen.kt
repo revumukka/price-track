@@ -167,6 +167,7 @@ fun InsightsPane(
         viewModel.openItem(it)
       },
       onMove = viewModel::moveToCategory,
+      onAccept = viewModel::acceptSuggestions,
     )
   }
   val item = detail ?: return

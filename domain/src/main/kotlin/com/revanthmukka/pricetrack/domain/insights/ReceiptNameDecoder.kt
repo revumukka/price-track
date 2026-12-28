@@ -166,6 +166,9 @@ object ReceiptNameDecoder {
     }
     val out = mutableListOf<Token>()
     var i = 0
+    val expanded = raw.flatMap { if (it is Token.Word) splitInWordSize(it.text) else listOf(it) }
+    raw.clear()
+    raw += expanded
     while (i < raw.size) {
       val t = raw[i]
       val next = raw.getOrNull(i + 1)
@@ -178,6 +181,29 @@ object ReceiptNameDecoder {
       }
     }
     return out
+  }
+
+  private val inWordSize = Regex("(\\d+(?:\\.\\d+)?)($UNITS)")
+
+  /**
+   * "KSWTR40PK" is KSWTR then a 40 pk size; "24CTEGGS" is a 24 ct size then EGGS. Words that are in
+   * the dictionary (PS5, K9) or have no unit after their digits (SPF50) stay whole.
+   */
+  private fun splitInWordSize(word: String): List<Token> {
+    if (word.none { it.isDigit() } || lookup(normalizeKey(word)) != null) return listOf(Token.Word(word))
+    for (m in inWordSize.findAll(word)) {
+      val before = word.substring(0, m.range.first)
+      val after = word.substring(m.range.last + 1)
+      // The number must start a digit run and the rest must be plain letters (or nothing).
+      if (before.lastOrNull()?.isDigit() == true || after.firstOrNull()?.isDigit() == true) continue
+      if (!before.all { it in 'A'..'Z' } || !after.all { it in 'A'..'Z' }) continue
+      return listOfNotNull(
+        before.takeIf { it.isNotEmpty() }?.let { Token.Word(it) },
+        Token.Size("${m.groupValues[1]} ${unitWords.getValue(m.groupValues[2])}"),
+        after.takeIf { it.isNotEmpty() }?.let { Token.Word(it) },
+      )
+    }
+    return listOf(Token.Word(word))
   }
 
   private class Piece(
@@ -206,14 +232,33 @@ object ReceiptNameDecoder {
 
   private val vowels = setOf('A', 'E', 'I', 'O', 'U')
 
+  /**
+   * Greedy split of a fused token into dictionary words (KSWTR is KS + WTR, CHKNBRST is CHKN + BRST):
+   * 2 to 4 parts of 2+ letters, longest first part first. At least one part must be an abbreviation
+   * (no vowels) and one must carry a category, so real words (PANCAKE, BRANDYWINE) are never split.
+   */
   private fun fusedSplit(key: String): List<Piece>? {
-    if (key.length < 6 || !key.all { it in 'A'..'Z' }) return null
-    for (cut in key.length - 3 downTo 3) {
-      val left = entries[key.substring(0, cut)] ?: continue
-      val rightKey = key.substring(cut)
-      val (right, suffix) = lookup(rightKey) ?: continue
-      val abbreviated = key.substring(0, cut).none { it in vowels } || rightKey.none { it in vowels }
-      if (abbreviated && (left.category != null || right.category != null)) return listOf(piece(left, ""), piece(right, suffix))
+    if (key.length < 4 || !key.all { it in 'A'..'Z' }) return null
+    val parts = segment(key, 4) ?: return null
+    if (parts.size < 2) return null
+    val abbreviated = parts.any { (k, _) -> k.none { it in vowels } }
+    if (!abbreviated || parts.none { it.second.first.category != null }) return null
+    return parts.map { (_, hit) -> piece(hit.first, hit.second) }
+  }
+
+  private fun segment(
+    key: String,
+    maxParts: Int,
+  ): List<Pair<String, Pair<Entry, String>>>? {
+    if (maxParts == 0) return null
+    for (cut in key.length downTo 2) {
+      val head = key.substring(0, cut)
+      val rest = key.substring(cut)
+      if (rest.length == 1) continue
+      val hit = (if (rest.isEmpty()) lookup(head) else entries[head]?.let { it to "" }) ?: continue
+      if (rest.isEmpty()) return listOf(head to hit)
+      val tail = segment(rest, maxParts - 1) ?: continue
+      return listOf(head to hit) + tail
     }
     return null
   }
@@ -291,7 +336,7 @@ object ReceiptNameDecoder {
         .replaceFirstChar { it.uppercase() }
         .let { if (sizes.isEmpty()) it else listOf(it, sizes.joinToString(", ")).filter(String::isNotEmpty).joinToString(", ") }
         .ifEmpty { description.trim() }
-    val (category, confidence) = score(pieces)
+    val (category, confidence) = score(pieces, sizes.isNotEmpty())
     return DecodedName(name, category, confidence)
   }
 
@@ -309,7 +354,23 @@ object ReceiptNameDecoder {
     return null
   }
 
-  private fun score(pieces: List<Piece>): Pair<String?, Double> {
+  private val grocery =
+    setOf(
+      Categories.PRODUCE,
+      Categories.MEAT,
+      Categories.DAIRY,
+      Categories.BAKERY,
+      Categories.PANTRY,
+      Categories.FROZEN,
+      Categories.SNACKS,
+      Categories.BEVERAGES,
+    )
+
+  /** [sized]: a pack size or weight (40 pk, 64 oz) backs up a food word, so grocery scores get a nudge. */
+  private fun score(
+    pieces: List<Piece>,
+    sized: Boolean,
+  ): Pair<String?, Double> {
     val scoring = pieces.filter { it.category != null && it.weight > 0 }
     if (scoring.isEmpty()) return null to 0.0
     val totals = LinkedHashMap<String, Double>()
@@ -317,6 +378,7 @@ object ReceiptNameDecoder {
       val bonus = if (scoring.size > 1 && index == scoring.lastIndex) 1.25 else 1.0
       totals[p.category!!] = (totals[p.category] ?: 0.0) + p.weight * bonus
     }
+    if (sized) totals.keys.filter { it in grocery }.forEach { totals[it] = totals.getValue(it) + 0.5 }
     val ranked = totals.entries.sortedByDescending { it.value }
     val top = ranked[0].value
     val second = ranked.getOrNull(1)?.value ?: 0.0

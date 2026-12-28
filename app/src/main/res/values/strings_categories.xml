@@ -25,4 +25,10 @@
     <string name="categories_move_title">Move to category</string>
     <string name="categories_move_confirm">Move</string>
     <string name="categories_clear_selection">Clear selection</string>
+    <plurals name="categories_review">
+        <item quantity="one">%d item has a better fit</item>
+        <item quantity="other">%d items have a better fit</item>
+    </plurals>
+    <string name="categories_accept_all">Accept all</string>
+    <string name="categories_suggestion">Move to %1$s</string>
 </resources>
