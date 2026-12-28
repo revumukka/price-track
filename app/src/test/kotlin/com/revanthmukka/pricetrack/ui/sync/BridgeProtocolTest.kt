@@ -143,7 +143,12 @@ class BridgeProtocolTest {
     val capture = File("src/main/assets/costco_capture.js").readText()
     assertTrue(capture.contains("costco-x-authorization"))
     assertTrue(capture.contains(".costco.com"))
-    assertFalse(capture.contains("postMessage"))
+    // Since 2.6.1 it posts one thing to the app: a route change (kind and path, query cut off). Never headers, tokens or bodies.
+    val posts = capture.lines().filter { it.contains("postMessage(") }
+    assertEquals(1, posts.size)
+    assertTrue(posts.single().contains("type: 'route'"))
+    assertTrue(posts.single().contains("split('?')[0]"))
+    listOf("headers", "authorization", "cookie", "body", "token").forEach { assertFalse(posts.single().contains(it, ignoreCase = true)) }
     // Records the site's request bodies and receipt responses, never sign-in traffic or passwords.
     assertTrue(capture.contains("__cpwRawFetch"))
     assertTrue(capture.contains("signin|logon|login"))

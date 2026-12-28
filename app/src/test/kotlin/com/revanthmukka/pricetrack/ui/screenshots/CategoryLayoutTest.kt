@@ -96,7 +96,7 @@ class CategoryLayoutTest {
     onMove: (List<String>, String) -> Unit = { _, _ -> },
   ) {
     PriceTrackTheme(darkTheme = false) {
-      Surface(Modifier.fillMaxSize()) { CategoryContent(detail, mapOf(1L to me, 2L to partner), true, onOpen, onMove) }
+      Surface(Modifier.fillMaxSize()) { CategoryContent(detail, mapOf(1L to me, 2L to partner), true, onOpen, onMove, {}) }
     }
   }
 

@@ -119,7 +119,7 @@ fun CategoryContent(
   showMembers: Boolean,
   onOpenItem: (ItemKey) -> Unit,
   onMove: (List<String>, String) -> Unit,
-  onAccept: (Map<String, String>) -> Unit = {},
+  onAccept: (Map<String, String>) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var query by rememberSaveable(detail.category) { mutableStateOf("") }
