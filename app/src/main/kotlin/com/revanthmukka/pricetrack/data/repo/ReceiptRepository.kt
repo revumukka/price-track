@@ -348,12 +348,17 @@ class ReceiptRepository
       val expires = expiresFor(receipt)
       val added = mutableListOf<ReceiptItemEntity>()
       for (item in receipt.items) {
-        val match = pool.firstOrNull { it.itemNumber == item.itemNumber }
+        val match =
+          pool.firstOrNull { it.itemNumber == item.itemNumber }
+            // Sam's list lines are keyed by catalog id or name until the detail gives the item number.
+            ?: pool.firstOrNull { receipt.store != StoreIds.COSTCO && sameName(it.description, item.description) }
         if (match != null) {
           pool.remove(match)
           if (item.unitPriceCents > 0) {
             dao.updateItem(
               match.copy(
+                itemNumber = item.itemNumber,
+                idType = item.idType ?: Stores[receipt.store]?.primaryIdType ?: match.idType,
                 description = item.description.ifBlank { match.description },
                 qty = item.qty,
                 unitPriceCents = item.unitPriceCents,
@@ -363,7 +368,7 @@ class ReceiptRepository
             )
             changed = true
           }
-        } else if (incomplete && existing.none { it.itemNumber == item.itemNumber }) {
+        } else if (incomplete && existing.none { it.itemNumber == item.itemNumber || (receipt.store != StoreIds.COSTCO && sameName(it.description, item.description)) }) {
           added += item.toEntity(receiptId, expires, receipt.store)
         }
       }
@@ -541,11 +546,19 @@ class ReceiptRepository
       department = department,
       fuelQuantity = fuelQuantity,
       fuelPriceMilli = fuelPriceMilli,
-      idType = Stores[store]?.primaryIdType ?: IdTypes.COSTCO_ITEM,
+      idType = idType ?: Stores[store]?.primaryIdType ?: IdTypes.COSTCO_ITEM,
     )
   }
 
 private const val MAX_DIAG_LINES = 40
+
+private fun sameName(
+  a: String,
+  b: String,
+): Boolean {
+  val x = a.lowercase().filter(Char::isLetterOrDigit)
+  return x.length >= 3 && x == b.lowercase().filter(Char::isLetterOrDigit)
+}
 
 /** A member's next Costco sync: full history or incremental, plus receipts it can skip. */
 data class SyncPlan(

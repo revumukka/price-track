@@ -43,7 +43,9 @@ var CFG = {
   /* 2.6.1: the importer fails before it starts: the app still hears about it. */
   'sams-script-error': { start: 'home', mode: 'incremental', brokenLocation: true },
   /* 2.6.2: one year filter fails: the history must not be marked complete. */
-  'sams-filter-error': { start: 'home', mode: 'full', spa: true, failYear: 'year-1' }
+  'sams-filter-error': { start: 'home', mode: 'full', spa: true, failYear: 'year-1' },
+  /* 2.6.5: the list has no prices; the importer opens an order page (full load), reads the site's detail call, repeats it for the rest. */
+  'sams-detail-nav': { start: 'home', mode: 'full', spa: true, unpricedList: true }
 }[SCENARIO] || { start: 'home', mode: 'incremental' };
 var IMPORT_MODE = CFG.mode;
 var MEMBER = '1010101010101010';
@@ -78,6 +80,23 @@ function kind(o, k, days) { o._kind = k; o._days = days; if (k !== 'in-club') { 
 var ORCH = [kind(orch(1, 2, [[1, 'SAMPLE BREAD', 3.98]]), 'in-club', 2), kind(orch(2, 30, [[2, 'SAMPLE EGGS', 5.48], [3, 'SAMPLE MILK', 4.12]]), 'in-club', 30),
   kind(orch(3, 300, [[4, 'SAMPLE TENT', 99.0]]), 'online', 300), kind(orch(4, 400, [[5, 'UNLEADED', 36.24]]), 'fuel', 400), kind(orch(5, 500, [[6, 'SAMPLE CHAIR', 45.0]]), 'in-club', 500)];
 function dayDiffOrch(o) { return o._days; }
+var DETAIL_OP = '/orchestra/cph/graphql/getOrderDetails/';
+/* The list's item shape (no prices, no Sam's item number; in-club items may have no catalog id). */
+function listForm(o) {
+  o.groups.forEach(function (g) {
+    g.items = g.items.map(function (it, i) {
+      return { id: it.id, uniqueId: 'u' + it.id, offerId: null, usItemId: i === 0 && o._first !== false ? null : String(55500000 + +it.itemNumber.slice(-2)),
+        salesUnitType: 'EACH', quantity: it.quantity, imageInfo: { thumbnailUrl: 'https://example.com/i.png' }, name: it.name, isUnavailable: false, statusCode: 'PURCHASED' };
+    });
+  });
+  return o;
+}
+function siteOrderDetail(id) {
+  siteCalling = true;
+  window.fetch(ORIGIN + DETAIL_OP + 'f9e8d7?variables=' + encodeURIComponent(JSON.stringify({ orderId: id, includeTax: true })), { method: 'GET', credentials: 'include',
+    headers: { authorization: 'Bearer synthetic-site-token', 'x-apollo-operation-name': 'getOrderDetails' } });
+  siteCalling = false;
+}
 function siteOrchestra() {
   siteCalling = true;
   var vars = { input: { cursor: null, filterIds: [] } };
@@ -146,8 +165,15 @@ function server(url, init) {
         { label: 'In Club', singleChoiceFilters: [{ id: 'in-club', label: 'In Club' }] },
         { label: 'Online', singleChoiceFilters: [{ id: 'online', label: 'Online' }] },
         { label: 'Fuel', singleChoiceFilters: [{ id: 'fuel', label: 'Fuel' }] }],
-      pageInfo: { nextPageCursor: next, prevPageCursor: null }, orders: pool.slice(start, start + size).map(function (o) { var c = JSON.parse(JSON.stringify(o)); delete c._kind; delete c._days; return c; }),
+      pageInfo: { nextPageCursor: next, prevPageCursor: null }, orders: pool.slice(start, start + size).map(function (o) { var c = JSON.parse(JSON.stringify(o)); delete c._kind; delete c._days; return CFG.unpricedList ? listForm(c) : c; }),
       searchInfo: { term: null } } } });
+  }
+  if (String(url).indexOf(DETAIL_OP) >= 0) {
+    var dv = JSON.parse(query(url).variables || '{}');
+    var src2 = ORCH.filter(function (o) { return o.id === dv.orderId; })[0];
+    if (!src2) { return response(200, { data: { order: null } }); }
+    var full = JSON.parse(JSON.stringify(src2)); delete full._kind; delete full._days;
+    return response(200, { data: { order: full } });
   }
   if (String(url).indexOf('/api/graphql') >= 0) {
     var body = JSON.parse(init.body || '{}');
@@ -227,7 +253,7 @@ window.location = { href: ORIGIN + '/', pathname: '/', hash: '', host: 'www.sams
   assign: function (u) {
     assigned.push(String(u));
     // The SPA scenario: the site's router turns the visit into a client-side route (no page load).
-    if (CFG.spa) { window.history.pushState({}, '', String(u)); PAGE.kind = 'history'; siteOrchestra(); }
+    if (CFG.spa && String(u).indexOf('/en/orders/') < 0) { window.history.pushState({}, '', String(u)); PAGE.kind = 'history'; siteOrchestra(); }
   } };
 var assigned = [];
 function go(path) { window.location.href = ORIGIN + path; window.location.pathname = path.split('?')[0]; }
@@ -282,6 +308,13 @@ function preImport() {
 function onNavigate() {
   var nav = messages.filter(function (m) { return m.type === 'navigate'; }).pop();
   go(nav.url.replace(ORIGIN, ''));
+  if (nav.url.indexOf('/en/orders/') >= 0) {
+    // A full load: a new document with an empty capture, and the order page loads its own detail.
+    window.__ptSamsCaptured = undefined;
+    PAGE.kind = 'detail';
+    siteOrderDetail(decodeURIComponent(nav.url.split('/en/orders/')[1]));
+    return;
+  }
   PAGE.kind = 'history';
   siteList('club');
   siteDetail('S4100000001');
@@ -296,7 +329,13 @@ function results() {
   var receiptMsgs = messages.filter(function (m) { return m.type === 'receipts'; });
   var posted = [].concat.apply([], receiptMsgs.map(function (m) { return m.receipts; }));
   var byId = {};
-  posted.forEach(function (r) { var id = r._pt && r._pt.id; if (!byId[id] || (r.items || []).length > (byId[id].items || []).length) { byId[id] = r; } });
+  function pricedCount(r) {
+    var n = 0;
+    (r.items || []).concat.apply(r.items || [], (r.groups || []).map(function (g) { return g.items || []; })).forEach(function (it) { if (it.priceInfo || it.unitPrice || it.amount) { n++; } });
+    return n;
+  }
+  function score(r) { return pricedCount(r) * 1000 + (r.items || []).length + (r.groups || []).reduce(function (a, g) { return a + (g.items || []).length; }, 0); }
+  posted.forEach(function (r) { var id = r._pt && r._pt.id; if (!byId[id] || score(r) > score(byId[id])) { byId[id] = r; } });
   var importer = calls.filter(function (c) { return !c.site; });
   var outbound = JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts'; }));
   ['SAMPLE', MEMBER, SECRET_NAME, 'S41000000', 'W52000000', 'px-made-by-page', '980100'].forEach(function (s) {
@@ -381,6 +420,17 @@ function results() {
     check(diag && diag.filterRuns && diag.filterRuns.length >= 6 && diag.filterRuns.every(function (r) { return !r.error; }), 'per-filter runs missing: ' + JSON.stringify(diag && diag.filterRuns));
     var hist2 = messages.filter(function (m) { return m.type === 'history'; }).pop();
     check(hist2 && hist2.complete === true, 'history should be complete after every year filter');
+  } else if (SCENARIO === 'sams-detail-nav') {
+    check(errors.length === 0 && !!done, 'unexpected error or no done: ' + JSON.stringify(errors).slice(0, 200));
+    var dids = Object.keys(byId);
+    check(dids.length === 5 && dids.every(function (k) { return pricedCount(byId[k]) >= 1; }), 'every trip should end with priced lines: ' + dids.map(function (k) { return k + '=' + pricedCount(byId[k]); }).join(','));
+    var navs = messages.filter(function (m) { return m.type === 'navigate'; }).map(function (m) { return m.url.replace(ORIGIN, ''); });
+    check(navs.some(function (u) { return u === '/en/orders/20001234001'; }), 'should open the first order page by id: ' + JSON.stringify(navs));
+    var dreq = importer.filter(function (c) { return c.url.indexOf(DETAIL_OP) >= 0; });
+    var dvars = dreq.map(function (c) { return JSON.parse(query(c.url).variables); });
+    check(dreq.length === 4 && dvars.every(function (v) { return v.includeTax === true && /^2000123400\d$/.test(v.orderId); }), 'the detail call should be repeated for the other 4 with only the id changed');
+    check(diag && diag.detailNav && diag.detailNav.worked === true && diag.detailNav.op === 'getOrderDetails' && diag.detailNav.priced === 5, 'detail diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 200));
+    check(messages.some(function (m) { return m.type === 'state' && m.data.pending && m.data.pending.length === 5; }), 'pending trips should be handed to the app');
   } else if (SCENARIO === 'sams-filter-error') {
     var hist3 = messages.filter(function (m) { return m.type === 'history'; }).pop();
     check(hist3 && hist3.complete === false, 'a failed year filter must leave the history incomplete: ' + JSON.stringify(hist3));

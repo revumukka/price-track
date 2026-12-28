@@ -23,7 +23,7 @@
   /* Headers set by bot-check scripts: never kept or replayed. */
   var BOT_HEADER = /^(x-px|_px|x-acf|x-akamai|akamai|x-kpsdk|x-dtpc|x-recaptcha|x-captcha|x-hmac|x-signature)/i;
   var HISTORY_URL = /order|purchase|receipt|history|trip|transaction|visit/i;
-  var HISTORY_TEXT = /"(orders?|orderList|purchaseHistory|purchases|trips?|tripList|transactions?|receipts?|visits?|orderLines|lineItems|orderItems|tripItems|tcNumber|orderId|orderNumber|tripId)"\s*:/;
+  var HISTORY_TEXT = /"(orders?|orderList|orderDetails?|purchaseDetails?|purchaseHistory|purchases|trips?|tripList|transactions?|receipts?|visits?|orderLines|lineItems|orderItems|tripItems|tcNumber|orderId|orderNumber|tripId|displayId|purchaseOrderId)"\s*:/;
   var PRODUCT_URL = /product|search|\/ip\/|\/s\/|catalog|item|price|browse/i;
   var PRICE_TEXT = /price|saving/i;
 

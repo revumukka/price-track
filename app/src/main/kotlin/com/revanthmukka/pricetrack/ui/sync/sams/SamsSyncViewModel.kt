@@ -158,6 +158,7 @@ class SamsSyncViewModel
     private var watchdog: Job? = null
     private var lastLive: JsonElement? = null
     private var lastSummary: com.revanthmukka.pricetrack.data.repo.ImportSummary? = null
+    private var importState = "{}"
     private var blockedCount = 0
     private val diagHistory = ArrayDeque<JsonElement>()
     private val logLines = ArrayDeque<String>()
@@ -245,6 +246,7 @@ class SamsSyncViewModel
       navTarget = null
       pageEventSinceNav = true
       importStartedAt = System.currentTimeMillis()
+      importState = "{}"
       lastLive = null
       if (flowStartedAt == null) flowStartedAt = Instant.now(clock)
       batcher =
@@ -273,7 +275,7 @@ class SamsSyncViewModel
     private suspend fun importerScript(): String {
       val id = _state.value.accountId ?: AccountEntity.DEFAULT_ID
       val plan = receipts.syncPlan(id, StoreIds.SAMS_CLUB)
-      return SamsProtocol.script(documents.asset("sams_receipts.js"), attempt, plan.plan.mode, plan.plan.since, plan.known)
+      return SamsProtocol.script(documents.asset("sams_receipts.js"), attempt, plan.plan.mode, plan.plan.since, plan.known, importState)
     }
 
     private suspend fun inject(trigger: String) {
@@ -328,6 +330,10 @@ class SamsSyncViewModel
     fun onBridgeMessage(raw: String) {
       lastMessageAt = System.currentTimeMillis()
       if (_state.value.stalledSeconds != 0) _state.update { it.copy(stalledSeconds = 0) }
+      SamsProtocol.stateOf(raw)?.let {
+        importState = SamsProtocol.safeState(it.toString())
+        return
+      }
       val msg = SamsProtocol.parse(raw)
       if (msg is BridgeMessage.Route) {
         pageEvent("route", msg.path)
@@ -539,7 +545,7 @@ class SamsSyncViewModel
       const val STOP_GRACE_MS = 15_000L
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 35_000L
-      const val MAX_INJECTIONS = 6
+      const val MAX_INJECTIONS = 10
       const val MAX_WARNINGS = 8
       const val HISTORY_VERSION = 2
       const val MAX_EVENTS = 20

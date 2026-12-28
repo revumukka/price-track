@@ -28,6 +28,9 @@ object IdTypes {
   const val UPC = "upc"
   const val HOME_DEPOT = "homedepot_id"
   const val SAMS_ITEM = "samsclub_item"
+
+  /** A samsclub.com catalog id (usItemId / offerId) when the Sam's item number is not known yet. */
+  const val SAMS_USITEM = "sams_usitem"
   const val OTHER = "other"
 }
 

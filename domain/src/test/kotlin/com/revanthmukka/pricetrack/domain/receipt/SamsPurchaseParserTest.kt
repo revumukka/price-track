@@ -230,9 +230,10 @@ class SamsPurchaseParserTest {
     assertEquals(100L, towels.instantSavingsCents)
     // A Sam's item number wins over the product id.
     assertEquals(550L, trip.items.first { it.itemNumber == "980800002" }.unitPriceCents)
-    // No readable lines: the trip is still saved, its lines merge in later.
+    // A line known only by name: kept, keyed by name, priced later.
     val bare = result.receipts.first { it.barcode == "9000-0000-02" }
-    assertTrue(bare.items.isEmpty())
+    assertEquals(SamsPurchaseParser.nameKey("Item without number"), bare.items.single().itemNumber)
+    assertEquals(0L, bare.items.single().unitPriceCents)
     assertEquals(4100L, bare.totalCents)
     val gas = result.receipts.first { it.barcode == "9000-0000-03" }
     assertEquals("gas", gas.channel)
@@ -240,6 +241,53 @@ class SamsPurchaseParserTest {
     assertEquals(3624L, fuel.unitPriceCents)
     assertEquals(12.5, fuel.fuelQuantity!!, 0.001)
     assertEquals(2899L, fuel.fuelPriceMilli)
+  }
+
+  @Test
+  fun `list items without prices are kept, then a detail with prices wins`() {
+    val list =
+      """
+      {"data": {"purchaseHistory": {"orders": [
+        {"id": "700000001", "displayId": "7000-0000-01", "isInStore": true, "orderDate": "2026-12-13",
+         "priceDetails": {"orderTotal": {"displayValue": "${'$'}21.46", "value": 21.46}},
+         "groups": [{"store": {"id": "6612", "name": "SAMPLE CLUB"}, "status": {"statusType": "PURCHASED"}, "items": [
+           {"id": "a", "uniqueId": "u1", "offerId": null, "usItemId": "11112222", "salesUnitType": "EACH", "quantity": 2,
+            "imageInfo": {"thumbnailUrl": "https://example.com/a.png"}, "name": "SAMPLE PAPER TOWELS", "isUnavailable": false, "statusCode": "PURCHASED"},
+           {"id": "b", "uniqueId": "u2", "offerId": null, "usItemId": null, "quantity": 1, "name": "SAMPLE ROTISSERIE CHICKEN", "statusCode": "PURCHASED"},
+           {"id": "c", "uniqueId": "u3", "usItemId": "33334444", "quantity": 1, "name": "SAMPLE BLENDER", "statusCode": "RETURNED"}
+         ]}]}
+      ]}}}
+      """.trimIndent()
+    val unpriced = SamsPurchaseParser.parse(list, fallback, utc).receipts.single()
+    assertEquals("6612", unpriced.warehouseNumber)
+    assertEquals("SAMPLE CLUB", unpriced.warehouseName)
+    assertEquals(3, unpriced.items.size)
+    val towels = unpriced.items.first { it.itemNumber == "11112222" }
+    assertEquals(com.revanthmukka.pricetrack.domain.store.IdTypes.SAMS_USITEM, towels.idType)
+    assertEquals(0L, towels.unitPriceCents)
+    // An in-club item without a catalog id is keyed by its name.
+    val chicken = unpriced.items.first { it.description == "SAMPLE ROTISSERIE CHICKEN" }
+    assertEquals(SamsPurchaseParser.nameKey("sample rotisserie chicken"), chicken.itemNumber)
+    assertFalse(chicken.itemNumber.any(Char::isDigit))
+    // A returned statusCode: bought, then returned.
+    assertEquals(RefundKind.RETURN, unpriced.returns.single { it.itemNumber == "33334444" }.hint)
+
+    val detail =
+      """
+      {"data": {"order": {"id": "700000001", "displayId": "7000-0000-01", "groups": [{"items": [
+        {"quantity": 2, "name": "SAMPLE PAPER TOWELS", "itemNumber": "980900001", "usItemId": "11112222",
+         "priceInfo": {"unitPrice": {"value": 9.98}, "linePrice": {"value": 19.96}, "savings": {"value": 2.00}}},
+        {"quantity": 1, "name": "SAMPLE ROTISSERIE CHICKEN", "priceInfo": {"linePrice": {"displayValue": "${'$'}4.99"}}}
+      ]}]}}}
+      """.trimIndent()
+    val merged = SamsPurchaseParser.parse("[$list, $detail]", fallback, utc).receipts.single()
+    val pricedTowels = merged.items.first { it.description == "SAMPLE PAPER TOWELS" }
+    assertEquals("980900001", pricedTowels.itemNumber)
+    assertNull(pricedTowels.idType)
+    assertEquals(998L, pricedTowels.unitPriceCents)
+    assertEquals(100L, pricedTowels.instantSavingsCents)
+    assertEquals(499L, merged.items.first { it.description == "SAMPLE ROTISSERIE CHICKEN" }.unitPriceCents)
+    assertEquals(2146L, merged.totalCents)
   }
 
   @Test

@@ -50,7 +50,12 @@
   var ORIGIN = 'https://www.samsclub.com';
   /* Unconfirmed guesses, used only when the account menu has no Purchase History link. */
   var CANDIDATES = [ORIGIN + '/orders', ORIGIN + '/account/purchase-history'];
-  var MAX_ATTEMPT = 3;
+  var MAX_ATTEMPT = 6;
+  // Kept by the app across page loads: trips still without prices and the order page being tried.
+  var STATE = __STATE__;
+  if (!STATE || typeof STATE !== 'object') { STATE = {}; }
+  /* Order detail pages to try, in order, with the id kind each one uses. */
+  var DETAIL_PATTERNS = [['/en/orders/', 'id'], ['/en/orders/', 'displayId'], ['/orders/', 'id']];
   var POST_EVERY = 10;
   var MAX_PAGES = 60;
   var MAX_YEARS = 6;
@@ -656,9 +661,9 @@
     var offered = filterIdsOffered();
     var types = [];
     offered.forEach(function (id) { TYPE_FILTERS.forEach(function (t) { if (t[0].test(id)) { types.push({ id: id, label: t[1] }); } }); });
-    var years = offered.filter(function (id) { return /^year-\d+$/i.test(id); }).sort();
-    if (!years.length) { years = ['year-0', 'year-1', 'year-2', 'year-3', 'year-4']; }
-    if (!FULL) { years = years.slice(0, 2); }
+    // Every year, even after an empty one (a quiet year says nothing about older ones).
+    var years = ['year-0', 'year-1', 'year-2', 'year-3', 'year-4'];
+    offered.forEach(function (id) { if (/^year-\d+$/i.test(id) && years.indexOf(id) < 0) { years.push(id); } });
     var runs = types.map(function (t) { return { id: t.id, label: t.label, year: false }; })
       .concat(years.map(function (y) { return { id: y, year: true }; }))
       .concat(offered.indexOf('all') >= 0 ? [{ id: 'all', year: false }] : []);
@@ -751,6 +756,85 @@
     try { json = t.req.json ? JSON.parse(swap(JSON.stringify(t.req.json))) : null; } catch (e) { json = null; }
     return { url: swap(t.req.url), method: t.req.method, headers: t.req.headers, body: swap(t.req.body), json: json };
   }
+  /* ---------- order detail pages (full loads), the app remembering what is pending ---------- */
+  function postState(st) { STATE = st; post({ type: 'state', data: st }); }
+  function detailUrl(p, idx) {
+    var pat = DETAIL_PATTERNS[idx];
+    var v = p && p.ids && p.ids[pat[1]];
+    return v ? ORIGIN + pat[0] + encodeURIComponent(v) : null;
+  }
+  function nextDetailNav(pending, fromIdx) {
+    for (var i = fromIdx; i < DETAIL_PATTERNS.length; i++) {
+      var u = detailUrl(pending[0], i);
+      if (u) { return { idx: i, url: u, orderId: pending[0].id }; }
+    }
+    return null;
+  }
+  function patternName(idx) { return DETAIL_PATTERNS[idx][0] + '{' + DETAIL_PATTERNS[idx][1] + '}'; }
+  function opName(req) {
+    var h = (req && req.headers) || {};
+    return redactKey(h['x-apollo-operation-name'] || (/graphql\/([A-Za-z]+)/.exec(String(req && req.url)) || [])[1] || '');
+  }
+  /* On an order page the app opened: read the site's own detail call, then repeat it for the other pending trips. */
+  async function detailPage() {
+    var nav = STATE.nav;
+    var dn = diag.detailNav = { pattern: patternName(nav.idx), worked: false, priced: 0, unpriced: 0 };
+    var wantPath = decode(String(nav.url).replace(ORIGIN, '').split('?')[0]);
+    var found = null;
+    if (decode(String(location.pathname || '')) === wantPath) {
+      for (var w = 0; w <= 15000 && !found; w += 500) {
+        guard('detail-page');
+        detailResponses().forEach(function (r) { findOrders(r.json).forEach(function (o) { if (!found && !needsDetail(o)) { found = o; } }); });
+        if (!found) { await sleep(500); }
+      }
+    } else {
+      dn.redirected = true;
+    }
+    var pending = (STATE.pending || []).slice();
+    if (!found) {
+      var next = nextDetailNav(pending, nav.idx + 1);
+      trail('detail-page', 'none', dn.pattern);
+      if (next && ATTEMPT < MAX_ATTEMPT) { postState({ pending: pending, nav: next }); return { navigate: next.url }; }
+      detailFailures += pending.length;
+      postState({});
+      return {};
+    }
+    dn.worked = true;
+    detailTemplate = findDetailTemplate();
+    dn.op = detailTemplate ? opName(detailTemplate.req) : '';
+    dn.detailShape = keyShape(found, 0);
+    function post1(o, id) {
+      var w1 = wrap(o, '', 'detail');
+      w1._pt.id = id; // the trip's own id, so it merges into the saved trip
+      pendingPost.push(w1);
+      dn.priced++;
+      live.details++;
+      flush(false);
+    }
+    post1(found, nav.orderId);
+    var rest = pending.filter(function (p) { return p.id !== nav.orderId; });
+    for (var i = 0; i < rest.length; i++) {
+      guard('details');
+      progress('Reading purchase history… ' + (i + 2) + ' of ' + pending.length + ' trips', i + 2, pending.length);
+      var targetId = detailTemplate && rest[i].ids && rest[i].ids[detailTemplate.kind];
+      if (!targetId) { dn.unpriced++; detailFailures++; continue; }
+      try {
+        await sleep(1000 + Math.floor(Math.random() * 500));
+        var d = findOrders(await send(detailFor(targetId))).filter(function (o) { return !needsDetail(o); })[0];
+        if (d) { post1(d, rest[i].id); } else { dn.unpriced++; detailFailures++; }
+      } catch (e) {
+        if (e && (e.code === 'NEEDS_YOU' || e.code === 'STOPPED')) { throw e; }
+        noteError('detail', e);
+        dn.unpriced++;
+        detailFailures++;
+      }
+    }
+    flush(true);
+    trail('detail-page', 'ok', dn.priced + ' priced');
+    postState({ worked: dn.pattern });
+    return {};
+  }
+
   async function details() {
     var todo = orderList.filter(function (x) { return !x.detailed && x.id.charAt(0) !== '#'; });
     if (!todo.length) { return; }
@@ -1109,6 +1193,20 @@
       guard('start');
       diag.signedOutCues = signedOutCues();
       if (diag.signedOutCues.length) { throw err('NOT_SIGNED_IN', 'Sign in to Sam\'s Club first.'); }
+      if (STATE.nav && STATE.nav.url) {
+        var dr = await detailPage();
+        if (dr.navigate) {
+          sendDiag();
+          post({ type: 'navigate', url: dr.navigate });
+          try { location.assign(dr.navigate); } catch (e) { noteError('navigate', e); }
+          return;
+        }
+        live.state = 'finished';
+        postLive(true);
+        sendDiag();
+        post({ type: 'done', count: total, strategy: 'detail-page', detailFailures: detailFailures });
+        return;
+      }
       if (!onHistoryPage() && ATTEMPT < MAX_ATTEMPT) {
         var link = historyLink();
         if (!link && await openAccountMenu()) { guard('account-menu'); link = historyLink(); }
@@ -1132,6 +1230,21 @@
       flush(true);
       await details();
       flush(true);
+      // Trips still without prices and no way to read them here: open an order's own page (a full load).
+      var unpriced = orderList.filter(function (x) { return !x.detailed && x.id.charAt(0) !== '#'; });
+      if (unpriced.length && !findDetailTemplate() && ATTEMPT < MAX_ATTEMPT) {
+        var pend = unpriced.slice(0, 40).map(function (x) { return { id: x.id, ids: x.order._pt.ids || {} }; });
+        var nav0 = nextDetailNav(pend, 0);
+        if (nav0) {
+          if (FULL) { post({ type: 'history', oldest: history.oldest || '', complete: history.complete }); }
+          postState({ pending: pend, nav: nav0 });
+          trail('detail-nav', 'start', patternName(nav0.idx));
+          sendDiag();
+          post({ type: 'navigate', url: nav0.url });
+          try { location.assign(nav0.url); } catch (e) { noteError('navigate', e); }
+          return;
+        }
+      }
       var used = diag.strategies.filter(function (s, k) { return diag.trail.some(function (t) { return t.s === s && t.r === 'ok'; }) && diag.strategies.indexOf(s) === k; });
       if (!orderList.length && !knownSkipped && !history.complete) {
         // The guessed page had nothing: try the next guess once, else report that the site changed.

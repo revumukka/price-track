@@ -208,7 +208,8 @@ class SamsInstantSavingsViewModel
             val now = Instant.now(clock)
             val plan =
               SamsSavingsPolicy.plan(
-                items = receipts.openItemNumbers(StoreIds.SAMS_CLUB),
+                // Sam's item numbers, or catalog ids (usItemId) until the detail gives one; never name keys.
+                items = receipts.openItemNumbers(StoreIds.SAMS_CLUB).filter { n -> n.isNotEmpty() && n.all(Char::isDigit) },
                 lastChecked = store::checkedAt,
                 now = now,
                 pausedUntil = store.pausedUntil(),
