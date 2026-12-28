@@ -63,13 +63,16 @@ object Categories {
  * 1. the user's choice for the item number (category_overrides);
  * 2. the user's name for the line's department (override key "dept:17");
  * 3. Gas for gas station lines;
- * 4. the bundled department map (departments.json);
- * 5. keyword rules on the description ([KeywordRules]);
- * 6. "Dept 17" when the line has a department number, otherwise Other.
+ * 4. the automatic category for the item number (item_info: Costco.com, learned or decoded in the background);
+ * 5. the bundled department map (departments.json);
+ * 6. the decoded receipt text ([ReceiptNameDecoder] through [CategoryResolver]), then [KeywordRules];
+ * 7. "Dept 17" when the line has a department number, otherwise Other.
  */
 class Categorizer(
   private val overrides: Map<String, String> = emptyMap(),
   private val departments: Map<Int, String> = DepartmentMap.builtIn(),
+  /** item_info.category by item number; blank values are ignored. */
+  private val automatic: Map<String, String> = emptyMap(),
 ) {
   private val cache = java.util.concurrent.ConcurrentHashMap<Pair<String, Int?>, String>()
 
@@ -82,11 +85,18 @@ class Categorizer(
     if (itemNumber.isNotBlank()) overrides[itemNumber]?.let { return it }
     if (department != null) overrides[Categories.departmentKey(department)]?.let { return it }
     if (gas) return Categories.GAS
+    if (itemNumber.isNotBlank()) automatic[itemNumber]?.takeIf { it.isNotBlank() }?.let { return it }
     if (department != null) departments[department]?.let { return it }
     return cache.getOrPut(description to department) {
-      KeywordRules.match(description) ?: department?.let(Categories::department) ?: Categories.OTHER
+      decoded(description) ?: KeywordRules.match(description) ?: department?.let(Categories::department) ?: Categories.OTHER
     }
   }
+
+  private fun decoded(description: String): String? =
+    CategoryResolver
+      .resolve(CategoryEvidence(decoded = ReceiptNameDecoder.decode(description)))
+      .category
+      .takeIf { it != Categories.OTHER }
 
   fun categorize(line: PurchaseLine): String = categorize(line.itemNumber, line.description, line.department, line.fuelLine)
 

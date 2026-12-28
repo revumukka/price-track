@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Readable names, category drill-down and recategorizing (2.5.2). Own file so it merges cleanly. -->
+<resources>
+    <string name="categories_improving">Improving categories… %1$d/%2$d</string>
+    <string name="categories_show_items">Show items</string>
+    <string name="categories_caption">%1$s · %2$s</string>
+    <plurals name="categories_products">
+        <item quantity="one">%d product</item>
+        <item quantity="other">%d products</item>
+    </plurals>
+    <string name="categories_item_line">%1$s · %2$s · last %3$s</string>
+    <string name="categories_search">Search this category</string>
+    <string name="categories_sort_recent">Newest</string>
+    <string name="categories_sort_spend">Most spent</string>
+    <string name="categories_sort_often">Most often</string>
+    <string name="categories_no_match">No items match.</string>
+    <string name="categories_show_purchases">Show purchases</string>
+    <string name="categories_hide_purchases">Hide purchases</string>
+    <string name="categories_select">Select</string>
+    <plurals name="categories_selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="categories_move">Move to category…</string>
+    <string name="categories_move_title">Move to category</string>
+    <string name="categories_move_confirm">Move</string>
+    <string name="categories_clear_selection">Clear selection</string>
+</resources>

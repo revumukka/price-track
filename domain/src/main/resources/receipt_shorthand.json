@@ -1,5 +1,5 @@
 {
-  "note": "Costco receipt shorthand for ReceiptNameDecoder. Each group gives its entries a category (an Insights category name, or null for brands and describing words) and a weight: 3 or more for a specific product word (MLK, YGRT, CHS), 2 for a fairly specific one, 1 for a generic hint. Keys are uppercase receipt tokens; a key with a space is a phrase matched across consecutive tokens (longest first). Values are the readable expansion. Add a line to teach the decoder a new word; brand words must stay in a null group so they never decide a category.",
+  "note": "Costco receipt shorthand for ReceiptNameDecoder. Each group gives its entries a category (an Insights category name, or null for brands and describing words) and a weight: 3 or more for a specific product word (MLK, YGRT, CHS), 2 for a fairly specific one, 1 for a generic hint; Frozen markers (FRZN) weigh 8 so frozen chicken lands in Frozen. Keys are uppercase receipt tokens; a key with a space is a phrase matched across consecutive tokens (longest first). Values are the readable expansion. Add a line to teach the decoder a new word; brand words must stay in a null group so they never decide a category.",
   "groups": [
     {
       "category": null,
@@ -644,7 +644,7 @@
     },
     {
       "category": "Frozen",
-      "weight": 6,
+      "weight": 8,
       "entries": {
         "FRZN": "Frozen",
         "FRZ": "Frozen",
@@ -1448,7 +1448,8 @@
         "INSTANT POT": "Instant Pot",
         "COFFEE MAKER": "Coffee Maker",
         "STOCK POT": "Stock Pot",
-        "POTTING SOIL": "Potting Soil"
+        "POTTING SOIL": "Potting Soil",
+        "GAS GRILL": "Gas Grill"
       }
     },
     {

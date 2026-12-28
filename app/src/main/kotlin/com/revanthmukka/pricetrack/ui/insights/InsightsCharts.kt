@@ -1,6 +1,7 @@
 package com.revanthmukka.pricetrack.ui.insights
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -54,10 +56,22 @@ fun Donut(
   summary: String,
   modifier: Modifier = Modifier,
   size: Dp = 140.dp,
+  /** Tapped slice index; TalkBack users open categories from the rows under the chart instead. */
+  onSlice: ((Int) -> Unit)? = null,
 ) {
   val track = MaterialTheme.colorScheme.surfaceContainerHighest
   val total = values.sum().coerceAtLeast(1).toFloat()
-  Canvas(modifier.size(size).clearAndSetSemantics { contentDescription = summary }) {
+  val tap =
+    if (onSlice == null) {
+      Modifier
+    } else {
+      Modifier.pointerInput(values) {
+        detectTapGestures { p ->
+          sliceAt(p.x - this.size.width / 2f, p.y - this.size.height / 2f, values, total)?.let(onSlice)
+        }
+      }
+    }
+  Canvas(modifier.size(size).then(tap).clearAndSetSemantics { contentDescription = summary }) {
     val stroke = this.size.minDimension * 0.18f
     val inset = stroke / 2
     val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
@@ -145,4 +159,21 @@ fun Sparkline(
     offsets.zipWithNext { a, b -> drawLine(color, a, b, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round) }
     drawCircle(color, radius = 3.dp.toPx(), center = offsets.last())
   }
+}
+
+/** The slice under a tap at ([dx], [dy]) from the donut's centre; slices start at 12 o'clock and run clockwise. */
+internal fun sliceAt(
+  dx: Float,
+  dy: Float,
+  values: List<Long>,
+  total: Float,
+): Int? {
+  if (values.isEmpty() || total <= 0f) return null
+  val clockwiseFromTop = (Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())) + 90.0 + 360.0) % 360.0
+  var end = 0.0
+  values.forEachIndexed { i, v ->
+    end += 360.0 * v / total
+    if (clockwiseFromTop < end) return i
+  }
+  return values.lastIndex
 }
