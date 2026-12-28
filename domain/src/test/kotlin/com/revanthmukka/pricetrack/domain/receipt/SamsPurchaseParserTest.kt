@@ -199,6 +199,50 @@ class SamsPurchaseParserTest {
   }
 
   @Test
+  fun `orchestra items, trips without lines, fuel`() {
+    val raw =
+      """
+      {"data": {"purchaseHistory": {"orders": [
+        {"version": 1, "id": "900000001", "displayId": "9000-0000-01", "isInStore": true, "orderDate": "2026-12-13T18:00:00.000Z",
+         "type": "IN_STORE", "title": "Dec 13 purchase", "priceDetails": {"orderTotal": {"displayValue": "${'$'}25.46", "value": 25.46}},
+         "groups": [{"type": "IN_STORE", "status": {"text": "Purchased"}, "items": [
+           {"id": "i1", "quantity": 2, "productInfo": {"name": "SAMPLE PAPER TOWELS", "usItemId": "123456789", "thumbnailUrl": "https://example.com/t.png"},
+            "priceInfo": {"linePrice": {"displayValue": "${'$'}19.96", "value": 19.96}, "unitPrice": {"displayValue": "${'$'}9.98", "value": 9.98},
+              "savings": {"displayValue": "${'$'}2.00", "value": 2.00}}},
+           {"id": "i2", "quantity": 1, "productInfo": {"name": "SAMPLE COFFEE", "itemNumber": "980800002", "usItemId": "222"},
+            "priceInfo": {"linePrice": {"displayValue": "${'$'}5.50"}}}
+         ]}]},
+        {"id": "900000002", "displayId": "9000-0000-02", "isInStore": true, "orderDate": "2026-12-10", "priceDetails": {"orderTotal": {"value": 41.00}},
+         "groups": [{"items": [{"id": "x", "quantity": 1, "productInfo": {"name": "Item without number"}}]}]},
+        {"id": "900000003", "displayId": "9000-0000-03", "orderDate": "2026-12-09", "type": "FUEL",
+         "groups": [{"items": [{"quantity": 1, "productInfo": {"name": "UNLEADED"}, "gallons": 12.5, "pricePerGallon": 2.899,
+           "priceInfo": {"linePrice": {"value": 36.24}}}]}]}
+      ]}}}
+      """.trimIndent()
+    val result = SamsPurchaseParser.parse(raw, fallback, utc)
+    assertEquals(3, result.receipts.size)
+    val trip = result.receipts.first { it.barcode == "9000-0000-01" }
+    assertEquals("warehouse", trip.channel)
+    assertEquals(2546L, trip.totalCents)
+    val towels = trip.items.first { it.itemNumber == "123456789" }
+    assertEquals(2, towels.qty)
+    assertEquals(998L, towels.unitPriceCents)
+    assertEquals(100L, towels.instantSavingsCents)
+    // A Sam's item number wins over the product id.
+    assertEquals(550L, trip.items.first { it.itemNumber == "980800002" }.unitPriceCents)
+    // No readable lines: the trip is still saved, its lines merge in later.
+    val bare = result.receipts.first { it.barcode == "9000-0000-02" }
+    assertTrue(bare.items.isEmpty())
+    assertEquals(4100L, bare.totalCents)
+    val gas = result.receipts.first { it.barcode == "9000-0000-03" }
+    assertEquals("gas", gas.channel)
+    val fuel = gas.items.single()
+    assertEquals(3624L, fuel.unitPriceCents)
+    assertEquals(12.5, fuel.fuelQuantity!!, 0.001)
+    assertEquals(2899L, fuel.fuelPriceMilli)
+  }
+
+  @Test
   fun `nothing order-like gives no receipts and a warning`() {
     val result = SamsPurchaseParser.parse("""{"data": {"banners": [{"title": "Shop now", "id": "b1"}]}}""", fallback, utc)
     assertTrue(result.receipts.isEmpty())

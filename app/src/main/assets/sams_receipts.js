@@ -105,11 +105,11 @@
   /* Keys only (never values): {key: shape}, arrays as [shape of the first, count]. */
   function keyShape(v, depth) {
     if (v === null || v === undefined) { return null; }
-    if (Array.isArray(v)) { return v.length ? ['n=' + v.length, depth < 7 ? keyShape(v[0], depth + 1) : '…'] : []; }
+    if (Array.isArray(v)) { return v.length ? ['n=' + v.length, depth < 12 ? keyShape(v[0], depth + 1) : '…'] : []; }
     if (typeof v === 'object') {
-      if (depth >= 7) { return '{…}'; }
+      if (depth >= 12) { return '{…}'; }
       var out = {};
-      Object.keys(v).slice(0, 25).forEach(function (k) { out[redactKey(k)] = keyShape(v[k], depth + 1); });
+      Object.keys(v).slice(0, 40).forEach(function (k) { out[redactKey(k)] = keyShape(v[k], depth + 1); });
       return out;
     }
     return typeof v === 'number' ? 'n' : typeof v === 'boolean' ? 'b' : 's';
@@ -302,6 +302,18 @@
     return [];
   }
   function idOf(o) { return (o && o._pt && o._pt.id) || str(o, ID_KEYS); }
+  /* Every identifier an order carries ({key: value}), so a detail request can be matched whichever one it uses. */
+  function idsOf(o) {
+    var out = {};
+    if (!o || typeof o !== 'object') { return out; }
+    ID_KEYS.forEach(function (k) { var v = str(o, [k]); if (v && v.length >= 4) { out[k] = v; } });
+    GROUP_KEYS.forEach(function (g) {
+      (Array.isArray(o[g]) ? o[g] : []).slice(0, 3).forEach(function (grp, i) {
+        ['orderId', 'purchaseOrderId', 'displayId', 'groupId'].forEach(function (k) { var v = str(grp, [k]); if (v && v.length >= 4) { out[g + i + '.' + k] = v; } });
+      });
+    });
+    return out;
+  }
   function orderLike(o) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) { return false; }
     var hasDate = !!dateOf(o);
@@ -357,11 +369,16 @@
   var knownSkipped = 0;
   var pendingPost = [];
   var history = { oldest: null, complete: false };
+  /* Channel of an order learned from the site's own type filters (In Club, Online, Fuel, Scan & Go). */
+  var labels = {};
   function wrap(o, channel, src) {
     var w = {};
     Object.keys(o).forEach(function (k) { w[k] = o[k]; });
     var prev = o._pt || {};
-    w._pt = { id: idOf(o) || prev.id || '', date: dateOf(o) || prev.date || '', channel: prev.channel || channel || '', src: prev.src || src };
+    var ids = idsOf(o);
+    Object.keys(prev.ids || {}).forEach(function (k) { if (!ids[k]) { ids[k] = prev.ids[k]; } });
+    var id = idOf(o) || prev.id || '';
+    w._pt = { id: id, date: dateOf(o) || prev.date || '', channel: prev.channel || labels[id] || channel || '', src: prev.src || src, ids: ids };
     return w;
   }
   function flush(force) {
@@ -402,7 +419,9 @@
     var m = {};
     Object.keys(a).forEach(function (k) { m[k] = a[k]; });
     Object.keys(b).forEach(function (k) { if (k !== '_pt' && b[k] !== undefined && b[k] !== null) { m[k] = b[k]; } });
-    m._pt = { id: a._pt.id || (b._pt && b._pt.id), date: a._pt.date || (b._pt && b._pt.date), channel: a._pt.channel || (b._pt && b._pt.channel) || '', src: a._pt.src };
+    var ids = {};
+    [a._pt.ids, b._pt && b._pt.ids].forEach(function (x) { Object.keys(x || {}).forEach(function (k) { if (!ids[k]) { ids[k] = x[k]; } }); });
+    m._pt = { id: a._pt.id || (b._pt && b._pt.id), date: a._pt.date || (b._pt && b._pt.date), channel: a._pt.channel || (b._pt && b._pt.channel) || '', src: a._pt.src, ids: ids };
     return m;
   }
 
@@ -558,7 +577,7 @@
       var next;
       if (paging.kind === 'page') { next = withValue(req, paging.slot, +paging.slot.value + i); }
       if (paging.kind === 'offset') { next = withValue(req, paging.slot, +paging.slot.value + i * (paging.size || firstList.length || 10)); }
-      if (paging.kind === 'cursor') { if (!token) { history.complete = true; return; } next = withValue(req, paging.slot, token); }
+      if (paging.kind === 'cursor') { if (!token) { history.complete = !filterMode; return; } next = withValue(req, paging.slot, token); }
       if (paging.kind === 'year') { if (+paging.slot.value - i < oldest.getFullYear()) { history.complete = true; return; } next = withValue(req, paging.slot, +paging.slot.value - i); }
       if (paging.kind === 'dates') {
         var endD = addDays(range.start.date, -1 - (i - 1) * span);
@@ -577,16 +596,126 @@
         empty = list.length ? 0 : empty + 1;
         if (empty >= EMPTY_TO_STOP) { history.complete = true; break; }
       } else if (!list.length || !added) {
-        history.complete = true;
+        history.complete = !filterMode;
         break;
       }
       if (olderThanSince(list)) { break; }
     }
     diag.paging.pages = pages;
   }
+  /* ---------- 2b. the site's own filters (years, types), each paged by cursor ---------- */
+  var filterMode = false;
+  function arraySlot(req, re) {
+    var found = null;
+    function visit(o, path, depth, where, param) {
+      if (found || !o || typeof o !== 'object' || depth > 4) { return; }
+      Object.keys(o).forEach(function (k) {
+        if (found) { return; }
+        if (Array.isArray(o[k]) && re.test(k)) { found = { where: where, param: param, key: k, path: path.concat([k]), value: o[k] }; return; }
+        if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k])) { visit(o[k], path.concat([k]), depth + 1, where, param); }
+      });
+    }
+    queryPairs(req.url).forEach(function (p) { var j = parseJson(decode(p[1])); if (j) { visit(j, [], 0, 'qjson', decode(p[0])); } });
+    if (!found) { visit(req.json, [], 0, 'body', null); }
+    return found;
+  }
+  function withRaw(req, slot, value) {
+    var out = { url: req.url, method: req.method, headers: req.headers, body: req.body, json: req.json };
+    function put(j) {
+      var o = j;
+      for (var i = 0; i < slot.path.length - 1; i++) { o = o[slot.path[i]]; }
+      o[slot.path[slot.path.length - 1]] = value;
+      return j;
+    }
+    if (slot.where === 'qjson') {
+      var base = String(req.url).split('?')[0];
+      out.url = base + '?' + queryPairs(req.url).map(function (p) {
+        return decode(p[0]) === slot.param ? p[0] + '=' + encodeURIComponent(JSON.stringify(put(parseJson(decode(p[1])) || {}))) : p.join('=');
+      }).join('&');
+    } else {
+      out.json = put(clone(req.json) || {});
+      out.body = JSON.stringify(out.json);
+    }
+    return out;
+  }
+  function filterIdsOffered() {
+    var ids = [];
+    capResponses().forEach(function (r) {
+      (function visit(v, depth, inFilters) {
+        if (!v || typeof v !== 'object' || depth > 7) { return; }
+        if (Array.isArray(v)) { v.forEach(function (x) { visit(x, depth + 1, inFilters); }); return; }
+        if (inFilters && typeof v.id === 'string' && (v.label !== undefined || v.title !== undefined) && ids.indexOf(v.id) < 0) { ids.push(v.id); }
+        Object.keys(v).forEach(function (k) { visit(v[k], depth + 1, inFilters || /filter/i.test(k)); });
+      })(r.json, 0, false);
+    });
+    return ids;
+  }
+  var TYPE_FILTERS = [[/^in-?club$/i, 'club'], [/^scan-?(and|&)?-?go$/i, 'club'], [/^online$/i, 'online'], [/^fuel$/i, 'fuel'], [/^returned?$/i, 'returned']];
+  async function filterReplay(resp, req, fslot) {
+    filterMode = true;
+    var offered = filterIdsOffered();
+    var types = [];
+    offered.forEach(function (id) { TYPE_FILTERS.forEach(function (t) { if (t[0].test(id)) { types.push({ id: id, label: t[1] }); } }); });
+    var years = offered.filter(function (id) { return /^year-\d+$/i.test(id); }).sort();
+    if (!years.length) { years = ['year-0', 'year-1', 'year-2', 'year-3', 'year-4']; }
+    if (!FULL) { years = years.slice(0, 2); }
+    var runs = types.map(function (t) { return { id: t.id, label: t.label, year: false }; })
+      .concat(years.map(function (y) { return { id: y, year: true }; }))
+      .concat(offered.indexOf('all') >= 0 ? [{ id: 'all', year: false }] : []);
+    diag.filterRuns = [];
+    var yearsOk = true;
+    for (var r = 0; r < runs.length; r++) {
+      var run = runs[r];
+      var stat = { id: redactKey(run.id), pages: 0, orders: 0, added: 0 };
+      diag.filterRuns.push(stat);
+      try {
+        var base = withRaw(req, fslot, [run.id]);
+        var cursorSlot = null;
+        var paging = pagingOf(base, resp);
+        if (paging && paging.kind === 'cursor') { cursorSlot = paging.slot; base = withValue(base, cursorSlot, null); }
+        var token = null;
+        for (var pg = 0; pg < MAX_PAGES; pg++) {
+          guard('filters');
+          progress('Finding your trips… ' + live.listed + ' found');
+          await sleep(1000 + Math.floor(Math.random() * 500));
+          var json = await send(pg === 0 || !cursorSlot ? base : withValue(base, cursorSlot, token));
+          stat.pages++;
+          var list = findOrders(json);
+          stat.orders += list.length;
+          if (run.label) {
+            list.forEach(function (o) {
+              var id = idOf(o);
+              if (run.label === 'returned') { stat.returned = (stat.returned || 0) + 1; return; }
+              labels[id] = run.label;
+              if (orders[id] && orders[id].order && !orders[id].order._pt.channel) { orders[id].order._pt.channel = run.label; }
+            });
+          }
+          stat.added += addOrders(list, run.label && run.label !== 'returned' ? run.label : '', 'filter');
+          token = nextToken(json);
+          if (!list.length || !token || !cursorSlot) { break; }
+          if (olderThanSince(list)) { break; }
+        }
+      } catch (e) {
+        if (e && (e.code === 'NEEDS_YOU' || e.code === 'STOPPED')) { throw e; }
+        stat.error = scrub(String((e && e.message) || e)).slice(0, 120);
+        if (run.year) { yearsOk = false; }
+      }
+    }
+    // Complete only when every year filter was read to its end without an error.
+    history.complete = FULL && yearsOk;
+  }
   async function replay() {
     var resps = listResponses();
     if (!resps.length) { throw err('SKIP', 'no list response to replay'); }
+    for (var f = 0; f < resps.length; f++) {
+      var freq = requestOf(resps[f]);
+      var fslot = freq && arraySlot(freq, /^filter(Id)?s$/i);
+      if (fslot) {
+        diag.paging = { kind: 'filters', variable: redactKey(fslot.key), cursorPresent: !!nextToken(resps[f].json), ordersFirstPage: findOrders(resps[f].json).length };
+        await filterReplay(resps[f], freq, fslot);
+        return;
+      }
+    }
     // One list request per channel tab (In-Club, Online), each paged back on its own.
     var seenReq = {};
     for (var i = 0; i < resps.length; i++) {
@@ -604,15 +733,20 @@
     var resps = detailResponses();
     for (var i = resps.length - 1; i >= 0; i--) {
       var o = findOrders(resps[i].json)[0];
-      var id = idOf(o);
+      var ids = idsOf(o);
       var req = requestOf(resps[i]);
-      if (req && id && String(id).length >= 4 && (String(req.url).indexOf(id) >= 0 || String(req.body || '').indexOf(id) >= 0)) { return { req: req, id: String(id) }; }
+      if (!req) { continue; }
+      var where = decode(String(req.url)) + ' ' + String(req.body || '');
+      var kind = Object.keys(ids).filter(function (k) { return where.indexOf(ids[k]) >= 0; })[0];
+      if (kind) { return { req: req, id: String(ids[kind]), kind: kind }; }
     }
     return null;
   }
+  function idKindOf(x) { var ids = x.order._pt.ids || {}; return Object.keys(ids).filter(function (k) { return ids[k] === x.id; })[0] || ''; }
   function detailFor(id) {
     var t = detailTemplate;
-    var swap = function (s) { return s === null || s === undefined ? s : String(s).split(t.id).join(id); };
+    var enc = encodeURIComponent(t.id);
+    var swap = function (s) { return s === null || s === undefined ? s : String(s).split(t.id).join(id).split(enc).join(encodeURIComponent(id)); };
     var json = null;
     try { json = t.req.json ? JSON.parse(swap(JSON.stringify(t.req.json))) : null; } catch (e) { json = null; }
     return { url: swap(t.req.url), method: t.req.method, headers: t.req.headers, body: swap(t.req.body), json: json };
@@ -626,10 +760,11 @@
       guard('details');
       var x = todo[i];
       progress('Reading purchase history… ' + (i + 1) + ' of ' + todo.length + ' trips', i + 1, todo.length);
-      if (!detailTemplate) { ui.push(x); continue; }
+      var targetId = detailTemplate && ((x.order._pt.ids || {})[detailTemplate.kind] || (detailTemplate.kind === idKindOf(x) ? x.id : ''));
+      if (!detailTemplate || !targetId) { ui.push(x); continue; }
       try {
         await sleep(1000 + Math.floor(Math.random() * 500));
-        var json = await send(detailFor(x.id));
+        var json = await send(detailFor(targetId));
         var d = findOrders(json).filter(function (o) { return !needsDetail(o); })[0];
         if (!d) { throw err('SHAPE', 'detail without lines'); }
         x.order = merge(x.order, wrap(d, x.order._pt.channel, 'detail'));
@@ -766,6 +901,13 @@
     return detail;
   }
   function rowFor(x, rows) {
+    // An order card link carrying one of the order's ids (single-page apps open it without a page load).
+    var ids = x.order._pt.ids || {};
+    var link = all('a[href]').filter(function (a) {
+      var h = String(a.href || '');
+      return sameSite(h) && Object.keys(ids).some(function (k) { return h.indexOf(ids[k]) >= 0 || h.indexOf(encodeURIComponent(ids[k])) >= 0; });
+    })[0];
+    if (link) { return { button: link, text: textOf(link), order: x.order }; }
     var id = String(x.id);
     var byId = rows.filter(function (r) { return id.length >= 6 && r.text.indexOf(id) >= 0; });
     if (byId.length === 1) { return byId[0]; }
@@ -948,6 +1090,11 @@
       diag.operations = opsSeen();
       diag.filters = filtersSeen();
       diag.detailOpSeen = !!findDetailTemplate();
+      // The first item line the site sent, fully expanded (keys and types only).
+      var firstLine = null;
+      capResponses().forEach(function (r) { findOrders(r.json).forEach(function (o) { if (!firstLine && linesOf(o).length) { firstLine = linesOf(o)[0]; } }); });
+      diag.itemShape = firstLine ? keyShape(firstLine, 0) : null;
+      diag.orderShape = (function () { var o = null; capResponses().forEach(function (r) { o = o || findOrders(r.json)[0]; }); return o ? keyShape(o, 0) : null; })();
       diag.ordersPerResponse = capResponses().slice(-6).map(function (r) { return findOrders(r.json).length; });
     } catch (e) { diag.pageError = String(e && e.name).slice(0, 40); }
     diag.counts = { listed: live.listed, posted: live.posted, details: live.details, detailFailures: detailFailures, known: knownSkipped };

@@ -128,6 +128,7 @@ class SamsSyncViewModel
     private val results: SamsSyncResults,
     private val itemInfo: ItemInfoRepository,
     private val clock: Clock,
+    private val lookupStore: com.revanthmukka.pricetrack.ui.prices.SamsLookupStore,
   ) : ViewModel() {
     private val _state = MutableStateFlow(SamsSyncState())
     val state: StateFlow<SamsSyncState> = _state.asStateFlow()
@@ -156,6 +157,7 @@ class SamsSyncViewModel
     private var lastMessageAt = 0L
     private var watchdog: Job? = null
     private var lastLive: JsonElement? = null
+    private var lastSummary: com.revanthmukka.pricetrack.data.repo.ImportSummary? = null
     private var blockedCount = 0
     private val diagHistory = ArrayDeque<JsonElement>()
     private val logLines = ArrayDeque<String>()
@@ -257,7 +259,14 @@ class SamsSyncViewModel
         )
       _state.update { it.copy(phase = SamsPhase.Importing(""), received = 0, stalledSeconds = 0) }
       lastMessageAt = 0L
-      viewModelScope.launch { inject("start") }
+      viewModelScope.launch {
+        // 2.6.1 could mark the history complete after only the default view: read it all once more.
+        if (lookupStore.historyVersion(id) < HISTORY_VERSION) {
+          accounts.resetHistory(id)
+          lookupStore.setHistoryVersion(id, HISTORY_VERSION)
+        }
+        inject("start")
+      }
       startWatchdog()
     }
 
@@ -376,7 +385,7 @@ class SamsSyncViewModel
       val status = SamsProtocol.statusFor(message)
       viewModelScope.launch {
         // Keep what arrived before the stop.
-        runCatching { batcher?.finish() }
+        runCatching { batcher?.finish()?.let { lastSummary = it } }
         batcher = null
         when (status) {
           StoreAccountStatus.NEEDS_YOU -> {
@@ -411,6 +420,7 @@ class SamsSyncViewModel
       viewModelScope.launch {
         try {
           val summary = b.finish()
+          lastSummary = summary
           accounts.recordSync(id, true, summary.message, StoreAccountStatus.CONNECTED)
           val result = SamsSyncResult(id, flowStartedAt ?: Instant.now(clock), summary.imported, summary.updated)
           results.publish(result)
@@ -488,6 +498,18 @@ class SamsSyncViewModel
         put("injections", JsonArray(injectLog.toList()))
         put("pageEvents", JsonArray(pageEvents.toList()))
         put("autoRetriedAfterCheck", JsonPrimitive(autoRetried))
+        lastSummary?.let { sum ->
+          put(
+            "save",
+            buildJsonObject {
+              put("saved", JsonPrimitive(sum.imported))
+              put("merged", JsonPrimitive(sum.updated))
+              put("alreadySaved", JsonPrimitive((sum.duplicates - sum.updated).coerceAtLeast(0)))
+              put("items", JsonPrimitive(sum.items))
+              put("rejected", JsonArray(sum.warnings.take(MAX_WARNINGS).map { JsonPrimitive(it.replace(Regex("\\d"), "#").take(MAX_DETAIL)) }))
+            },
+          )
+        }
         lastLive?.let { put("importerLive", it) }
         put("importer", last ?: JsonPrimitive("none yet"))
         if (diagHistory.size > 1) put("importerEarlierRuns", JsonArray(diagHistory.toList().dropLast(1)))
@@ -518,6 +540,8 @@ class SamsSyncViewModel
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 35_000L
       const val MAX_INJECTIONS = 6
+      const val MAX_WARNINGS = 8
+      const val HISTORY_VERSION = 2
       const val MAX_EVENTS = 20
       const val INJECT_MARK = "pt-injected"
       const val INACTIVITY_TIMEOUT_MS = 180_000L

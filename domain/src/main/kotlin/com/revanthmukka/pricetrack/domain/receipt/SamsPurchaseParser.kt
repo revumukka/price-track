@@ -92,7 +92,7 @@ object SamsPurchaseParser {
   private val NESTED_DETAIL_KEYS = listOf("details", "orderDetails", "detail", "receipt", "tripDetails", "order", "orderDetail")
   private val TYPE_KEYS =
     listOf("orderType", "purchaseType", "channel", "tripType", "fulfillmentType", "transactionType", "orderChannel", "purchaseChannel", "type", "source")
-  private val STATUS_KEYS = listOf("status", "orderStatus", "itemStatus", "lineStatus", "state", "statusText")
+  private val STATUS_KEYS = listOf("status", "orderStatus", "itemStatus", "lineStatus", "returnStatus", "state", "statusText")
   private val CLUB_OBJ_KEYS = listOf("club", "store", "location", "clubDetails", "storeDetails", "clubInfo")
   private val CLUB_NUM_TOP = listOf("clubNumber", "clubNbr", "clubId", "storeNumber", "storeNbr", "storeId", "locationId")
   private val CLUB_NUM_NESTED = CLUB_NUM_TOP + listOf("number", "id")
@@ -104,7 +104,11 @@ object SamsPurchaseParser {
   private val TOTALS_OBJ_KEYS = listOf("priceDetails", "totals", "summary", "priceSummary", "orderSummary", "paymentSummary", "amounts", "orderTotals")
   private val TITLE_DATE_KEYS = listOf("title", "displayDate", "orderDateText", "dateText", "subtitle")
 
-  private val ITEM_NUM_KEYS = listOf("itemNumber", "itemNbr", "itemNo", "itemId", "articleNumber", "skuId", "sku", "productId", "usItemId", "upc")
+  // A Sam's item number first (what receipts and Instant Savings use), product ids last.
+  private val ITEM_NUM_KEYS =
+    listOf("itemNumber", "catalogItemNumber", "itemNbr", "itemNo", "itemId", "articleNumber", "skuId", "sku", "productId", "usItemId", "offerId", "gtin", "upc")
+  private val GALLON_KEYS = listOf("gallons", "fuelQuantity", "fuelUnitQuantity", "quantityGallons", "volume")
+  private val PER_GALLON_KEYS = listOf("pricePerGallon", "fuelPricePerGallon", "pricePerUnit", "unitPrice")
   private val ITEM_INFO_KEYS = listOf("productInfo", "product", "item", "itemInfo", "productDetails")
   private val PRICE_OBJ_KEYS = listOf("priceInfo", "pricing", "priceDetails", "prices")
   private val DESC_KEYS = listOf("description", "itemDescription", "productName", "itemName", "name", "title", "displayName", "shortDescription")
@@ -132,6 +136,7 @@ object SamsPurchaseParser {
   private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
   private val MONEY_TEXT = Regex("""^[\s(\-${'$'}USD]*-?\d[\d,]*(?:\.\d+)?[\s)\-]*${'$'}""")
   private const val MAX_DEPTH = 12
+  private const val MILLI = 1000
   private const val EPOCH_MILLIS_MIN = 100_000_000_000L
   private const val EPOCH_SECONDS_MIN = 1_000_000_000L
 
@@ -161,10 +166,7 @@ object SamsPurchaseParser {
     val warnings = mutableListOf<String>()
     for (order in orders) {
       val parsed = parseOrder(order, fallbackDate, zone) ?: continue
-      if (parsed.items.isEmpty() && parsed.returns.isEmpty()) {
-        warnings += "Skipped a Sam's Club purchase from ${parsed.purchaseDate} with no items."
-        continue
-      }
+      // Kept even without lines (date, club, total, type): lines arrive later and merge into it.
       receipts += parsed
     }
     if (orders.isEmpty()) warnings += "No Sam's Club purchases were found."
@@ -275,7 +277,7 @@ object SamsPurchaseParser {
         ?: TITLE_DATE_KEYS.firstNotNullOfOrNull { k -> WORD_DATE.find(str(o, listOf(k)))?.let { dateOf(JsonPrimitive(it.value), zone) } }
         ?: fallbackDate.also { warnings += "Could not read a Sam's Club purchase date; defaulted to $it. Please verify." }
     val typeText = TYPE_KEYS.joinToString(" ") { str(o, listOf(it)) }
-    val inClub = (o["inClub"] as? JsonPrimitive)?.content ?: (o["isInClub"] as? JsonPrimitive)?.content
+    val inClub = listOf("inClub", "isInClub", "isInStore", "inStore").firstNotNullOfOrNull { (o[it] as? JsonPrimitive)?.content }
     val hintChannel =
       str(hint, listOf("channel")).ifBlank {
         if (inClub == "true") {
@@ -294,7 +296,7 @@ object SamsPurchaseParser {
     val clubName = str(o, CLUB_NAME_TOP).ifBlank { str(clubObj, CLUB_NAME_NESTED) }.trim()
     val channel =
       when {
-        FUEL.containsMatchIn(typeText) -> "gas"
+        FUEL.containsMatchIn(typeText) || FUEL.containsMatchIn(hintChannel) -> "gas"
         ONLINE.containsMatchIn(typeText) -> "online"
         IN_CLUB.containsMatchIn(typeText) -> "warehouse"
         // The site's own type wins; the tab the importer read it from comes next.
@@ -306,13 +308,13 @@ object SamsPurchaseParser {
 
     val items = mutableListOf<MutableItem>()
     val returns = mutableListOf<ParsedReturnLine>()
-    for (line in lines(o)) readLine(line, refundDocument, items, returns)
+    for (line in lines(o)) readLine(line, refundDocument, items, returns, channel == "gas")
 
     val totalsObj = TOTALS_OBJ_KEYS.firstNotNullOfOrNull { o[it] as? JsonObject }
     val total = TOTAL_KEYS.firstNotNullOfOrNull { money(o[it]) } ?: totalsObj?.let { t -> TOTAL_KEYS.firstNotNullOfOrNull { money(t[it]) } }
     val subtotal = SUBTOTAL_KEYS.firstNotNullOfOrNull { money(o[it]) } ?: totalsObj?.let { t -> SUBTOTAL_KEYS.firstNotNullOfOrNull { money(t[it]) } }
     val totalCents = total?.let(Money::toCents)
-    val parsedItems = items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.savings) }
+    val parsedItems = items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.savings, null, it.fuelQuantity, it.fuelPriceMilli) }
     return ParsedReceipt(
       barcode = orderId(o),
       purchaseDate = date,
@@ -336,6 +338,7 @@ object SamsPurchaseParser {
     refundDocument: Boolean,
     items: MutableList<MutableItem>,
     returns: MutableList<ParsedReturnLine>,
+    fuel: Boolean = false,
   ) {
     val status = statusText(line)
     if (CANCELLED.containsMatchIn(status)) return
@@ -365,6 +368,23 @@ object SamsPurchaseParser {
 
     val qtyAbs = rawQty.abs().setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1)
     val lineCents = lineCentsOf(unit, lineTotal, qtyAbs)
+    if (fuel && signed.signum() > 0 && !refundDocument) {
+      // Fuel: one line per grade, with gallons and the price per gallon when shown.
+      val gallons = GALLON_KEYS.firstNotNullOfOrNull { money(line[it]) ?: money(priceObj?.get(it)) }
+      val perGallon = PER_GALLON_KEYS.firstNotNullOfOrNull { money(line[it]) ?: money(priceObj?.get(it)) }
+      val total = lineTotal ?: unit ?: BigDecimal.ZERO
+      items +=
+        MutableItem(
+          number.ifEmpty { "FUEL" },
+          desc.ifBlank { "Fuel" },
+          1,
+          Money.toCents(total.abs()),
+          0,
+          gallons?.toDouble(),
+          perGallon?.multiply(BigDecimal(MILLI))?.setScale(0, RoundingMode.HALF_UP)?.toLong(),
+        )
+      return
+    }
     if (number.length < 4) {
       // A credit without an item number (a counter adjustment, say): matched by amount or reviewed.
       if (signed.signum() < 0 || (refundDocument && lineCents > 0)) returns += ParsedReturnLine("", desc, 1, lineCents, RefundClassifier.hintFrom(desc))
@@ -399,6 +419,11 @@ object SamsPurchaseParser {
   /** Savings on the line itself: a number, or a list of discount entries (summed). */
   private fun lineSavings(line: JsonObject): Long {
     SAVINGS_KEYS.firstNotNullOfOrNull { money(line[it]) }?.let { return Money.toCents(it.abs()) }
+    // priceInfo.savings / discount / instantSavings / promotions
+    PRICE_OBJ_KEYS.firstNotNullOfOrNull { line[it] as? JsonObject }?.let { p ->
+      val inner = lineSavings(JsonObject(p.filterKeys { k -> k in SAVINGS_KEYS || k in SAVINGS_LIST_KEYS }))
+      if (inner > 0) return inner
+    }
     for (k in SAVINGS_LIST_KEYS) {
       val arr = line[k] as? JsonArray ?: continue
       val sum = arr.mapNotNull { e -> (e as? JsonObject)?.let { d -> (MONEY_INNER_KEYS + SAVINGS_KEYS).firstNotNullOfOrNull { money(d[it]) } } ?: money(e) }
@@ -468,5 +493,7 @@ object SamsPurchaseParser {
     val qty: Int,
     val unitPrice: Long,
     var savings: Long,
+    val fuelQuantity: Double? = null,
+    val fuelPriceMilli: Long? = null,
   )
 }

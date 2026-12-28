@@ -108,7 +108,7 @@ for name in ["prices-api", "prices-page", "prices-challenge", "prices-notfound",
 let samsHarness = try String(contentsOf: root.appendingPathComponent("sams_harness.js"), encoding: .utf8)
 let samsCapture = try String(contentsOf: assets.appendingPathComponent("sams_capture.js"), encoding: .utf8)
 let samsTemplate = try String(contentsOf: assets.appendingPathComponent("sams_receipts.js"), encoding: .utf8)
-for name in ["sams-passive", "sams-replay", "sams-dom", "sams-challenge", "sams-challenge-start", "sams-signedout", "sams-spa", "sams-hidden-px", "sams-script-error"] {
+for name in ["sams-passive", "sams-replay", "sams-dom", "sams-challenge", "sams-challenge-start", "sams-signedout", "sams-spa", "sams-hidden-px", "sams-script-error", "sams-filter-error"] {
   let ctx = JSContext()!
   var failed = false
   ctx.exceptionHandler = { _, value in

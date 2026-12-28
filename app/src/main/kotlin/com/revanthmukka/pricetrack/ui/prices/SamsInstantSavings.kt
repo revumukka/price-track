@@ -89,7 +89,16 @@ class SamsLookupStore
       at: Instant,
     ) = prefs.edit { putLong(KEY_ITEM + item, at.toEpochMilli()) }
 
+    /** Which version of the Sam's history logic last marked this account's history (2.6.1 marked it complete too early). */
+    fun historyVersion(accountId: Long): Int = prefs.getInt(KEY_HISTORY + accountId, 0)
+
+    fun setHistoryVersion(
+      accountId: Long,
+      version: Int,
+    ) = prefs.edit { putInt(KEY_HISTORY + accountId, version) }
+
     private companion object {
+      const val KEY_HISTORY = "history_v_"
       const val KEY_PAUSED = "paused_until"
       const val KEY_ITEM = "checked_"
     }

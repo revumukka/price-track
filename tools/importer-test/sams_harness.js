@@ -41,7 +41,9 @@ var CFG = {
   /* 2.6.1: a hidden, zero-size bot-check container sits on every normal page: not a human check. */
   'sams-hidden-px': { start: 'history', mode: 'full', hiddenPx: true },
   /* 2.6.1: the importer fails before it starts: the app still hears about it. */
-  'sams-script-error': { start: 'home', mode: 'incremental', brokenLocation: true }
+  'sams-script-error': { start: 'home', mode: 'incremental', brokenLocation: true },
+  /* 2.6.2: one year filter fails: the history must not be marked complete. */
+  'sams-filter-error': { start: 'home', mode: 'full', spa: true, failYear: 'year-1' }
 }[SCENARIO] || { start: 'home', mode: 'incremental' };
 var IMPORT_MODE = CFG.mode;
 var MEMBER = '1010101010101010';
@@ -72,7 +74,10 @@ function orch(n, days, items) {
     priceDetails: { grandTotal: { value: 9.99 * n, displayValue: '$' + (9.99 * n).toFixed(2) } },
     groups: [{ status: { text: 'Purchased' }, items: items.map(function (it) { return { id: 'g' + it[0], name: it[1], quantity: 1, itemNumber: String(980700000 + it[0]), priceInfo: { linePrice: { value: it[2] } } }; }) }] };
 }
-var ORCH = [orch(1, 2, [[1, 'SAMPLE BREAD', 3.98]]), orch(2, 30, [[2, 'SAMPLE EGGS', 5.48], [3, 'SAMPLE MILK', 4.12]]), orch(3, 300, [[4, 'SAMPLE TENT', 99.0]])];
+function kind(o, k, days) { o._kind = k; o._days = days; if (k !== 'in-club') { delete o.type; } return o; }
+var ORCH = [kind(orch(1, 2, [[1, 'SAMPLE BREAD', 3.98]]), 'in-club', 2), kind(orch(2, 30, [[2, 'SAMPLE EGGS', 5.48], [3, 'SAMPLE MILK', 4.12]]), 'in-club', 30),
+  kind(orch(3, 300, [[4, 'SAMPLE TENT', 99.0]]), 'online', 300), kind(orch(4, 400, [[5, 'UNLEADED', 36.24]]), 'fuel', 400), kind(orch(5, 500, [[6, 'SAMPLE CHAIR', 45.0]]), 'in-club', 500)];
+function dayDiffOrch(o) { return o._days; }
 function siteOrchestra() {
   siteCalling = true;
   var vars = { input: { cursor: null, filterIds: [] } };
@@ -121,11 +126,28 @@ function server(url, init) {
   }
   if (String(url).indexOf(ORCH_PATH) >= 0) {
     var vars = JSON.parse(query(url).variables || '{}');
-    var cursor = vars.input && vars.input.cursor;
-    var page = !cursor ? ORCH.slice(0, 2) : cursor === 'c2' ? ORCH.slice(2) : [];
+    var input = vars.input || {};
+    var f = (input.filterIds || [])[0] || 'all';
+    if (CFG.failYear && f === CFG.failYear && !siteCalling) { return response(500, '{"errors":[{"message":"internal"}]}'); }
+    var pool = ORCH.filter(function (o) {
+      var age = dayDiffOrch(o);
+      if (f === 'all') { return true; }
+      var y = /^year-(\d)$/.exec(f);
+      if (y) { return age >= +y[1] * 365 && age < (+y[1] + 1) * 365; }
+      return o._kind === f;
+    });
+    var start = input.cursor ? +String(input.cursor).slice(1) : 0;
+    var size = input.limit || 2;
+    var next = start + size < pool.length ? 'c' + (start + size) : null;
     return response(200, { data: { purchaseHistory: { activeGroupsCount: 0, searchType: 'ALL', banners: [],
-      filterGroups: [{ id: 'type', label: 'Purchase type', filters: [{ id: 'IN_CLUB', label: 'In-Club', selected: false }, { id: 'Y2025', label: '2025', selected: false }] }],
-      pageInfo: { nextPageCursor: !cursor ? 'c2' : null, prevPageCursor: null }, orders: page, searchInfo: { term: null } } } });
+      filterGroups: [
+        { label: 'By date', singleChoiceFilters: [{ id: 'all', label: 'All' }, { id: 'year-0', label: String(TODAY.getFullYear()) }, { id: 'year-1', label: String(TODAY.getFullYear() - 1) }] },
+        { label: 'Returns', singleChoiceFilters: [{ id: 'returned', label: 'Returned' }] },
+        { label: 'In Club', singleChoiceFilters: [{ id: 'in-club', label: 'In Club' }] },
+        { label: 'Online', singleChoiceFilters: [{ id: 'online', label: 'Online' }] },
+        { label: 'Fuel', singleChoiceFilters: [{ id: 'fuel', label: 'Fuel' }] }],
+      pageInfo: { nextPageCursor: next, prevPageCursor: null }, orders: pool.slice(start, start + size).map(function (o) { var c = JSON.parse(JSON.stringify(o)); delete c._kind; delete c._days; return c; }),
+      searchInfo: { term: null } } } });
   }
   if (String(url).indexOf('/api/graphql') >= 0) {
     var body = JSON.parse(init.body || '{}');
@@ -345,14 +367,25 @@ function results() {
     check(messages.some(function (m) { return m.type === 'live' && m.data.attempt === 2 && m.data.state === 'starting'; }), 'attempt 2 should start (live first line)');
     check(errors.length === 0, 'unexpected error: ' + JSON.stringify(errors).slice(0, 200));
     var ids = Object.keys(byId);
-    check(ids.length === 3 && ids.every(function (k) { return lineCount(byId[k]) >= 1; }), 'expected 3 orders with lines, got ' + ids.length);
+    check(ids.length === 5 && ids.every(function (k) { return lineCount(byId[k]) >= 1; }), 'expected 5 orders with lines, got ' + ids.length);
     var replays = importer.filter(function (c) { return c.url.indexOf(ORCH_PATH) >= 0; });
-    var v = replays[0] && JSON.parse(query(replays[0].url).variables);
-    check(replays.length === 1 && v && v.input.cursor === 'c2' && JSON.stringify(v.input.filterIds) === '[]', 'cursor replay should change only the cursor');
-    check(replays[0] && replays[0].headers.authorization === 'Bearer synthetic-site-token' && replays[0].method === 'GET', 'replay should reuse the site request');
+    var vs = replays.map(function (c) { return JSON.parse(query(c.url).variables).input; });
+    check(vs.every(function (v) { return v.filterIds.length === 1 && v.limit === undefined && Object.keys(v).sort().join() === 'cursor,filterIds'; }), 'replay should change only filterIds and cursor');
+    ['year-0', 'year-1', 'in-club', 'online', 'fuel', 'all'].forEach(function (f) { check(vs.some(function (v) { return v.filterIds[0] === f; }), 'filter not replayed: ' + f); });
+    check(vs.some(function (v) { return v.cursor === 'c2'; }), 'a filter should be paged by cursor');
+    check(replays.every(function (c) { return c.headers.authorization === 'Bearer synthetic-site-token' && c.method === 'GET'; }), 'replay should reuse the site request');
+    var byDisplay = function (n) { return byId['2000-1234-000' + n]; };
+    check(byDisplay(3) && byDisplay(3)._pt.channel === 'online' && byDisplay(4) && byDisplay(4)._pt.channel === 'fuel', 'type filters should label channels');
     check(diag && diag.operations.indexOf('PurchaseHistoryV3') >= 0, 'operation name missing in diagnostics');
-    check(diag && diag.filters.some(function (f) { return f.label === '####'; }), 'filters missing or not scrubbed');
-    check(diag && diag.paging && diag.paging.kind === 'cursor' && diag.paging.cursorPresent === true, 'cursor paging not described');
+    check(diag && diag.filters.some(function (f) { return /^#+$/.test(f.label); }), 'filters missing or not scrubbed');
+    check(diag && diag.filterRuns && diag.filterRuns.length >= 6 && diag.filterRuns.every(function (r) { return !r.error; }), 'per-filter runs missing: ' + JSON.stringify(diag && diag.filterRuns));
+    var hist2 = messages.filter(function (m) { return m.type === 'history'; }).pop();
+    check(hist2 && hist2.complete === true, 'history should be complete after every year filter');
+  } else if (SCENARIO === 'sams-filter-error') {
+    var hist3 = messages.filter(function (m) { return m.type === 'history'; }).pop();
+    check(hist3 && hist3.complete === false, 'a failed year filter must leave the history incomplete: ' + JSON.stringify(hist3));
+    check(diag && diag.filterRuns.some(function (r) { return r.id === 'year-1' && r.error; }), 'the failed filter should show in diagnostics');
+    check(errors.length === 0 && !!done, 'the import itself still finishes');
   } else if (SCENARIO === 'sams-script-error') {
     check(messages[0] && messages[0].type === 'live', 'the first message should be live');
     check(errors.length === 1 && /^SCRIPT/.test(errors[0].message), 'expected a SCRIPT error, got ' + JSON.stringify(errors));
