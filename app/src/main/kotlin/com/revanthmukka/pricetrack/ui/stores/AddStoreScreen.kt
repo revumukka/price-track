@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -218,7 +219,7 @@ fun AddStoreContent(
               Button(onClick = primary.second, enabled = primary.third, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(primary.first, textAlign = TextAlign.Center)
               }
-              secondaryButtons(state, doneHasCard, actions)
+              SecondaryButtons(state, doneHasCard, actions)
             }
           }
         }
@@ -300,7 +301,7 @@ private fun primaryButton(
     AddStep.SIGN_IN -> Triple(stringResource(R.string.add_continue_to, StoreImport.site(state.store)), actions.onReopenSite, true)
     AddStep.REVIEW -> {
       val n = review.count { it.id !in unchecked }
-      Triple(stringResource(R.string.add_review_import, n), actions.onImport, true)
+      Triple(pluralStringResource(R.plurals.add_review_import, n, n), actions.onImport, true)
     }
     AddStep.CARD_SCAN -> Triple(stringResource(R.string.add_scan_again), actions.onScan, true)
     AddStep.CARD_ENTER -> Triple(stringResource(R.string.action_next), { actions.onTyped(typed) }, typed.length >= AddStoreState.MIN_DIGITS)
@@ -316,7 +317,7 @@ private fun primaryButton(
   }
 
 @Composable
-private fun secondaryButtons(
+private fun SecondaryButtons(
   state: AddStoreState,
   doneHasCard: Boolean,
   actions: AddStoreActions,
@@ -527,7 +528,7 @@ private fun ReviewStep(
     StepTitle(stringResource(R.string.add_review_none))
     return
   }
-  StepTitle(stringResource(R.string.add_review_title, review.size))
+  StepTitle(pluralStringResource(R.plurals.add_review_title, review.size, review.size))
   StepBody(stringResource(R.string.add_review_hint))
   val dates = java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US)
   review.forEach { r ->

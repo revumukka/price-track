@@ -293,22 +293,22 @@ private fun StoreCard(
         }
         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.cd_store_actions, title)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-          fun item(
-            label: Int,
-            action: () -> Unit,
-          ): @Composable () -> Unit =
+          val close: (() -> Unit) -> () -> Unit = { action ->
             {
-              DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                menu = false
-                action()
-              })
+              menu = false
+              action()
             }
-          item(R.string.action_edit) { actions.onEdit(a.id) }()
-          if (canMoveUp) item(R.string.action_move_up) { actions.onMove(a.id, -1) }()
-          if (canMoveDown) item(R.string.action_move_down) { actions.onMove(a.id, 1) }()
-          if (row.canImport && a.lastSyncAt != null) item(R.string.action_reimport_history) { actions.onReimport(a) }()
-          if (row.canImport && a.lastSyncAt != null && row.chip != StoreChip.NEEDS_SIGN_IN) item(R.string.action_disconnect) { actions.onDisconnect(a) }()
-          if (canRemove) item(R.string.action_remove) { actions.onRemove(a) }()
+          }
+          DropdownMenuItem(text = { Text(stringResource(R.string.action_edit)) }, onClick = close { actions.onEdit(a.id) })
+          if (canMoveUp) DropdownMenuItem(text = { Text(stringResource(R.string.action_move_up)) }, onClick = close { actions.onMove(a.id, -1) })
+          if (canMoveDown) DropdownMenuItem(text = { Text(stringResource(R.string.action_move_down)) }, onClick = close { actions.onMove(a.id, 1) })
+          if (row.canImport && a.lastSyncAt != null) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_reimport_history)) }, onClick = close { actions.onReimport(a) })
+          }
+          if (row.canImport && a.lastSyncAt != null && row.chip != StoreChip.NEEDS_SIGN_IN) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_disconnect)) }, onClick = close { actions.onDisconnect(a) })
+          }
+          if (canRemove) DropdownMenuItem(text = { Text(stringResource(R.string.action_remove)) }, onClick = close { actions.onRemove(a) })
         }
       }
       Spacer(Modifier.height(Spacing.sm))

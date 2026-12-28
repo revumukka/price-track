@@ -32,14 +32,12 @@
   <string name="store_card_masked">Card %1$s</string>
   <string name="store_no_card">No card number</string>
   <string name="cd_store_actions">More for %1$s</string>
-  <string name="store_disconnected">Disconnected %1$s</string>
   <string name="store_removed">Removed %1$s</string>
   <string name="connect_sams">Connect Sam\'s Club for Instant Savings</string>
   <string name="stores_shared_session">This phone keeps one store sign-in at a time.</string>
 
   <!-- Add flow -->
   <string name="add_title">Add a store</string>
-  <string name="add_step_announce">Step %1$d of %2$d: %3$s</string>
   <string name="add_pick_title">Pick a store</string>
   <string name="add_search">Search stores</string>
   <string name="add_scan_instead">Scan a card instead</string>
@@ -65,10 +63,16 @@
   <string name="add_continue_to">Continue to %1$s</string>
   <string name="add_signin_title">Sign in to %1$s</string>
   <string name="add_signin_body">Finish on the store\'s website.</string>
-  <string name="add_review_title">Found %1$d trips</string>
+  <plurals name="add_review_title">
+    <item quantity="one">Found %d trip</item>
+    <item quantity="other">Found %d trips</item>
+  </plurals>
   <string name="add_review_none">No trips found yet.</string>
   <string name="add_review_hint">Uncheck any you don\'t want.</string>
-  <string name="add_review_import">Import %1$d trips</string>
+  <plurals name="add_review_import">
+    <item quantity="one">Import %d trip</item>
+    <item quantity="other">Import %d trips</item>
+  </plurals>
   <string name="add_scan_title">Scan your card</string>
   <string name="add_scan_body">Point the camera at the barcode.</string>
   <string name="add_scan_again">Scan again</string>
@@ -81,7 +85,6 @@
   <string name="add_whose_title">Whose card?</string>
   <string name="add_whose_body">Optional. Helps you pick the right card.</string>
   <string name="add_person_name">Add a person</string>
-  <string name="add_nobody">Skip</string>
   <string name="add_save_card">Save card</string>
   <string name="add_done_title">%1$s is set up</string>
   <string name="add_done_costco">We check coupon books and Costco.com prices for what you bought.</string>
