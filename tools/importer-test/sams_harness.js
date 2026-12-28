@@ -1,0 +1,336 @@
+/* Mock samsclub.com pages for assets/sams_capture.js, sams_receipts.js and sams_prices.js.
+ * Run on macOS with: swift tools/importer-test/run.swift. The runner sets SCENARIO first.
+ * All data below is synthetic. */
+var window = globalThis;
+var messages = [];
+var calls = [];
+var ORIGIN = 'https://www.samsclub.com';
+
+/* Short waits run at once; long ones (30 s request timeouts) never fire in the harness. */
+window.setTimeout = function (fn, ms) { if ((ms || 0) < 25000) { Promise.resolve().then(fn); } return 0; };
+window.clearTimeout = function () {};
+window.URL = function (u) {
+  var m = /^https?:\/\/([^/?#]+)([^?#]*)/.exec(String(u));
+  this.hostname = m ? m[1] : 'www.samsclub.com';
+  this.pathname = m ? (m[2] || '/') : '/';
+  this.href = m ? String(u) : ORIGIN + '/' + String(u).replace(/^\//, '');
+};
+window.history = { back: function () {} };
+
+function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+var TODAY = dayStart(new Date());
+function daysAgo(n) { return new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() - n); }
+function p2(n) { return (n < 10 ? '0' : '') + n; }
+function iso(d) { return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+var MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function wordDate(d) { return MONTH_NAMES[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+
+var CFG = {
+  'sams-passive': { start: 'home', mode: 'full' },
+  'sams-replay': { start: 'history', mode: 'full' },
+  'sams-dom': { start: 'history', mode: 'full' },
+  'sams-challenge': { start: 'history', mode: 'incremental' },
+  'sams-challenge-start': { start: 'challenge', mode: 'incremental' },
+  'sams-signedout': { start: 'signedout', mode: 'incremental' }
+}[SCENARIO] || { start: 'home', mode: 'incremental' };
+var IMPORT_MODE = CFG.mode;
+var MEMBER = '1010101010101010';
+var SECRET_NAME = 'Pat Example';
+
+/* --- synthetic orders --- */
+function line(n, desc, qty, price) { return { itemNumber: String(980100000 + n), description: desc, quantity: qty, unitPrice: price }; }
+var O = [
+  { orderId: 'S4100000001', orderDate: iso(daysAgo(3)), orderType: 'IN_CLUB', clubNumber: '4701', total: 27.94, membershipNumber: MEMBER },
+  { orderId: 'S4100000002', orderDate: iso(daysAgo(40)), orderType: 'IN_CLUB', clubNumber: '4701', total: 9.98 },
+  { orderId: 'S4100000003', orderDate: iso(daysAgo(200)), orderType: 'IN_CLUB', clubNumber: '4701', total: 5.00 },
+  { orderId: 'S4100000004', orderDate: iso(daysAgo(500)), orderType: 'IN_CLUB', clubNumber: '4701', total: 12.50 }
+];
+var ON1 = { orderId: 'W5200000001', orderDate: iso(daysAgo(10)), total: 19.98 };
+var LINES = {
+  S4100000001: [line(1, 'SAMPLE ALMONDS', 1, 14.98), { itemNumber: '980100001', description: 'INSTANT SAVINGS', amount: -3.00 }, line(2, 'SAMPLE TOWELS', 1, 15.96)],
+  S4100000002: [line(3, 'SAMPLE COFFEE', 1, 9.98)],
+  S4100000003: [line(4, 'SAMPLE RICE', 1, 5.00)],
+  S4100000004: [line(5, 'SAMPLE SOAP', 2, 6.25)],
+  W5200000001: [line(6, 'SAMPLE LAMP', 1, 19.98)]
+};
+function withLines(o) { var c = JSON.parse(JSON.stringify(o)); c.items = LINES[o.orderId]; return c; }
+var IMPORT_KNOWN = SCENARIO === 'sams-passive' ? ['S4100000003'] : [];
+
+/* --- responses and the server --- */
+function response(status, body) {
+  var text = typeof body === 'string' ? body : JSON.stringify(body);
+  return { status: status, ok: status >= 200 && status < 300, text: function () { return Promise.resolve(text); }, clone: function () { return response(status, text); } };
+}
+var siteCalling = false;
+var challengeAt = -1;
+var LIST_PATH = '/api/purchase-history/v2/list';
+var DETAIL_PATH = '/api/purchase-history/v2/orders/';
+function query(url) {
+  var out = {};
+  (String(url).split('?')[1] || '').split('&').forEach(function (p) { if (p) { var kv = p.split('='); out[kv[0]] = decodeURIComponent(kv[1] || ''); } });
+  return out;
+}
+function server(url, init) {
+  init = init || {};
+  var headers = init.headers || {};
+  var call = { url: String(url), method: init.method || 'GET', headers: headers, body: init.body || null, site: siteCalling, at: messages.length };
+  calls.push(call);
+  if (challengeAt >= 0 && !siteCalling) { return response(403, { appId: 'PXsynthetic', blockScript: '/px/captcha.js' }); }
+  if (String(url).indexOf(LIST_PATH) >= 0) {
+    var q = query(url);
+    var page = +q.page || 1;
+    var size = +q.limit || 3;
+    var pool = q.channel === 'online' ? [ON1] : O;
+    var bare = SCENARIO === 'sams-replay';
+    return response(200, { payload: { orders: pool.slice((page - 1) * size, page * size).map(function (o) { return bare ? withLines(o) : o; }), page: page } });
+  }
+  if (String(url).indexOf(DETAIL_PATH) >= 0) {
+    var id = String(url).split(DETAIL_PATH)[1].split('?')[0];
+    if (SCENARIO === 'sams-challenge' && id === 'S4100000002' && !siteCalling) {
+      challengeAt = messages.length;
+      PAGE.challenge = true;
+      return response(403, { appId: 'PXsynthetic', blockScript: '/px/captcha.js' });
+    }
+    var src = O.concat([ON1]).filter(function (o) { return o.orderId === id; })[0];
+    return response(200, { payload: { order: src ? { orderId: id, items: LINES[id] } : null } });
+  }
+  if (String(url).indexOf('/api/graphql') >= 0) {
+    var body = JSON.parse(init.body || '{}');
+    var input = body.variables && body.variables.input || {};
+    var trips = O.concat([ON1]).map(withLines);
+    var n = input.pageSize || 2;
+    return response(200, { data: { purchaseHistory: { trips: trips.slice((input.pageNumber - 1) * n, input.pageNumber * n) } } });
+  }
+  if (String(url).indexOf('/api/node/vivaldi/browse/products/') >= 0) {
+    return response(200, { payload: { products: [{ itemNumber: '980500001', productName: 'Sample Coffee', price: { finalPrice: { amount: 17.98 } },
+      promotions: { instantSavings: { amount: 4.00, endDate: iso(daysAgo(-8)) } } }] } });
+  }
+  if (/signin|login/.test(String(url))) { return response(200, '{"price": 1, "x": "980500001", "password": "never"}'); }
+  return response(200, '<html></html>');
+}
+window.fetch = function (url, init) { return Promise.resolve(server(url, init)); };
+function MockXHR() { this.listeners = {}; this.headers = {}; this.status = 0; this.responseText = ''; this.responseType = ''; }
+MockXHR.prototype.open = function (method, url) { this.method = method; this.url = url; };
+MockXHR.prototype.setRequestHeader = function (k, v) { this.headers[k] = v; };
+MockXHR.prototype.addEventListener = function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); };
+MockXHR.prototype.send = function (body) {
+  var self = this;
+  var r = server(this.url, { method: this.method, headers: this.headers, body: body });
+  r.text().then(function (t) { self.status = r.status; self.responseText = t; (self.listeners.load || []).forEach(function (fn) { fn.call(self); }); });
+};
+window.XMLHttpRequest = MockXHR;
+window.PriceTrackBridge = { postMessage: function (s) { messages.push(JSON.parse(s)); } };
+
+/* --- the page --- */
+var PAGE = { kind: CFG.start, tab: '', open: null, shown: 2, challenge: CFG.start === 'challenge' };
+var HISTORY_LINK = ORIGIN + '/account/history-of-purchases';
+function el(text, onClick, extra) {
+  var e = { innerText: text, getClientRects: function () { return [1]; }, getAttribute: function (n) { return extra && extra[n] || null; },
+    click: onClick || function () {}, scrollIntoView: function () {} };
+  Object.keys(extra || {}).forEach(function (k) { e[k] = extra[k]; });
+  return e;
+}
+var MENU = [el('Club Locator', null, { href: ORIGIN + '/locator' }), el('Purchase History', null, { href: HISTORY_LINK }), el('Help', null, { href: ORIGIN + '/help' })];
+function siteList(channel) {
+  siteCalling = true;
+  var h = { Accept: 'application/json', 'x-px-authorization': 'px-made-by-page', 'x-o-correlation': 'abc' };
+  window.fetch(ORIGIN + LIST_PATH + '?page=1&limit=3&channel=' + channel, { method: 'GET', headers: h, credentials: 'include' });
+  siteCalling = false;
+}
+function siteDetail(id) {
+  siteCalling = true;
+  var x = new XMLHttpRequest();
+  x.open('GET', ORIGIN + DETAIL_PATH + id + '?include=items');
+  x.setRequestHeader('Accept', 'application/json');
+  x.setRequestHeader('x-px-authorization', 'px-made-by-page');
+  x.send(null);
+  siteCalling = false;
+}
+var TABS = [el('In-Club', function () { PAGE.tab = 'club'; if (SCENARIO === 'sams-passive') { siteList('club'); } }),
+  el('Online', function () { PAGE.tab = 'online'; if (SCENARIO === 'sams-passive') { siteList('online'); } })];
+
+/* The rendered list (DOM scenario): rows with a date, a total and "View details". */
+var LIST_EL = { innerText: '', parentElement: null, contains: function () { return true; } };
+var DOM_ROWS = O.slice(0, 3).map(function (o) {
+  var row = { parentElement: LIST_EL, contains: function (b) { return b === row.button; } };
+  row.innerText = 'In-Club purchase ' + wordDate(new Date(o.orderDate.replace(/-/g, '/'))) + ' SAMPLE CLUB $' + o.total.toFixed(2) + ' View details';
+  row.button = el('View details', function () { PAGE.open = o.orderId; });
+  row.button.parentElement = row;
+  row.order = o;
+  return row;
+});
+var CLOSE = el('Close', function () { PAGE.open = null; }, { 'aria-label': 'Close' });
+var LOAD_MORE = el('Load more', function () { PAGE.shown = 3; });
+function detailText(id) {
+  return LINES[id].map(function (l) {
+    if (l.amount < 0) { return 'Instant Savings $' + (-l.amount).toFixed(2); }
+    return l.description + '\nItem # ' + l.itemNumber + '\nQty ' + l.quantity + '\n$' + (l.unitPrice * l.quantity).toFixed(2);
+  }).join('\n');
+}
+
+window.location = { href: ORIGIN + '/', pathname: '/', hash: '', host: 'www.samsclub.com', hostname: 'www.samsclub.com' };
+function go(path) { window.location.href = ORIGIN + path; window.location.pathname = path.split('?')[0]; }
+if (CFG.start === 'history') { go('/account/history-of-purchases'); }
+if (CFG.start === 'challenge') { go('/are-you-human'); }
+window.document = {
+  get title() { return PAGE.challenge ? 'Robot or human?' : "Sam's Club"; },
+  body: { get innerText() {
+    if (PAGE.challenge) { return 'Robot or human? Press & Hold to confirm you are a human (and not a bot).'; }
+    if (PAGE.kind === 'signedout') { return 'Sign In  Email  Password'; }
+    if (PAGE.kind === 'home') { return "Hi, Pat  Account  Purchase History  Members save more at Sam's Club"; }
+    var rows = SCENARIO === 'sams-dom' ? DOM_ROWS.slice(0, PAGE.shown).map(function (r) { return r.innerText; }).join('\n') : '';
+    return 'Purchase History\nIn-Club\nOnline\n' + rows + (PAGE.open ? '\n' + detailText(PAGE.open) : '');
+  } },
+  querySelector: function (sel) { return PAGE.kind === 'signedout' && sel.indexOf('password') >= 0 ? {} : null; },
+  querySelectorAll: function (sel) {
+    if (sel === 'a[href]') { return PAGE.kind === 'home' ? MENU : []; }
+    if (sel === 'h1, h2') { return PAGE.kind === 'history' ? [{ innerText: 'Purchase History' }] : []; }
+    if (sel.indexOf('button') >= 0) {
+      if (PAGE.kind === 'home') { return MENU; }
+      if (PAGE.kind !== 'history') { return []; }
+      var out = TABS.slice();
+      if (SCENARIO === 'sams-dom') {
+        out = out.concat(DOM_ROWS.slice(0, PAGE.shown).map(function (r) { return r.button; }));
+        if (PAGE.shown < 3) { out.push(LOAD_MORE); }
+        if (PAGE.open) { out.push(CLOSE); }
+      }
+      return out;
+    }
+    return [];
+  }
+};
+
+/* Runs after sams_capture.js is installed: what the open page itself loads. */
+function preImport() {
+  if (CFG.start !== 'history') { return; }
+  if (SCENARIO === 'sams-replay') {
+    siteCalling = true;
+    window.fetch(ORIGIN + '/api/graphql', { method: 'POST', credentials: 'include',
+      headers: { 'content-type': 'application/json', 'x-px-authorization': 'px-made-by-page' },
+      body: JSON.stringify({ operationName: 'purchaseHistory', query: 'query purchaseHistory($input: Input) { purchaseHistory(input: $input) { trips { orderId } } }',
+        variables: { input: { pageNumber: 1, pageSize: 2 } } }) });
+    siteCalling = false;
+  }
+  if (SCENARIO === 'sams-challenge') { siteList('club'); siteDetail('S4100000001'); }
+}
+/* Called by the runner when the importer asked to open Purchase History. */
+function onNavigate() {
+  var nav = messages.filter(function (m) { return m.type === 'navigate'; }).pop();
+  go(nav.url.replace(ORIGIN, ''));
+  PAGE.kind = 'history';
+  siteList('club');
+  siteDetail('S4100000001');
+}
+
+function results() {
+  var failures = [];
+  function check(cond, msg) { if (!cond) { failures.push(msg); } }
+  var done = messages.filter(function (m) { return m.type === 'done'; })[0];
+  var errors = messages.filter(function (m) { return m.type === 'error'; });
+  var diag = (messages.filter(function (m) { return m.type === 'diag'; }).pop() || {}).data;
+  var receiptMsgs = messages.filter(function (m) { return m.type === 'receipts'; });
+  var posted = [].concat.apply([], receiptMsgs.map(function (m) { return m.receipts; }));
+  var byId = {};
+  posted.forEach(function (r) { var id = r._pt && r._pt.id; if (!byId[id] || (r.items || []).length > (byId[id].items || []).length) { byId[id] = r; } });
+  var importer = calls.filter(function (c) { return !c.site; });
+  var outbound = JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts'; }));
+  ['SAMPLE', MEMBER, SECRET_NAME, 'S41000000', 'W52000000', 'px-made-by-page', '980100'].forEach(function (s) {
+    check(outbound.indexOf(s) < 0, 'outbound diagnostics leaked a value (' + s.slice(0, 8) + '…)');
+  });
+  check(window.__ptSamsImportRunning === false, 'importer did not release its running flag');
+  check(importer.every(function (c) { return !Object.keys(c.headers || {}).some(function (k) { return /^x-px/i.test(k); }); }), 'a bot-check header was replayed');
+  check(receiptMsgs.every(function (m) { return m.receipts.length <= 10; }), 'batches must hold at most 10');
+  check(!(window.__ptSamsCaptured && JSON.stringify(window.__ptSamsCaptured).indexOf('never') >= 0), 'sign-in traffic was captured');
+
+  function hasLines(id, n) { var r = byId[id]; return r && Array.isArray(r.items) && r.items.length === n; }
+  if (SCENARIO === 'sams-passive') {
+    var nav = messages.filter(function (m) { return m.type === 'navigate'; })[0];
+    check(nav && nav.url === HISTORY_LINK, 'should navigate to the account menu link, got ' + (nav && nav.url));
+    check(errors.length === 0, 'unexpected error: ' + JSON.stringify(errors).slice(0, 200));
+    check(!!done, 'no done message');
+    check(hasLines('S4100000001', 3), 'O1 should carry the lines the site loaded');
+    check(hasLines('S4100000002', 1) && hasLines('S4100000004', 1) && hasLines('W5200000001', 1), 'details missing: ' + Object.keys(byId).join(','));
+    check(!byId.S4100000003, 'a known order was posted again');
+    check(!importer.some(function (c) { return c.url.indexOf('S4100000003') >= 0; }), 'detail fetched for a known order');
+    check(byId.W5200000001 && byId.W5200000001._pt.channel === 'online', 'online tab hint missing');
+    check(importer.filter(function (c) { return c.url.indexOf(LIST_PATH) >= 0; }).every(function (c) { return /[?&]page=[23]\b/.test(c.url) && /limit=3/.test(c.url); }), 'replay must change only the page');
+    check(!importer.some(function (c) { return c.url.indexOf(DETAIL_PATH + 'S4100000001') >= 0; }), 'O1 detail fetched although the site loaded it');
+    var hist = messages.filter(function (m) { return m.type === 'history'; }).pop();
+    check(hist && hist.complete === true && hist.oldest === iso(daysAgo(500)), 'history should be complete back to the oldest trip: ' + JSON.stringify(hist));
+    check(messages.some(function (m) { return m.type === 'progress' && m.steps === 3 && /1 of 3 trips/.test(m.message); }), 'determinate progress missing');
+    check(diag && diag.capture && diag.capture.shapes.length > 0, 'diagnostics should describe response shapes');
+    check(messages.some(function (m) { return m.type === 'diag' && m.data.dom.historyLink === true; }), 'diagnostics should say the link was found');
+    check(messages.some(function (m) { return m.type === 'live'; }), 'no live snapshot');
+  } else if (SCENARIO === 'sams-replay') {
+    check(errors.length === 0, 'unexpected error: ' + JSON.stringify(errors).slice(0, 200));
+    check(Object.keys(byId).length === 5 && Object.keys(byId).every(function (k) { return byId[k].items.length >= 1; }), 'expected 5 trips with lines, got ' + Object.keys(byId).length);
+    var pages = importer.map(function (c) { var b = JSON.parse(c.body || '{}'); return b.variables && b.variables.input.pageNumber; });
+    check(JSON.stringify(pages) === '[2,3,4]', 'pages requested should be 2,3,4, got ' + JSON.stringify(pages));
+    check(importer.every(function (c) { var b = JSON.parse(c.body); return b.operationName === 'purchaseHistory' && b.variables.input.pageSize === 2 && c.method === 'POST' && c.headers['content-type'] === 'application/json'; }), 'replay changed more than the page');
+    check(done && /replay/.test(done.strategy), 'strategy should include replay');
+  } else if (SCENARIO === 'sams-dom') {
+    check(errors.length === 0, 'unexpected error: ' + JSON.stringify(errors).slice(0, 200));
+    var ids = Object.keys(byId);
+    check(ids.length === 3, 'expected 3 rendered trips, got ' + ids.length);
+    var all = ids.map(function (k) { return byId[k]; });
+    check(all.every(function (r) { return (r.items || []).length >= 1; }), 'every trip should be opened and read');
+    var first = all.filter(function (r) { return r._pt.date === iso(daysAgo(3)); })[0];
+    check(first && first.items.length === 3 && first.items.some(function (l) { return l.description === 'INSTANT SAVINGS' && l.amount === '-3.00'; }), 'rendered lines (with Instant Savings) not read: ' + JSON.stringify(first && first.items));
+    check(diag && diag.dom.loadMore === 1, 'Load more should be used once');
+    check(done && /dom/.test(done.strategy), 'strategy should be dom, got ' + (done && done.strategy));
+  } else if (SCENARIO === 'sams-challenge') {
+    check(errors.length === 1 && /^NEEDS_YOU/.test(errors[0].message), 'expected NEEDS_YOU, got ' + JSON.stringify(errors));
+    check(challengeAt >= 0, 'the challenge was never reached');
+    check(!receiptMsgs.some(function (m) { return messages.indexOf(m) >= challengeAt; }), 'receipts were posted after the challenge');
+    var after = importer.filter(function (c) { return c.at > challengeAt || (c.at === challengeAt && c.url.indexOf('S4100000002') < 0); });
+    check(after.length === 0, 'requests after the challenge: ' + after.length);
+    check(diag && diag.challenge === true, 'challenge not in diagnostics');
+    check(!done, 'no done after a challenge');
+    var lv = messages.filter(function (m) { return m.type === 'live'; }).pop();
+    check(lv && lv.data.state === 'needs-you', 'live state should be needs-you');
+  } else if (SCENARIO === 'sams-challenge-start') {
+    check(errors.length === 1 && /^NEEDS_YOU/.test(errors[0].message), 'expected NEEDS_YOU at once');
+    check(importer.length === 0 && posted.length === 0, 'nothing may run on a challenge page');
+  } else if (SCENARIO === 'sams-signedout') {
+    check(errors.length === 1 && /^NOT_SIGNED_IN/.test(errors[0].message), 'expected NOT_SIGNED_IN, got ' + JSON.stringify(errors));
+    check(importer.length === 0, 'no requests when signed out');
+  }
+  return failures.length ? 'FAIL ' + SCENARIO + '\n  ' + failures.join('\n  ') : 'PASS ' + SCENARIO + ' (' + importer.length + ' requests, ' + Object.keys(byId).length + ' trips)';
+}
+
+/* --- Instant Savings prices (sams_prices.js) --- */
+function pricesPage() {
+  PAGE.kind = 'product';
+  go('/ip/sample-coffee/prod123');
+  if (SCENARIO === 'sams-prices-challenge') { PAGE.challenge = true; return; }
+  siteCalling = true;
+  window.fetch(ORIGIN + '/api/node/vivaldi/browse/products/980500001', { headers: { Accept: 'application/json' } });
+  window.fetch(ORIGIN + '/api/signin/status');
+  siteCalling = false;
+  PRODUCT_TEXT = 'Sample Coffee\nItem # 980500001\n$17.98\nInstant Savings $4.00 off\nEnds ' + (daysAgo(-8).getMonth() + 1) + '/' + daysAgo(-8).getDate();
+}
+var PRODUCT_TEXT = '';
+function pricesResults() {
+  var failures = [];
+  function check(cond, msg) { if (!cond) { failures.push(msg); } }
+  var m = messages.filter(function (x) { return x.type === 'prices'; });
+  check(m.length === 1, 'expected one prices message, got ' + m.length);
+  var p = m[0] || {};
+  if (SCENARIO === 'sams-prices-badge') {
+    check(p.challenge === false, 'no challenge');
+    check((p.apiTexts || []).length === 1 && /instantSavings/.test(p.apiTexts[0]), 'the site product response should be captured');
+    check(!(p.apiTexts || []).some(function (t) { return /never/.test(t); }), 'sign-in responses are never captured');
+    check(/Item # 980500001/.test(p.pageText || '') && /Instant Savings/.test(p.pageText || ''), 'badge text read');
+    check(calls.filter(function (c) { return !c.site; }).length === 0, 'the reader never makes requests');
+  } else {
+    check(p.challenge === true && (p.apiTexts || []).length === 0 && !p.pageText, 'challenge reported with nothing else');
+  }
+  return failures.length ? 'FAIL ' + SCENARIO + '\n  ' + failures.join('\n  ') : 'PASS ' + SCENARIO;
+}
+if (/^sams-prices/.test(SCENARIO)) {
+  /* Virtual clock: a timer moves time forward by its delay, then runs. */
+  var vnow = 1767000000000;
+  Date.now = function () { return vnow; };
+  window.setTimeout = function (fn, ms) { Promise.resolve().then(function () { vnow += (ms || 0); fn(); }); return 0; };
+  Object.defineProperty(window.document.body, 'innerText', { get: function () { return PAGE.challenge ? 'Robot or human? Press & Hold' : PRODUCT_TEXT; } });
+}

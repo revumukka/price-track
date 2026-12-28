@@ -1,0 +1,177 @@
+/*
+ * Price Track: document-start capture for samsclub.com. Injected (only on https://www.samsclub.com)
+ * before the site's own scripts run. It wraps fetch and XMLHttpRequest and remembers, inside this
+ * page only (window.__ptSamsCaptured), the site's own requests and JSON responses that look like
+ * purchase history (trip/order lists and receipt details) or product prices, so the importer can
+ * read them (passive) or repeat the exact same request with only paging or dates changed (replay).
+ *   - requests: URL, method, credentials mode, header names and values, JSON body
+ *   - responses: the parsed JSON of purchase-history-like responses
+ *   - products: the raw text of product/search responses mentioning a price
+ * Nothing is sent anywhere. Sign-in, account and bot-check traffic, and any body that mentions a
+ * password, are never recorded. Bot-check headers are dropped from what is kept.
+ */
+(function () {
+  'use strict';
+  if (window.__ptSamsCaptureInstalled) { return; }
+  window.__ptSamsCaptureInstalled = true;
+  var MAX_REQUESTS = 30;
+  var MAX_RESPONSES = 12;
+  var MAX_PRODUCTS = 12;
+  var MAX_BODY = 32768;
+  var MAX_RESPONSE = 4000000;
+  var SENSITIVE_URL = /sign-?in|log-?in|logout|password|oauth|authorize|\/token\b|identity|\/auth\b|register|perimeterx|\/px\/|captcha|are-you-human|blocked|payment|wallet|giftcard/i;
+  /* Headers set by bot-check scripts: never kept or replayed. */
+  var BOT_HEADER = /^(x-px|_px|x-acf|x-akamai|akamai|x-kpsdk|x-dtpc|x-recaptcha|x-captcha|x-hmac|x-signature)/i;
+  var HISTORY_URL = /order|purchase|receipt|history|trip|transaction|visit/i;
+  var HISTORY_TEXT = /"(orders?|orderList|purchaseHistory|purchases|trips?|tripList|transactions?|receipts?|visits?|orderLines|lineItems|orderItems|tripItems|tcNumber|orderId|orderNumber|tripId)"\s*:/;
+  var PRODUCT_URL = /product|search|\/ip\/|\/s\/|catalog|item|price|browse/i;
+  var PRICE_TEXT = /price|saving/i;
+
+  var originalFetch = window.fetch;
+  try {
+    Object.defineProperty(window, '__ptSamsRawFetch', { value: originalFetch, enumerable: false, configurable: false, writable: false });
+  } catch (e) { window.__ptSamsRawFetch = originalFetch; }
+
+  function root() {
+    try {
+      if (window.top && window.top !== window && window.top.location.host === location.host) { return window.top; }
+    } catch (e) { /* cross-origin parent */ }
+    return window;
+  }
+  function store() {
+    var r = root();
+    var cap = r.__ptSamsCaptured;
+    if (!cap || typeof cap !== 'object') { cap = {}; r.__ptSamsCaptured = cap; }
+    if (!Array.isArray(cap.requests)) { cap.requests = []; }
+    if (!Array.isArray(cap.responses)) { cap.responses = []; }
+    if (!Array.isArray(cap.products)) { cap.products = []; }
+    if (!cap.seq) { cap.seq = 0; }
+    return cap;
+  }
+  function absolute(url) {
+    try { return new URL(String(url), location.href).href || String(url); } catch (e) { return String(url); }
+  }
+  function hostOf(url) {
+    try { return new URL(String(url), location.href).hostname.toLowerCase(); } catch (e) { return ''; }
+  }
+  function isSams(url) {
+    var host = hostOf(url);
+    return (host === 'samsclub.com' || host.slice(-13) === '.samsclub.com') && !SENSITIVE_URL.test(String(url));
+  }
+  function normalize(headers) {
+    var out = {};
+    if (!headers) { return out; }
+    function put(k, v) {
+      k = String(k).toLowerCase();
+      if (!BOT_HEADER.test(k) && k !== 'cookie') { out[k] = String(v); }
+    }
+    try {
+      if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+        headers.forEach(function (v, k) { put(k, v); });
+      } else if (Array.isArray(headers)) {
+        headers.forEach(function (pair) { if (pair && pair.length > 1) { put(pair[0], pair[1]); } });
+      } else if (typeof headers === 'object') {
+        Object.keys(headers).forEach(function (k) { if (headers[k] !== undefined && headers[k] !== null) { put(k, headers[k]); } });
+      }
+    } catch (e) { /* ignore */ }
+    return out;
+  }
+  function record(url, method, headers, body, credentials, via) {
+    if (!isSams(url) || !HISTORY_URL.test(String(url).split('?')[0] + ' ' + (typeof body === 'string' ? body.slice(0, 2000) : ''))) { return null; }
+    var cap = store();
+    var entry = { id: ++cap.seq, url: absolute(url), method: String(method || 'GET').toUpperCase(), headers: normalize(headers),
+      body: null, json: null, credentials: credentials || null, via: via, status: null, at: Date.now() };
+    attachBody(entry, body);
+    cap.requests.push(entry);
+    while (cap.requests.length > MAX_REQUESTS) { cap.requests.shift(); }
+    return entry;
+  }
+  function attachBody(entry, body) {
+    if (typeof body !== 'string' || !body || body.length > MAX_BODY || /password/i.test(body)) { return; }
+    entry.body = body;
+    try { var j = JSON.parse(body); if (j && typeof j === 'object') { entry.json = j; } } catch (e) { /* not JSON */ }
+  }
+  function inspect(entry, url, text) {
+    if (typeof text !== 'string' || !text || text.length > MAX_RESPONSE) { return; }
+    var c = text.charAt(0);
+    if (c !== '{' && c !== '[') { return; }
+    var cap = store();
+    if (entry && HISTORY_TEXT.test(text)) {
+      var json;
+      try { json = JSON.parse(text); } catch (e) { json = null; }
+      if (json) {
+        cap.responses.push({ requestId: entry.id, url: entry.url, status: entry.status, json: json, at: Date.now() });
+        while (cap.responses.length > MAX_RESPONSES) { cap.responses.shift(); }
+      }
+    }
+    if (PRODUCT_URL.test(String(url)) && PRICE_TEXT.test(text) && /\d{6,}/.test(text)) {
+      cap.products.push({ url: absolute(url), text: text, at: Date.now() });
+      while (cap.products.length > MAX_PRODUCTS) { cap.products.shift(); }
+    }
+  }
+
+  if (typeof originalFetch === 'function') {
+    window.fetch = function (input, init) {
+      var entry = null;
+      var url = '';
+      try {
+        var isRequest = input && typeof input === 'object' && typeof input.url === 'string';
+        url = typeof input === 'string' ? input : (input && input.url) || String(input || '');
+        var headers = normalize(isRequest ? input.headers : null);
+        var extra = normalize(init && init.headers);
+        Object.keys(extra).forEach(function (k) { headers[k] = extra[k]; });
+        var method = (init && init.method) || (isRequest && input.method) || 'GET';
+        var body = init && typeof init.body === 'string' ? init.body : null;
+        entry = record(url, method, headers, body, (init && init.credentials) || null, 'fetch');
+        if (entry && body === null && isRequest && typeof input.clone === 'function') {
+          input.clone().text().then(function (t) { attachBody(entry, t); }, function () { /* ignore */ });
+        }
+      } catch (e) { entry = null; }
+      var pending = originalFetch.apply(this, arguments);
+      if (!isSams(url) || !pending || typeof pending.then !== 'function') { return pending; }
+      return pending.then(function (resp) {
+        try {
+          if (entry) { entry.status = resp && resp.status; }
+          if (resp && typeof resp.clone === 'function') {
+            resp.clone().text().then(function (t) { inspect(entry, url, t); }, function () { /* ignore */ });
+          }
+        } catch (e) { /* ignore */ }
+        return resp;
+      });
+    };
+  }
+
+  var XHR = window.XMLHttpRequest;
+  if (XHR && XHR.prototype) {
+    var open = XHR.prototype.open;
+    var setHeader = XHR.prototype.setRequestHeader;
+    var send = XHR.prototype.send;
+    XHR.prototype.open = function (method, url) {
+      this.__ptUrl = url;
+      this.__ptMethod = method;
+      this.__ptHeaders = {};
+      return open.apply(this, arguments);
+    };
+    XHR.prototype.setRequestHeader = function (name, value) {
+      try { if (this.__ptHeaders) { this.__ptHeaders[String(name)] = String(value); } } catch (e) { /* ignore */ }
+      return setHeader.apply(this, arguments);
+    };
+    XHR.prototype.send = function (body) {
+      try {
+        var xhr = this;
+        if (isSams(xhr.__ptUrl) && typeof xhr.addEventListener === 'function') {
+          var entry = record(xhr.__ptUrl, xhr.__ptMethod, xhr.__ptHeaders, typeof body === 'string' ? body : null, xhr.withCredentials ? 'include' : null, 'xhr');
+          xhr.addEventListener('load', function () {
+            try {
+              if (entry) { entry.status = xhr.status; }
+              var type = xhr.responseType || '';
+              var text = type === '' || type === 'text' ? xhr.responseText : (type === 'json' ? JSON.stringify(xhr.response) : null);
+              inspect(entry, xhr.__ptUrl, text);
+            } catch (e) { /* ignore */ }
+          });
+        }
+      } catch (e) { /* ignore */ }
+      return send.apply(this, arguments);
+    };
+  }
+})();
