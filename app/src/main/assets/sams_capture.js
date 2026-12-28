@@ -96,6 +96,8 @@
     var c = text.charAt(0);
     if (c !== '{' && c !== '[') { return; }
     var cap = store();
+    // A site API answered with JSON: the page is not behind a human check.
+    if (!entry || (entry.status >= 200 && entry.status < 300)) { cap.okAt = Date.now(); cap.okCount = (cap.okCount || 0) + 1; }
     if (entry && HISTORY_TEXT.test(text)) {
       var json;
       try { json = JSON.parse(text); } catch (e) { json = null; }
@@ -140,6 +142,29 @@
       });
     };
   }
+
+  /* Single-page route changes fire no page load: tell the app so it can run the importer on the new page. */
+  function routed(kind) {
+    try {
+      if (window.top && window.top !== window) { return; }
+      var b = window.PriceTrackBridge;
+      if (b && typeof b.postMessage === 'function') { b.postMessage(JSON.stringify({ type: 'route', kind: kind, path: String(location.pathname || '') })); }
+    } catch (e) { /* ignore */ }
+  }
+  try {
+    var hist = window.history;
+    ['pushState', 'replaceState'].forEach(function (name) {
+      var orig = hist && hist[name];
+      if (typeof orig !== 'function') { return; }
+      hist[name] = function () {
+        var before = String(location.pathname || '');
+        var r = orig.apply(this, arguments);
+        if (String(location.pathname || '') !== before) { routed(name); }
+        return r;
+      };
+    });
+    if (typeof window.addEventListener === 'function') { window.addEventListener('popstate', function () { routed('popstate'); }); }
+  } catch (e) { /* ignore */ }
 
   var XHR = window.XMLHttpRequest;
   if (XHR && XHR.prototype) {

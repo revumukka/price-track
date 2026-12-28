@@ -206,6 +206,32 @@
     };
   }
 
+  /* Single-page route changes fire no page load: tell the app (it may be waiting to run the importer there). */
+  function routed(kind) {
+    try {
+      if (window.top && window.top !== window) { return; }
+      var b = window.PriceTrackBridge;
+      if (b && typeof b.postMessage === 'function') { b.postMessage(JSON.stringify({ type: 'route', kind: kind, path: String(location.pathname || '') + String(location.hash || '').split('?')[0].slice(0, 120) })); }
+    } catch (e) { /* ignore */ }
+  }
+  try {
+    var hist = window.history;
+    ['pushState', 'replaceState'].forEach(function (name) {
+      var orig = hist && hist[name];
+      if (typeof orig !== 'function') { return; }
+      hist[name] = function () {
+        var before = String(location.href || '');
+        var r = orig.apply(this, arguments);
+        if (String(location.href || '') !== before) { routed(name); }
+        return r;
+      };
+    });
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('popstate', function () { routed('popstate'); });
+      window.addEventListener('hashchange', function () { routed('hashchange'); });
+    }
+  } catch (e) { /* ignore */ }
+
   var XHR = window.XMLHttpRequest;
   if (XHR && XHR.prototype) {
     var open = XHR.prototype.open;

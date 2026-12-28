@@ -155,6 +155,50 @@ class SamsPurchaseParserTest {
   }
 
   @Test
+  fun `PurchaseHistoryV3-like orchestra orders with grouped lines`() {
+    val raw =
+      """
+      {"data": {"purchaseHistory": {"activeGroupsCount": 0, "searchType": "ALL", "banners": [],
+        "filterGroups": [{"id": "type", "label": "Type", "filters": [{"id": "IN_CLUB", "label": "In-Club"}]}],
+        "pageInfo": {"nextPageCursor": null, "prevPageCursor": null},
+        "orders": [
+          {"id": "200012340001", "displayId": "2000-1234-0001", "title": "Dec 05, 2026 purchase", "type": "IN_CLUB",
+           "store": {"id": "4701", "name": "SAMPLE CLUB"}, "priceDetails": {"grandTotal": {"value": 18.10, "displayValue": "${'$'}18.10"}},
+           "groups": [
+             {"status": {"text": "Purchased"}, "items": [
+               {"id": "g1", "name": "SAMPLE BREAD", "quantity": 2, "productInfo": {"itemNumber": "980700001", "usItemId": "555"},
+                "priceInfo": {"linePrice": {"value": 7.96}, "unitPrice": {"value": 3.98}}},
+               {"id": "g2", "name": "SAMPLE EGGS", "quantity": 1, "itemNumber": "980700002", "priceInfo": {"linePrice": {"value": 5.48}},
+                "discounts": [{"value": 1.00}]}
+             ]},
+             {"status": {"text": "Returned"}, "items": [
+               {"id": "g3", "name": "SAMPLE MILK", "quantity": 1, "itemNumber": "980700003", "priceInfo": {"linePrice": {"value": 4.66}}}
+             ]}
+           ]},
+          {"id": "200012340002", "orderDate": "2026-11-20", "inClub": false, "groups": [
+            {"status": {"text": "Delivered"}, "items": [{"name": "SAMPLE TENT", "quantity": 1, "itemNumber": "980700004", "priceInfo": {"linePrice": {"value": 99.00}}}]}
+          ]}
+        ], "searchInfo": {"term": null}}}}
+      """.trimIndent()
+    val result = SamsPurchaseParser.parse(raw, fallback, utc)
+    assertEquals(2, result.receipts.size)
+    val club = result.receipts.first { it.barcode == "2000-1234-0001" }
+    assertEquals(LocalDate.of(2026, 12, 5), club.purchaseDate)
+    assertEquals("warehouse", club.channel)
+    assertEquals("4701", club.warehouseNumber)
+    assertEquals(1810L, club.totalCents)
+    val bread = club.items.first { it.itemNumber == "980700001" }
+    assertEquals(2, bread.qty)
+    assertEquals(398L, bread.unitPriceCents)
+    assertEquals(100L, club.items.first { it.itemNumber == "980700002" }.instantSavingsCents)
+    // A returned group: bought, then money back for it.
+    assertEquals(RefundKind.RETURN, club.returns.single { it.itemNumber == "980700003" }.hint)
+    val online = result.receipts.first { it.barcode == "200012340002" }
+    assertEquals("online", online.channel)
+    assertEquals(9900L, online.items.single().unitPriceCents)
+  }
+
+  @Test
   fun `nothing order-like gives no receipts and a warning`() {
     val result = SamsPurchaseParser.parse("""{"data": {"banners": [{"title": "Shop now", "id": "b1"}]}}""", fallback, utc)
     assertTrue(result.receipts.isEmpty())

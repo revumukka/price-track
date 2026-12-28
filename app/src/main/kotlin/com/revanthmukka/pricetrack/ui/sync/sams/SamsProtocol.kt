@@ -3,6 +3,7 @@ package com.revanthmukka.pricetrack.ui.sync.sams
 import com.revanthmukka.pricetrack.domain.store.StoreAccountStatus
 import com.revanthmukka.pricetrack.ui.sync.BridgeMessage
 import com.revanthmukka.pricetrack.ui.sync.BridgeProtocol
+import com.revanthmukka.pricetrack.ui.sync.StoreOrigins
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,8 +27,38 @@ object SamsProtocol {
     val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
     if (obj["type"]?.jsonPrimitive?.contentOrNull != "navigate") return BridgeProtocol.parse(raw)
     val url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-    return if (url.startsWith("$ORIGIN/")) BridgeMessage.Navigate(url) else null
+    return if (StoreOrigins.SAMS.any { url.startsWith("$it/") }) BridgeMessage.Navigate(url) else null
   }
+
+  /** www.samsclub.com or samsclub.com. */
+  fun isSamsHost(host: String?): Boolean = StoreOrigins.allows(StoreOrigins.SAMS, host)
+
+  private val HISTORY_PATH = Regex("purchase-?history|order-?history|/orders?\\b|/purchases?\\b", RegexOption.IGNORE_CASE)
+  private val SIGN_IN_PATH = Regex("/(login|signin|sign-in)\\b", RegexOption.IGNORE_CASE)
+
+  /** A route the importer should run on: purchase history (or the sign-in page it was sent to). */
+  fun isImportRoute(
+    path: String,
+    target: String?,
+  ): Boolean {
+    val targetPath = target?.substringAfter("://")?.substringAfter('/', "")?.substringBefore('?')?.let { "/$it" }
+    return HISTORY_PATH.containsMatchIn(path) || SIGN_IN_PATH.containsMatchIn(path) || (targetPath != null && targetPath.length > 1 && path.startsWith(targetPath))
+  }
+
+  /** The script was injected [START_TIMEOUT_MS] ago and has not said a word: it didn't start. */
+  fun importerDidNotStart(
+    now: Long,
+    injectedAt: Long,
+    heardSinceInject: Boolean,
+  ): Boolean = injectedAt > 0 && !heardSinceInject && now - injectedAt >= START_TIMEOUT_MS
+
+  /** Digits and long tokens out of a path, no query (for diagnostics). */
+  fun scrubPath(path: String?): String =
+    path.orEmpty().substringBefore('?').split('/').joinToString("/") { seg ->
+      if (seg.count(Char::isDigit) >= 4 || seg.length >= 24) "<id>" else seg
+    }.take(120)
+
+  const val START_TIMEOUT_MS = 30_000L
 
   /** Fills the importer's placeholders (see BridgeProtocol.script for the Costco one). */
   fun script(
@@ -52,13 +83,21 @@ object SamsProtocol {
       else -> null
     }
 
-  /** Evaluated on samsclub.com: "challenge", "out", "yes" (clearly signed in) or "unknown". No values leave the page. */
+  /**
+   * Evaluated on samsclub.com: "<state>|<typeof bridge>|<password field>", state one of "challenge",
+   * "out", "yes" (clearly signed in) or "unknown". No values leave the page.
+   */
   const val PAGE_PROBE =
-    "(function(){try{var p=String(location.pathname||'');var t=(document.title||'')+' '+String((document.body&&document.body.innerText)||'').slice(0,20000);" +
-      "if(/are-you-human|captcha|\\/blocked/i.test(p)||/are you (a )?human|press\\s*(&|and)\\s*hold|robot or human|captcha/i.test(t))return 'challenge';" +
-      "if(/\\/(login|signin|sign-in)\\b/i.test(p)||document.querySelector('input[type=\"password\"]'))return 'out';" +
-      "if(document.readyState==='complete'&&/sign out|\\bhi,\\s*\\w+/i.test(t))return 'yes';" +
-      "return 'unknown';}catch(e){return 'unknown';}})()"
+    "(function(){var b=typeof window.PriceTrackBridge,pw=false;try{var p=String(location.pathname||'');" +
+      "var body=String((document.body&&document.body.innerText)||'');var t=body.slice(0,20000);" +
+      "pw=!!document.querySelector('input[type=\"password\"]');" +
+      "var c=Array.prototype.map.call(document.querySelectorAll('a,button'),function(e){return String(e.innerText||e.textContent||'').trim();});" +
+      "var has=function(r){return c.some(function(x){return r.test(x);});};" +
+      "var s='unknown';" +
+      "if(/^\\/(are-you-human|blocked)(\\/|$)/i.test(p)||(/are you (a )?human|press\\s*(&|and)\\s*hold|robot or human/i.test(t)&&body.length<1500))s='challenge';" +
+      "else if(/\\bsign out\\b|\\blog out\\b/i.test(t)||/\\b[Hh]i,?\\s+[A-Z][a-z]+/.test(t)||(has(/^purchase history$/i)&&has(/^membership/i)))s='yes';" +
+      "else if(/\\/(login|signin|sign-in)\\b/i.test(p)||pw||has(/^sign in$/i))s='out';" +
+      "return s+'|'+b+'|'+pw;}catch(e){return 'unknown|'+b+'|'+pw;}})()"
 
   const val MAX_ATTEMPT = 3
 }

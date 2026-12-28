@@ -66,6 +66,11 @@ sealed interface BridgeMessage {
     val data: JsonElement,
   ) : BridgeMessage
 
+  /** A client-side route change on the store page (single-page apps load no new page). */
+  data class Route(
+    val path: String,
+  ) : BridgeMessage
+
   /** Live import progress (strategy, chunk, counts, recent scrubbed log lines), sent while it runs. */
   data class Live(
     val data: JsonElement,
@@ -119,6 +124,7 @@ object BridgeProtocol {
       "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
       "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
       "live" -> obj["data"]?.let { BridgeMessage.Live(it) }
+      "route" -> BridgeMessage.Route(str("path").take(MAX_ROUTE_LENGTH))
       "history" ->
         BridgeMessage.History(
           str("oldest").takeIf { ISO_DATE.matches(it) }.orEmpty(),
@@ -197,6 +203,7 @@ object BridgeProtocol {
   const val RECEIPTS_CHANGED_MESSAGE = "Costco changed how receipts load. Tap Copy diagnostics and send it."
 
   private const val MAX_STRATEGY_LENGTH = 40
+  private const val MAX_ROUTE_LENGTH = 200
 
   const val NO_SESSION_MESSAGE =
     "You're signed in, but Price Track couldn't read your Costco sign-in. Tap Copy diagnostics and send it to the developer."

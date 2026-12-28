@@ -35,6 +35,7 @@ import com.revanthmukka.pricetrack.domain.price.SamsProductPrices
 import com.revanthmukka.pricetrack.domain.price.SamsSavingsPolicy
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import com.revanthmukka.pricetrack.ui.common.DocumentReader
+import com.revanthmukka.pricetrack.ui.sync.StoreOrigins
 import com.revanthmukka.pricetrack.ui.sync.ThirdPartySignIn
 import com.revanthmukka.pricetrack.ui.sync.createCostcoWebView
 import com.revanthmukka.pricetrack.ui.sync.sams.SamsProtocol
@@ -319,7 +320,7 @@ class SamsInstantSavingsViewModel
     }
 
     fun onPageFinished(host: String?) {
-      if (host != SamsProtocol.HOST) return
+      if (!SamsProtocol.isSamsHost(host)) return
       val item = current ?: return
       pendingNotFound?.cancel()
       injectJob?.cancel()
@@ -450,7 +451,7 @@ fun SamsInstantSavingsHost(
           viewModel.stop()
           content.post { release() }
         },
-        allowedOrigin = SamsProtocol.ORIGIN,
+        allowedOrigins = StoreOrigins.SAMS,
         interceptNavigation = { uri -> ThirdPartySignIn.blocks(uri.host) },
       )
     view.apply {

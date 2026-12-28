@@ -2,6 +2,7 @@ package com.revanthmukka.pricetrack.ui.sync.sams
 
 import com.revanthmukka.pricetrack.domain.store.StoreAccountStatus
 import com.revanthmukka.pricetrack.ui.sync.BridgeMessage
+import com.revanthmukka.pricetrack.ui.sync.StoreOrigins
 import com.revanthmukka.pricetrack.ui.sync.ThirdPartySignIn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +50,39 @@ class SamsProtocolTest {
     val capture = File("src/main/assets/sams_capture.js").readText()
     assertTrue(capture.contains("SENSITIVE_URL") && capture.contains("/password/i.test(body)"))
     assertTrue(capture.contains("BOT_HEADER"))
+  }
+
+  @Test
+  fun `per-store origin allow-list`() {
+    assertEquals(setOf("https://www.costco.com"), StoreOrigins.COSTCO)
+    assertEquals(setOf("https://www.samsclub.com", "https://samsclub.com"), StoreOrigins.SAMS)
+    assertTrue(StoreOrigins.allows(StoreOrigins.COSTCO, "www.costco.com"))
+    assertFalse(StoreOrigins.allows(StoreOrigins.COSTCO, "costco.com"))
+    assertFalse(StoreOrigins.allows(StoreOrigins.COSTCO, "www.samsclub.com"))
+    assertTrue(StoreOrigins.allows(StoreOrigins.SAMS, "www.samsclub.com"))
+    assertTrue(StoreOrigins.allows(StoreOrigins.SAMS, "samsclub.com"))
+    assertFalse(StoreOrigins.allows(StoreOrigins.SAMS, "evil.samsclub.com.example"))
+    assertFalse(StoreOrigins.allows(StoreOrigins.SAMS, "accounts.google.com"))
+    assertFalse(StoreOrigins.allows(StoreOrigins.SAMS, null))
+    assertEquals(BridgeMessage.Navigate("https://samsclub.com/orders"), SamsProtocol.parse("""{"type":"navigate","url":"https://samsclub.com/orders"}"""))
+  }
+
+  @Test
+  fun `watchdog says the importer did not start after 30 s of silence`() {
+    assertFalse(SamsProtocol.importerDidNotStart(now = 29_999, injectedAt = 1, heardSinceInject = false))
+    assertTrue(SamsProtocol.importerDidNotStart(now = 30_001, injectedAt = 1, heardSinceInject = false))
+    assertFalse(SamsProtocol.importerDidNotStart(now = 90_000, injectedAt = 1, heardSinceInject = true))
+    assertFalse(SamsProtocol.importerDidNotStart(now = 90_000, injectedAt = 0, heardSinceInject = false))
+  }
+
+  @Test
+  fun `routes that run the importer`() {
+    assertTrue(SamsProtocol.isImportRoute("/orders", null))
+    assertTrue(SamsProtocol.isImportRoute("/account/history-of-purchases", "https://www.samsclub.com/account/history-of-purchases"))
+    assertTrue(SamsProtocol.isImportRoute("/login", null))
+    assertFalse(SamsProtocol.isImportRoute("/ip/sample/123", null))
+    assertEquals("/orders/<id>", SamsProtocol.scrubPath("/orders/200012345?x=1"))
+    assertEquals(BridgeMessage.Route("/orders"), SamsProtocol.parse("""{"type":"route","kind":"pushState","path":"/orders"}"""))
   }
 
   @Test

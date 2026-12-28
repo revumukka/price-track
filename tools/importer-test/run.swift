@@ -108,7 +108,7 @@ for name in ["prices-api", "prices-page", "prices-challenge", "prices-notfound",
 let samsHarness = try String(contentsOf: root.appendingPathComponent("sams_harness.js"), encoding: .utf8)
 let samsCapture = try String(contentsOf: assets.appendingPathComponent("sams_capture.js"), encoding: .utf8)
 let samsTemplate = try String(contentsOf: assets.appendingPathComponent("sams_receipts.js"), encoding: .utf8)
-for name in ["sams-passive", "sams-replay", "sams-dom", "sams-challenge", "sams-challenge-start", "sams-signedout"] {
+for name in ["sams-passive", "sams-replay", "sams-dom", "sams-challenge", "sams-challenge-start", "sams-signedout", "sams-spa", "sams-hidden-px", "sams-script-error"] {
   let ctx = JSContext()!
   var failed = false
   ctx.exceptionHandler = { _, value in
@@ -131,12 +131,19 @@ for name in ["sams-passive", "sams-replay", "sams-dom", "sams-challenge", "sams-
   ctx.evaluateScript("preImport();")
   ctx.evaluateScript(importer(1))
   drain()
-  // Like the app: a navigate request loads that page, then the importer runs again.
+  // Like the app: a client-side route event runs the importer again on the new page; otherwise a
+  // navigate request loads that page, then the importer runs again.
   var attempt = 1
-  while attempt < 3 && (ctx.evaluateScript("messages.filter(function (m) { return m.type === 'navigate'; }).length")?.toInt32() ?? 0) >= attempt {
+  var routesSeen = 0
+  func count(_ type: String) -> Int { Int(ctx.evaluateScript("messages.filter(function (m) { return m.type === '\(type)'; }).length")?.toInt32() ?? 0) }
+  while attempt < 3 && count("navigate") >= attempt {
     attempt += 1
-    ctx.evaluateScript("onNavigate();")
-    drain()
+    if count("route") > routesSeen {
+      routesSeen = count("route")
+    } else {
+      ctx.evaluateScript("onNavigate();")
+      drain()
+    }
     ctx.evaluateScript(importer(attempt))
     drain()
   }
