@@ -161,10 +161,12 @@ class AccountRepository
       dao.update(account.copy(historyFrom = null, historyComplete = false))
     }
 
+    /** [status] null keeps the saved status (the store screen derives one from [ok]). */
     suspend fun recordSync(
       id: Long,
       ok: Boolean,
       message: String,
+      status: com.revanthmukka.pricetrack.domain.store.StoreAccountStatus? = null,
     ) {
       val account = dao.get(id) ?: return
       dao.update(account.copy(lastSyncAt = Instant.now(clock), lastSyncOk = ok, lastSyncMessage = message.take(300)))
