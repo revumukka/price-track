@@ -16,3 +16,8 @@ dependencies {
   implementation(libs.zxing.core)
   testImplementation(libs.junit)
 }
+
+// Plain JVM tests: light enough for four forks (half the cores).
+tasks.withType<Test>().configureEach {
+  maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+}

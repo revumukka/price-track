@@ -137,7 +137,10 @@ kotlin {
 val recordScreenshots = providers.gradleProperty("roborazzi.record").orElse("false")
 tasks.withType<Test>().configureEach {
   systemProperty("roborazzi.test.record", recordScreenshots.get())
-  maxHeapSize = "2g"
+  // Two Robolectric JVMs side by side, recycled every 40 classes so native graphics memory doesn't pile up.
+  maxHeapSize = "1536m"
+  maxParallelForks = 2
+  forkEvery = 40
 }
 
 room {
