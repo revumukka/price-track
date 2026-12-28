@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stores tab and the "Add a store" flow (2.6.0). Own file so it merges cleanly. -->
+<resources>
+  <string name="nav_stores">Stores</string>
+  <string name="stores_title">Stores</string>
+  <string name="action_settings">Settings</string>
+  <string name="action_add_store">Add a store</string>
+  <string name="action_just_card">Just add a card</string>
+  <string name="stores_empty_title">No stores yet</string>
+  <string name="stores_empty_body">Add a store to import receipts or keep your card handy.</string>
+  <string name="stores_attention_one">%1$s needs attention.</string>
+  <plurals name="stores_attention_many">
+    <item quantity="one">%d store needs attention.</item>
+    <item quantity="other">%d stores need attention.</item>
+  </plurals>
+  <string name="action_fix">Fix</string>
+  <string name="action_sync">Sync</string>
+  <string name="action_connect_store">Connect</string>
+  <string name="action_disconnect">Disconnect</string>
+  <string name="chip_connected">Connected</string>
+  <string name="chip_syncing">Syncing</string>
+  <string name="chip_needs_sign_in">Needs sign-in</string>
+  <string name="chip_needs_you">Needs you</string>
+  <string name="chip_card_only">Card only</string>
+  <string name="chip_site_changed">Site changed</string>
+  <plurals name="store_receipts">
+    <item quantity="one">%d receipt</item>
+    <item quantity="other">%d receipts</item>
+  </plurals>
+  <string name="store_synced_ago">synced %1$s</string>
+  <string name="store_never_synced">not synced yet</string>
+  <string name="store_card_masked">Card %1$s</string>
+  <string name="store_no_card">No card number</string>
+  <string name="cd_store_actions">More for %1$s</string>
+  <string name="store_disconnected">Disconnected %1$s</string>
+  <string name="store_removed">Removed %1$s</string>
+  <string name="stores_shared_session">This phone keeps one store sign-in at a time.</string>
+
+  <!-- Add flow -->
+  <string name="add_title">Add a store</string>
+  <string name="add_step_announce">Step %1$d of %2$d: %3$s</string>
+  <string name="add_pick_title">Pick a store</string>
+  <string name="add_search">Search stores</string>
+  <string name="add_scan_instead">Scan a card instead</string>
+  <string name="add_other_card">Other card</string>
+  <string name="add_confirm_title">Looks like a %1$s card. Right?</string>
+  <string name="add_confirm_unknown">Which store is this card for?</string>
+  <string name="add_confirm_yes">Yes</string>
+  <string name="add_confirm_no">Pick another store</string>
+  <string name="add_what_title">What do you want to add?</string>
+  <string name="add_what_import">Import receipts</string>
+  <string name="add_what_import_body">Sign in to %1$s. We find price drops on what you bought.</string>
+  <string name="add_recommended">Recommended</string>
+  <string name="add_coming_soon">Coming soon</string>
+  <string name="add_what_card">Card only</string>
+  <string name="add_what_card_body">Scan or type your card. Show it at the register.</string>
+  <string name="add_trust_title">Before you sign in</string>
+  <string name="add_trust_reads">We read orders, items and prices.</string>
+  <string name="add_trust_password">Your password stays on this phone.</string>
+  <string name="add_trust_disconnect">Disconnect any time.</string>
+  <string name="add_trust_member">Only purchases on your own card. Add each household member separately.</string>
+  <string name="add_learn_more">Learn more</string>
+  <string name="add_learn_more_body">You sign in on the store\'s own website, inside this app. Price Track reads the purchase history that site shows you and saves it on this phone. Nothing is sent to us. If the site asks you to prove you\'re human, you do it yourself. Disconnect clears that store\'s sign-in.</string>
+  <string name="add_continue_to">Continue to %1$s</string>
+  <string name="add_signin_title">Sign in to %1$s</string>
+  <string name="add_signin_body">Finish on the store\'s website.</string>
+  <string name="add_review_title">Found %1$d trips</string>
+  <string name="add_review_none">No trips found yet.</string>
+  <string name="add_review_hint">Uncheck any you don\'t want.</string>
+  <string name="add_review_import">Import %1$d trips</string>
+  <string name="add_scan_title">Scan your card</string>
+  <string name="add_scan_body">Point the camera at the barcode.</string>
+  <string name="add_scan_again">Scan again</string>
+  <string name="add_enter_number">Enter number</string>
+  <string name="add_number_title">Type your card number</string>
+  <string name="add_number_field">Card number</string>
+  <string name="add_card_name">Card name</string>
+  <string name="add_preview_title">Is this your card?</string>
+  <string name="add_looks_right">Looks right</string>
+  <string name="add_whose_title">Whose card?</string>
+  <string name="add_whose_body">Optional. Helps you pick the right card.</string>
+  <string name="add_person_name">Add a person</string>
+  <string name="add_nobody">Skip</string>
+  <string name="add_save_card">Save card</string>
+  <string name="add_done_title">%1$s is set up</string>
+  <string name="add_done_costco">We check coupon books and Costco.com prices for what you bought.</string>
+  <string name="add_done_sams">We check Instant Savings on what you bought. Ask Member Services about adjustments.</string>
+  <string name="add_done_card">Your card is ready. Tap Show card at the register.</string>
+  <string name="add_done_card_only">Your card is saved.</string>
+  <string name="add_done_add_card">Add card</string>
+  <string name="add_done_another">Add another member</string>
+</resources>

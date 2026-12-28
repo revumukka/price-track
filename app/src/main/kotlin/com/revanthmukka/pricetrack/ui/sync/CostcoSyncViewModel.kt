@@ -87,7 +87,24 @@ class CostcoSyncViewModel
     private val route = savedState.toRoute<CostcoSyncRoute>()
     private val autoAttempted = HashSet<Long>()
 
+    /** Store account shown as "Syncing" on the Stores tab while this screen imports. */
+    private var syncingId: Long? = null
+
+    override fun onCleared() {
+      syncingId?.let { accounts.markSyncing(it, false) }
+    }
+
     init {
+      viewModelScope.launch {
+        _state.collect { st ->
+          val now = st.account?.id?.takeIf { st.phase is SyncPhase.Importing }
+          if (now != syncingId) {
+            syncingId?.let { accounts.markSyncing(it, false) }
+            now?.let { accounts.markSyncing(it, true) }
+            syncingId = now
+          }
+        }
+      }
       viewModelScope.launch {
         val everyone = accounts.all()
         // Only members whose card is a Costco card have a Costco sign-in.

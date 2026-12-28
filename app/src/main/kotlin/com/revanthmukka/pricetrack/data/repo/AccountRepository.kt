@@ -49,6 +49,16 @@ class AccountRepository
     /** Members being removed, hidden right away and deleted once the undo time runs out. */
     private val pendingRemovals = MutableStateFlow<Map<Long, Job>>(emptyMap())
 
+    private val _syncing = MutableStateFlow<Set<Long>>(emptySet())
+
+    /** Store accounts with a sync running right now (the Stores tab shows "Syncing"). */
+    val syncing: kotlinx.coroutines.flow.StateFlow<Set<Long>> = _syncing
+
+    fun markSyncing(
+      id: Long,
+      running: Boolean,
+    ) = _syncing.update { if (running) it + id else it - id }
+
     fun observePeople(): Flow<List<PersonEntity>> = db.personDao().observeAll()
 
     suspend fun people(): List<PersonEntity> = db.personDao().all()

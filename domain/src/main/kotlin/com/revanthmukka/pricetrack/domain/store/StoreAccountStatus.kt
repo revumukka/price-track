@@ -28,3 +28,38 @@ enum class StoreAccountStatus {
     fun of(raw: String?): StoreAccountStatus? = entries.firstOrNull { it.name == raw }
   }
 }
+
+/** The status chip on a Stores row. */
+enum class StoreChip { CONNECTED, SYNCING, NEEDS_SIGN_IN, NEEDS_YOU, CARD_ONLY, SITE_CHANGED }
+
+object StoreChips {
+  /**
+   * The chip for one store account: Syncing while a sync runs; Card only for stores without a
+   * sign-in import; else the saved status, or (rows saved before 2.6.0) one derived from the last sync.
+   */
+  fun chip(
+    store: String,
+    savedStatus: String,
+    everSynced: Boolean,
+    lastSyncOk: Boolean,
+    syncing: Boolean,
+  ): StoreChip {
+    if (!StoreImport.supported(store)) return StoreChip.CARD_ONLY
+    if (syncing) return StoreChip.SYNCING
+    return when (StoreAccountStatus.of(savedStatus)) {
+      StoreAccountStatus.CONNECTED -> StoreChip.CONNECTED
+      StoreAccountStatus.NEEDS_SIGN_IN -> StoreChip.NEEDS_SIGN_IN
+      StoreAccountStatus.NEEDS_YOU -> StoreChip.NEEDS_YOU
+      StoreAccountStatus.SITE_CHANGED -> StoreChip.SITE_CHANGED
+      StoreAccountStatus.CARD_ONLY -> StoreChip.CARD_ONLY
+      null ->
+        when {
+          !everSynced -> StoreChip.CARD_ONLY
+          lastSyncOk -> StoreChip.CONNECTED
+          else -> StoreChip.NEEDS_SIGN_IN
+        }
+    }
+  }
+
+  fun needsAttention(chip: StoreChip): Boolean = chip == StoreChip.NEEDS_SIGN_IN || chip == StoreChip.NEEDS_YOU || chip == StoreChip.SITE_CHANGED
+}

@@ -43,10 +43,10 @@ class AccountsViewModel
     settings: SettingsRepository,
     receipts: com.revanthmukka.pricetrack.data.repo.ReceiptRepository,
   ) : ViewModel() {
-    /** Costco receipts per member and the oldest date ("Receipts: 312 since Mar 2024"). */
+    /** Receipts per store account and the oldest date ("312 receipts"). */
     val receiptCounts: StateFlow<Map<Long, com.revanthmukka.pricetrack.data.db.MemberReceiptCount>> =
       receipts
-        .observeCostcoCounts()
+        .observeAccountCounts()
         .map { list -> list.associateBy { it.accountId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
@@ -57,6 +57,11 @@ class AccountsViewModel
 
     val accounts: StateFlow<List<AccountEntity>> =
       repo.observeAccounts().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val people: StateFlow<List<com.revanthmukka.pricetrack.data.db.PersonEntity>> =
+      repo.observePeople().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val syncing: StateFlow<Set<Long>> = repo.syncing
 
     /** Card numbers found in Costco receipts, waiting for the user to say yes. */
     val cardSuggestions: StateFlow<Map<Long, String>> =
@@ -83,6 +88,8 @@ class AccountsViewModel
     ): Long {
       val current = existingId?.let { repo.get(it) }
       return if (current != null) {
+        // "Who shops with this card?" is the card's owner: the person with that name (added if new).
+        val owner = draft.label.takeIf { it.isNotBlank() }?.let { repo.addPerson(it) } ?: current.ownerPersonId
         repo.update(
           current.copy(
             label = draft.label,
@@ -90,11 +97,19 @@ class AccountsViewModel
             colorIndex = draft.colorIndex,
             membershipNumber = draft.membershipNumber,
             store = draft.store,
+            ownerPersonId = owner,
           ),
         )
         current.id
       } else {
-        repo.add(draft.label, draft.role, draft.colorIndex, draft.membershipNumber, draft.store)
+        repo.add(
+          draft.label,
+          draft.role,
+          draft.colorIndex,
+          draft.membershipNumber,
+          draft.store,
+          ownerPersonId = draft.label.takeIf { it.isNotBlank() }?.let { repo.addPerson(it) },
+        )
       }
     }
 
@@ -108,7 +123,7 @@ class AccountsViewModel
     fun signOut(account: AccountEntity) {
       viewModelScope.launch {
         repo.signOut(account.id)
-        messages.send("Signed ${account.label} out of costco.com")
+        messages.send("Signed ${account.label} out")
       }
     }
 

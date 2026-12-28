@@ -160,6 +160,8 @@ class ReceiptRepository
 
     fun observeCostcoCounts() = dao.observeCostcoCounts()
 
+    fun observeAccountCounts() = dao.observeAccountCounts()
+
     suspend fun yearStats(accountId: Long) = dao.yearStats(accountId)
 
     /** After a batched sync: the refund receipts it couldn't read, for "Possibly claimed?". */

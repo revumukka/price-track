@@ -91,6 +91,8 @@ data class AddStoreState(
   /** Started from a store-specific link or Fix: back from the first step closes instead of showing the picker. */
   val skippedPicker: Boolean = false,
   val fix: Boolean = false,
+  /** "Just add a card": after the store, straight to the camera. */
+  val cardOnly: Boolean = false,
   val startedAt: Long = 0,
 ) {
   val importSupported: Boolean get() = StoreImport.supported(store)
@@ -118,7 +120,12 @@ data class AddStoreState(
         (fix && step == AddStep.SIGN_IN) ||
         step == AddStep.DONE
 
-  fun pick(store: String): AddStoreState = copy(step = AddStep.WHAT, store = store, guessedStore = null)
+  fun pick(store: String): AddStoreState =
+    if (cardOnly) {
+      copy(step = if (number.isNotEmpty()) AddStep.CARD_PREVIEW else AddStep.CARD_SCAN, store = store, guessedStore = null)
+    } else {
+      copy(step = AddStep.WHAT, store = store, guessedStore = null)
+    }
 
   /** A card scanned from the pick step: guess the store and always ask to confirm. */
   fun scanned(
@@ -137,7 +144,7 @@ data class AddStoreState(
   /** "Looks like a Sam's Club card. Right?" Yes keeps the store; No (or no guess) goes to the picker with the number kept. */
   fun confirmScan(yes: Boolean): AddStoreState =
     if (yes && guessedStore != null) {
-      copy(step = AddStep.WHAT, store = guessedStore, guessedStore = null)
+      copy(step = if (cardOnly) AddStep.CARD_PREVIEW else AddStep.WHAT, store = guessedStore, guessedStore = null)
     } else {
       copy(step = AddStep.PICK, guessedStore = null)
     }
@@ -178,7 +185,7 @@ data class AddStoreState(
       AddStep.TRUST -> copy(step = AddStep.WHAT, importing = false)
       AddStep.SIGN_IN -> if (fix) null else copy(step = AddStep.TRUST)
       AddStep.REVIEW -> copy(step = AddStep.DONE)
-      AddStep.CARD_SCAN -> copy(step = AddStep.WHAT)
+      AddStep.CARD_SCAN -> copy(step = if (cardOnly) AddStep.PICK else AddStep.WHAT)
       AddStep.CARD_ENTER -> copy(step = AddStep.CARD_SCAN)
       AddStep.CARD_PREVIEW -> copy(step = AddStep.CARD_SCAN)
       AddStep.WHOSE -> copy(step = AddStep.CARD_PREVIEW)
@@ -213,6 +220,6 @@ data class AddStoreState(
       AddStoreState(step = AddStep.SIGN_IN, store = store, accountId = accountId, importing = true, skippedPicker = true, fix = true, startedAt = now)
 
     /** "Just add a card": the picker, then straight to the camera. */
-    fun cardOnly(now: Long): AddStoreState = AddStoreState(startedAt = now)
+    fun cardOnly(now: Long): AddStoreState = AddStoreState(startedAt = now, cardOnly = true)
   }
 }

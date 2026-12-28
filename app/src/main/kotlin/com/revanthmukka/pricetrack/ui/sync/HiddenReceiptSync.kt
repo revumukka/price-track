@@ -321,6 +321,7 @@ class HiddenReceiptSyncViewModel
       val result = CompletableDeferred<PageResult>()
       page = result
       _active.value = ++runs
+      accounts.markSyncing(id, true)
       loads.send(BridgeProtocol.ORDERS_URL)
       val watchdog =
         viewModelScope.launch {
@@ -336,6 +337,7 @@ class HiddenReceiptSyncViewModel
       injectJob?.cancel()
       page = null
       _active.value = 0
+      accounts.markSyncing(id, false)
       return when (pageResult) {
         is PageResult.Receipts -> save(id, pageResult.receipts)
         PageResult.SignInNeeded -> {
