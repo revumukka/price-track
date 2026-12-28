@@ -279,3 +279,27 @@ data class CategoryOverrideEntity(
   val category: String,
   val updatedAt: Instant,
 )
+
+/**
+ * What Price Track knows about an item number beyond the receipt text: a readable name and an
+ * automatic category with its source and confidence (the user's own choice lives in
+ * category_overrides), plus what Costco.com showed for it (name and category breadcrumb).
+ */
+@Entity(tableName = "item_info")
+data class ItemInfoEntity(
+  @PrimaryKey val itemNumber: String,
+  @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
+  /** "Kirkland Signature Ultra Filtered Milk": Costco.com name, else a coupon title, else the decoded receipt text. */
+  @ColumnInfo(defaultValue = "") val readableName: String = "",
+  @ColumnInfo(defaultValue = "") val category: String = "",
+  /** CategorySource name: COSTCO, LEARNED, DECODER_HIGH, COUPON, DECODER_LOW, OTHER. */
+  @ColumnInfo(defaultValue = "") val categorySource: String = "",
+  @ColumnInfo(defaultValue = "0") val confidence: Double = 0.0,
+  @ColumnInfo(defaultValue = "") val costcoName: String = "",
+  /** Costco.com category breadcrumb, joined with " > ". */
+  @ColumnInfo(defaultValue = "") val costcoBreadcrumb: String = "",
+  /** found, not_found, or empty when never looked up. */
+  @ColumnInfo(defaultValue = "") val lookupStatus: String = "",
+  val lookedUpAt: Instant? = null,
+  val updatedAt: Instant,
+)

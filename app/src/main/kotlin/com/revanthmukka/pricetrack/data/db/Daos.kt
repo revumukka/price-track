@@ -550,3 +550,27 @@ interface CategoryDao {
   @Query("DELETE FROM category_overrides WHERE itemNumber = :itemNumber")
   suspend fun delete(itemNumber: String)
 }
+
+@Dao
+interface ItemInfoDao {
+  @Query("SELECT * FROM item_info")
+  fun observeAll(): Flow<List<ItemInfoEntity>>
+
+  @Query("SELECT * FROM item_info")
+  suspend fun all(): List<ItemInfoEntity>
+
+  @Query("SELECT * FROM item_info WHERE itemNumber = :itemNumber")
+  suspend fun get(itemNumber: String): ItemInfoEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertAll(rows: List<ItemInfoEntity>)
+
+  /** Distinct Costco item numbers with their latest description, department, spend and trips (for naming and lookups). */
+  @Query(
+    "SELECT ri.itemNumber AS itemNumber, MAX(ri.description) AS description, MAX(ri.department) AS department, " +
+      "SUM(ri.netUnitCents * (ri.qty - ri.returnedQty)) AS spentCents, COUNT(DISTINCT ri.receiptId) AS trips, MAX(r.channel = 'gas') AS gas " +
+      "FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId " +
+      "WHERE r.store = 'costco' AND r.channel != 'refund' AND ri.itemNumber != '' GROUP BY ri.itemNumber",
+  )
+  suspend fun costcoItems(): List<ItemSummaryRow>
+}

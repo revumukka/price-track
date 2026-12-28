@@ -169,3 +169,13 @@ data class YearReceiptStats(
   val count: Int,
   val withDetails: Int,
 )
+
+/** One Costco item number across all purchases (see ItemInfoDao.costcoItems). */
+data class ItemSummaryRow(
+  val itemNumber: String,
+  val description: String,
+  val department: Int?,
+  val spentCents: Long,
+  val trips: Int,
+  val gas: Boolean,
+)

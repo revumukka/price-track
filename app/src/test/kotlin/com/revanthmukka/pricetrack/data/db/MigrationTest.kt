@@ -225,4 +225,24 @@ class MigrationTest {
     }
     db.execSQL("INSERT INTO category_overrides (itemNumber, category, updatedAt) VALUES ('1234567', 'Paper Goods', 0)")
   }
+
+  @Test
+  fun v6_upgrade_adds_item_info_and_keeps_overrides() {
+    helper.createDatabase(name, 6).use { db ->
+      db.execSQL("INSERT INTO category_overrides (itemNumber, category, updatedAt) VALUES ('1234567', 'Paper Goods', 0)")
+    }
+    val db = helper.runMigrationsAndValidate(name, 7, true, MIGRATION_6_7)
+    db.query("SELECT category FROM category_overrides WHERE itemNumber = '1234567'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("Paper Goods", c.getString(0))
+    }
+    db.execSQL("INSERT INTO item_info (itemNumber, updatedAt) VALUES ('1234567', 0)")
+    db.query("SELECT store, readableName, category, categorySource, confidence, lookupStatus, lookedUpAt FROM item_info").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("costco", c.getString(0))
+      assertEquals("", c.getString(1))
+      assertEquals(0.0, c.getDouble(4), 0.0)
+      assertTrue(c.isNull(6))
+    }
+  }
 }

@@ -35,8 +35,9 @@ class Converters {
     UnreadRefundEntity::class,
     AppliedRefundEntity::class,
     CategoryOverrideEntity::class,
+    ItemInfoEntity::class,
   ],
-  version = 6,
+  version = 7,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -53,13 +54,15 @@ abstract class AppDatabase : RoomDatabase() {
 
   abstract fun categoryDao(): CategoryDao
 
+  abstract fun itemInfoDao(): ItemInfoDao
+
   abstract fun insightsDao(): InsightsDao
 
   companion object {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -161,6 +164,19 @@ val MIGRATION_5_6 =
       db.execSQL(
         "CREATE TABLE IF NOT EXISTS `category_overrides` (`itemNumber` TEXT NOT NULL, `category` TEXT NOT NULL, " +
           "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`itemNumber`))",
+      )
+    }
+  }
+
+/** Price Track 2.5.2: readable names and automatic categories per item number (item_info). A table is added; nothing is dropped. */
+val MIGRATION_6_7 =
+  object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `item_info` (`itemNumber` TEXT NOT NULL, `store` TEXT NOT NULL DEFAULT 'costco', " +
+          "`readableName` TEXT NOT NULL DEFAULT '', `category` TEXT NOT NULL DEFAULT '', `categorySource` TEXT NOT NULL DEFAULT '', " +
+          "`confidence` REAL NOT NULL DEFAULT 0, `costcoName` TEXT NOT NULL DEFAULT '', `costcoBreadcrumb` TEXT NOT NULL DEFAULT '', " +
+          "`lookupStatus` TEXT NOT NULL DEFAULT '', `lookedUpAt` INTEGER, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`itemNumber`))",
       )
     }
   }
