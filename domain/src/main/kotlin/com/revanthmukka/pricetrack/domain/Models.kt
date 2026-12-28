@@ -81,6 +81,8 @@ data class ParsedReceiptItem(
   /** Gas lines: quantity pumped and price per unit in thousandths of a dollar. */
   val fuelQuantity: Double? = null,
   val fuelPriceMilli: Long? = null,
+  /** Id kind of [itemNumber] when it is not the store's usual one (IdTypes), e.g. a Sam's catalog id. */
+  val idType: String? = null,
 ) {
   val netUnitCents: Long get() = (unitPriceCents - instantSavingsCents).coerceAtLeast(0)
 }

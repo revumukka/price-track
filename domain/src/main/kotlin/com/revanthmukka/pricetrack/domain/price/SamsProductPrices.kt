@@ -40,7 +40,7 @@ sealed interface SamsLookup {
  * are discovered from candidate lists because the real shape is unknown. Pure: no network.
  */
 object SamsProductPrices {
-  private val ITEM_KEYS = listOf("itemNumber", "itemNo", "itemNbr", "itemId", "skuId", "sku", "productId")
+  private val ITEM_KEYS = listOf("itemNumber", "itemNo", "itemNbr", "itemId", "skuId", "sku", "productId", "usItemId")
   private val NAME_KEYS = listOf("productName", "name", "title", "displayName", "shortDescription")
   private val FINAL_KEYS = listOf("finalPrice", "priceAfterSavings", "currentPrice", "memberPrice", "salePrice", "price")
   private val REGULAR_KEYS = listOf("listPrice", "wasPrice", "originalPrice", "basePrice", "regularPrice", "startPrice", "beforeSavingsPrice")

@@ -8,6 +8,7 @@ import com.revanthmukka.pricetrack.domain.ReceiptParseResult
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
 import com.revanthmukka.pricetrack.domain.returns.RefundClassifier
 import com.revanthmukka.pricetrack.domain.returns.RefundKind
+import com.revanthmukka.pricetrack.domain.store.IdTypes
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -92,7 +93,7 @@ object SamsPurchaseParser {
   private val NESTED_DETAIL_KEYS = listOf("details", "orderDetails", "detail", "receipt", "tripDetails", "order", "orderDetail")
   private val TYPE_KEYS =
     listOf("orderType", "purchaseType", "channel", "tripType", "fulfillmentType", "transactionType", "orderChannel", "purchaseChannel", "type", "source")
-  private val STATUS_KEYS = listOf("status", "orderStatus", "itemStatus", "lineStatus", "returnStatus", "state", "statusText")
+  private val STATUS_KEYS = listOf("status", "orderStatus", "itemStatus", "lineStatus", "returnStatus", "statusCode", "statusType", "state", "statusText")
   private val CLUB_OBJ_KEYS = listOf("club", "store", "location", "clubDetails", "storeDetails", "clubInfo")
   private val CLUB_NUM_TOP = listOf("clubNumber", "clubNbr", "clubId", "storeNumber", "storeNbr", "storeId", "locationId")
   private val CLUB_NUM_NESTED = CLUB_NUM_TOP + listOf("number", "id")
@@ -105,8 +106,9 @@ object SamsPurchaseParser {
   private val TITLE_DATE_KEYS = listOf("title", "displayDate", "orderDateText", "dateText", "subtitle")
 
   // A Sam's item number first (what receipts and Instant Savings use), product ids last.
-  private val ITEM_NUM_KEYS =
-    listOf("itemNumber", "catalogItemNumber", "itemNbr", "itemNo", "itemId", "articleNumber", "skuId", "sku", "productId", "usItemId", "offerId", "gtin", "upc")
+  private val SAMS_NUM_KEYS = listOf("itemNumber", "catalogItemNumber", "itemNbr", "itemNo", "articleNumber")
+  private val PRODUCT_ID_KEYS = listOf("usItemId", "offerId", "itemId", "skuId", "sku", "productId", "gtin", "upc")
+  private val ITEM_NUM_KEYS = SAMS_NUM_KEYS + PRODUCT_ID_KEYS
   private val GALLON_KEYS = listOf("gallons", "fuelQuantity", "fuelUnitQuantity", "quantityGallons", "volume")
   private val PER_GALLON_KEYS = listOf("pricePerGallon", "fuelPricePerGallon", "pricePerUnit", "unitPrice")
   private val ITEM_INFO_KEYS = listOf("productInfo", "product", "item", "itemInfo", "productDetails")
@@ -137,6 +139,8 @@ object SamsPurchaseParser {
   private val MONEY_TEXT = Regex("""^[\s(\-${'$'}USD]*-?\d[\d,]*(?:\.\d+)?[\s)\-]*${'$'}""")
   private const val MAX_DEPTH = 12
   private const val MILLI = 1000
+  private const val PRICED_WEIGHT = 1000
+  private const val NAME_HASH_BYTES = 6
   private const val EPOCH_MILLIS_MIN = 100_000_000_000L
   private const val EPOCH_SECONDS_MIN = 1_000_000_000L
 
@@ -216,7 +220,7 @@ object SamsPurchaseParser {
     STATUS_KEYS
       .joinToString(" ") { k ->
         when (val v = o[k]) {
-          is JsonObject -> str(v, listOf("text", "label", "message", "type", "code", "status"))
+          is JsonObject -> str(v, listOf("text", "label", "message", "statusType", "type", "code", "status"))
           else -> str(o, listOf(k))
         }
       }.trim()
@@ -258,7 +262,8 @@ object SamsPurchaseParser {
       byId.getOrPut(id) { mutableListOf() } += o
     }
     return byId.values.map { copies ->
-      val base = copies.maxBy { lines(it).size }
+      // The copy with priced lines (a detail) wins over a list copy with the same lines.
+      val base = copies.maxBy { c -> lines(c).let { l -> l.count(::priced) * PRICED_WEIGHT + l.size } }
       val merged = LinkedHashMap<String, JsonElement>(base)
       copies.filter { it !== base }.forEach { c -> c.forEach { (k, v) -> if (merged[k].isMissing()) merged[k] = v } }
       JsonObject(merged)
@@ -291,7 +296,10 @@ object SamsPurchaseParser {
     val statusText = statusText(o)
     if (CANCELLED.containsMatchIn(statusText) && !REFUND.containsMatchIn(statusText)) return null
     val refundDocument = REFUND.containsMatchIn(typeText)
-    val clubObj = CLUB_OBJ_KEYS.firstNotNullOfOrNull { o[it] as? JsonObject }
+    // The club may sit on the order or on its first fulfillment group (groups[].store).
+    val clubObj =
+      CLUB_OBJ_KEYS.firstNotNullOfOrNull { o[it] as? JsonObject }
+        ?: GROUP_KEYS.firstNotNullOfOrNull { g -> (o[g] as? JsonArray)?.firstOrNull()?.let { it as? JsonObject }?.let { grp -> CLUB_OBJ_KEYS.firstNotNullOfOrNull { grp[it] as? JsonObject } } }
     val clubNumber = str(o, CLUB_NUM_TOP).ifBlank { str(clubObj, CLUB_NUM_NESTED) }.trim().trimStart('#')
     val clubName = str(o, CLUB_NAME_TOP).ifBlank { str(clubObj, CLUB_NAME_NESTED) }.trim()
     val channel =
@@ -314,7 +322,7 @@ object SamsPurchaseParser {
     val total = TOTAL_KEYS.firstNotNullOfOrNull { money(o[it]) } ?: totalsObj?.let { t -> TOTAL_KEYS.firstNotNullOfOrNull { money(t[it]) } }
     val subtotal = SUBTOTAL_KEYS.firstNotNullOfOrNull { money(o[it]) } ?: totalsObj?.let { t -> SUBTOTAL_KEYS.firstNotNullOfOrNull { money(t[it]) } }
     val totalCents = total?.let(Money::toCents)
-    val parsedItems = items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.savings, null, it.fuelQuantity, it.fuelPriceMilli) }
+    val parsedItems = items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.savings, null, it.fuelQuantity, it.fuelPriceMilli, it.idType) }
     return ParsedReceipt(
       barcode = orderId(o),
       purchaseDate = date,
@@ -344,8 +352,17 @@ object SamsPurchaseParser {
     if (CANCELLED.containsMatchIn(status)) return
     val info = ITEM_INFO_KEYS.firstNotNullOfOrNull { line[it] as? JsonObject }
     val priceObj = PRICE_OBJ_KEYS.firstNotNullOfOrNull { line[it] as? JsonObject }
-    val number = normalizeItemNumber(str(line, ITEM_NUM_KEYS).ifBlank { str(info, ITEM_NUM_KEYS) }).trimStart('0')
     val desc = str(line, DESC_KEYS).ifBlank { str(info, DESC_KEYS) }.trim().take(200)
+    // A Sam's item number when shown; else the catalog id (usItemId/offerId); else a stable key from the name.
+    val samsNumber = normalizeItemNumber(str(line, SAMS_NUM_KEYS).ifBlank { str(info, SAMS_NUM_KEYS) }).trimStart('0')
+    val productId = normalizeItemNumber(str(line, PRODUCT_ID_KEYS).ifBlank { str(info, PRODUCT_ID_KEYS) }).trimStart('0')
+    val (number, idType) =
+      when {
+        samsNumber.length >= 4 -> samsNumber to null
+        productId.length >= 4 -> productId to IdTypes.SAMS_USITEM
+        desc.isNotBlank() && !SAVINGS_LINE.containsMatchIn(desc) -> nameKey(desc) to IdTypes.OTHER
+        else -> "" to null
+      }
     val rawQty = QTY_KEYS.firstNotNullOfOrNull { money(line[it]) } ?: BigDecimal.ONE
     val unit = UNIT_PRICE_KEYS.firstNotNullOfOrNull { money(line[it]) } ?: priceObj?.let { p -> UNIT_PRICE_KEYS.firstNotNullOfOrNull { money(p[it]) } }
     val lineTotal = LINE_TOTAL_KEYS.firstNotNullOfOrNull { money(line[it]) } ?: priceObj?.let { p -> LINE_TOTAL_KEYS.firstNotNullOfOrNull { money(p[it]) } }
@@ -396,7 +413,8 @@ object SamsPurchaseParser {
     }
     val unitCents = if (unit != null) Money.toCents(unit) else Money.divide(lineCents, qtyAbs)
     val savingsTotal = lineSavings(line)
-    items += MutableItem(number, desc, qtyAbs, unitCents, if (savingsTotal > 0) Money.divide(savingsTotal, qtyAbs) else 0)
+    // No price yet (list data): kept at $0, priced in place when the detail arrives.
+    items += MutableItem(number, desc, qtyAbs, unitCents, if (savingsTotal > 0) Money.divide(savingsTotal, qtyAbs) else 0, idType = idType)
     // An online line already marked returned: bought, then money back for the returned units.
     if (REFUND.containsMatchIn(status)) {
       val back = RETURNED_QTY_KEYS.firstNotNullOfOrNull { money(line[it]) }?.abs()?.toInt()?.coerceIn(1, qtyAbs) ?: qtyAbs
@@ -485,6 +503,16 @@ object SamsPurchaseParser {
     return ""
   }
 
+  private fun priced(line: JsonObject): Boolean =
+    (UNIT_PRICE_KEYS + LINE_TOTAL_KEYS).any { money(line[it]) != null } || PRICE_OBJ_KEYS.any { k -> (line[k] as? JsonObject)?.let { p -> (UNIT_PRICE_KEYS + LINE_TOTAL_KEYS).any { money(p[it]) != null } } == true }
+
+  /** A stable key for an item known only by name (letters only, so it never looks like an item number). */
+  fun nameKey(name: String): String {
+    val norm = name.lowercase().filter(Char::isLetterOrDigit)
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray())
+    return "name:" + hash.take(NAME_HASH_BYTES).joinToString("") { b -> "${'a' + ((b.toInt() shr 4) and 0xF)}${'a' + (b.toInt() and 0xF)}" }
+  }
+
   private fun JsonElement?.isMissing(): Boolean = this == null || this is JsonNull || (this is JsonArray && isEmpty())
 
   private class MutableItem(
@@ -495,5 +523,6 @@ object SamsPurchaseParser {
     var savings: Long,
     val fuelQuantity: Double? = null,
     val fuelPriceMilli: Long? = null,
+    val idType: String? = null,
   )
 }

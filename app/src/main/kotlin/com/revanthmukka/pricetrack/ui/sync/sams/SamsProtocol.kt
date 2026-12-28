@@ -67,8 +67,10 @@ object SamsProtocol {
     mode: String,
     since: String,
     known: List<String>,
+    state: String = "{}",
   ): String =
     template
+      .replace("__STATE__", safeState(state))
       .replace("__ATTEMPT__", attempt.coerceIn(1, MAX_ATTEMPT).toString())
       .replace("__MODE__", if (mode == "full") "full" else "incremental")
       .replace("__SINCE__", since.takeIf { ISO_DATE.matches(it) }.orEmpty())
@@ -99,5 +101,17 @@ object SamsProtocol {
       "else if(/\\/(login|signin|sign-in)\\b/i.test(p)||pw||has(/^sign in$/i))s='out';" +
       "return s+'|'+b+'|'+pw;}catch(e){return 'unknown|'+b+'|'+pw;}})()"
 
-  const val MAX_ATTEMPT = 3
+  const val MAX_ATTEMPT = 6
+  private const val MAX_STATE = 50_000
+
+  /** The importer's own state object (pending trip ids, the order page tried), as a JSON object literal. */
+  fun safeState(raw: String): String =
+    runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()?.toString()?.takeIf { it.length <= MAX_STATE } ?: "{}"
+
+  /** The data of a {type:"state"} message, null for any other message. */
+  fun stateOf(raw: String): JsonObject? {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+    if (obj["type"]?.jsonPrimitive?.contentOrNull != "state") return null
+    return obj["data"] as? JsonObject
+  }
 }

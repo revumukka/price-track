@@ -86,6 +86,15 @@ class SamsProtocolTest {
   }
 
   @Test
+  fun `importer state round-trips as a JSON object only`() {
+    val state = SamsProtocol.stateOf("""{"type":"state","data":{"pending":[{"id":"7000-1","ids":{"id":"7001"}}],"nav":{"idx":0}}}""")
+    assertEquals("7000-1", state?.get("pending").toString().substringAfter("\"id\":\"").substringBefore("\""))
+    assertEquals("{}", SamsProtocol.safeState("not json"))
+    assertEquals("{}", SamsProtocol.safeState("[1,2]"))
+    assertNull(SamsProtocol.stateOf("""{"type":"log","message":"x"}"""))
+  }
+
+  @Test
   fun `sign in with Google or Apple is kept out of store pages`() {
     assertTrue(ThirdPartySignIn.blocks("accounts.google.com"))
     assertTrue(ThirdPartySignIn.blocks("APPLEID.APPLE.COM"))
