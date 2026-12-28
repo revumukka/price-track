@@ -49,11 +49,8 @@ class StoreIconSourcesTest {
   }
 
   @Test fun fallback_order_by_setting() {
-    assertEquals(listOf(StoreIconSources.Source.CUSCON, StoreIconSources.Source.APP, StoreIconSources.Source.TILE), StoreIconSources.order("app"))
-    assertEquals(
-      listOf(StoreIconSources.Source.PACK, StoreIconSources.Source.CUSCON, StoreIconSources.Source.APP, StoreIconSources.Source.TILE),
-      StoreIconSources.order("pack:com.example.icons"),
-    )
+    assertEquals(listOf(StoreIconSources.Source.APP, StoreIconSources.Source.TILE), StoreIconSources.order("app"))
+    assertEquals(listOf(StoreIconSources.Source.PACK, StoreIconSources.Source.APP, StoreIconSources.Source.TILE), StoreIconSources.order("pack:com.example.icons"))
     assertEquals(listOf(StoreIconSources.Source.TILE), StoreIconSources.order("tiles"))
     assertEquals(listOf(StoreIconSources.Source.THEMED, StoreIconSources.Source.APP, StoreIconSources.Source.TILE), StoreIconSources.order("themed"))
     assertEquals("com.example.icons", StoreIconSources.packOf("pack:com.example.icons"))

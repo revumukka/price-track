@@ -116,31 +116,8 @@ fun StoreIcon(
       )
       return
     }
-    // Next to Cuscon's borderless outline icons, stores it doesn't cover get a matching outline glyph.
-    val cuscon by loader.cuscon.collectAsState()
-    if (cuscon != null && style != com.revanthmukka.pricetrack.domain.store.StoreIconSources.STYLE_TILES) {
-      StoreOutline(store, modifier, size, name)
-      return
-    }
   }
   StoreTile(store, modifier, size, name, dark)
-}
-
-/** A borderless outline glyph (no background), in the text color, sized like the icon-pack drawings. */
-@Composable
-fun StoreOutline(
-  store: String,
-  modifier: Modifier = Modifier,
-  size: Dp = 40.dp,
-  name: String = Stores.displayName(store),
-) {
-  val glyph = StoreArtwork.art(store).glyph ?: Icons.Outlined.Storefront
-  Box(
-    modifier.size(size).then(if (name.isNotEmpty()) Modifier.semantics { contentDescription = name } else Modifier),
-    contentAlignment = Alignment.Center,
-  ) {
-    Icon(glyph, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(size * OUTLINE_GLYPH))
-  }
 }
 
 /** The designed tile: rounded square, gradient, soft top-left highlight, white glyph; unknown stores show a monogram. */
@@ -208,7 +185,6 @@ fun StorePill(
 
 private const val CORNER = 0.3f
 private const val GLYPH = 0.56f
-private const val OUTLINE_GLYPH = 0.82f
 private const val HIGHLIGHT = 0.28f
 private const val DOT = 0.18f
 private const val DOT_INSET = 0.12f

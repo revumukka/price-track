@@ -18,29 +18,26 @@ object StoreIconSources {
     )
 
   /**
-   * Cuscon (github.com/MiepHD/cuscon), the default source when installed. It has no license file, so
+   * Cuscon (github.com/MiepHD/cuscon), suggested as an optional icon pack. It has no license file, so
    * nothing of it is bundled: its drawables are only read from the installed pack at runtime.
    */
   val CUSCON: List<String> = listOf("com.froxot.cuscon", "com.froxot.cuscon.foss")
 
-  /** Settings choice: "app" (default: Cuscon if installed, then the store app's icon), "tiles", "themed", or "pack:<package>". */
+  /** Settings choice: "app" (default: the store app's own launcher icon), "tiles", "themed", or "pack:<package>". */
   const val STYLE_APP = "app"
   const val STYLE_TILES = "tiles"
   const val STYLE_THEMED = "themed"
   const val PACK_PREFIX = "pack:"
 
-  enum class Source { CUSCON, PACK, APP, THEMED, TILE }
+  enum class Source { PACK, APP, THEMED, TILE }
 
-  /**
-   * Where to look, in order; the designed tile always ends the list. Default: Cuscon, then the store
-   * app's own icon. A pack the user picked comes first, then Cuscon, then the app icon.
-   */
+  /** Where to look, in order; the designed tile (store app not installed, or no pack drawing) ends the list. */
   fun order(style: String): List<Source> =
     when {
       style == STYLE_TILES -> listOf(Source.TILE)
       style == STYLE_THEMED -> listOf(Source.THEMED, Source.APP, Source.TILE)
-      style.startsWith(PACK_PREFIX) -> listOf(Source.PACK, Source.CUSCON, Source.APP, Source.TILE)
-      else -> listOf(Source.CUSCON, Source.APP, Source.TILE)
+      style.startsWith(PACK_PREFIX) -> listOf(Source.PACK, Source.APP, Source.TILE)
+      else -> listOf(Source.APP, Source.TILE)
     }
 
   fun packOf(style: String): String? = style.removePrefix(PACK_PREFIX).takeIf { style.startsWith(PACK_PREFIX) && it.isNotBlank() }

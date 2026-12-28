@@ -51,8 +51,8 @@ fun StoreIconsSetting() {
   val uri = LocalUriHandler.current
   val options =
     buildList {
-      add(StoreIconSources.STYLE_APP to stringResource(if (cuscon != null) R.string.store_icons_cuscon else R.string.store_icons_app))
-      packs.filter { it.packageName !in StoreIconSources.CUSCON }.forEach { add(StoreIconSources.PACK_PREFIX + it.packageName to it.label) }
+      add(StoreIconSources.STYLE_APP to stringResource(R.string.store_icons_app))
+      packs.forEach { add(StoreIconSources.PACK_PREFIX + it.packageName to it.label) }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(StoreIconSources.STYLE_THEMED to stringResource(R.string.store_icons_themed))
       add(StoreIconSources.STYLE_TILES to stringResource(R.string.store_icons_tiles))
     }

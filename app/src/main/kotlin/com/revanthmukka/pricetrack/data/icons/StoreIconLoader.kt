@@ -81,14 +81,14 @@ class StoreIconLoader
       _cuscon.value = findCuscon()
     }
 
-    /** Icon packs installed on the phone (by the common launcher theme intents). */
+    /** Icon packs installed on the phone (by the common launcher theme intents, plus Cuscon by id). */
     fun iconPacks(): List<IconPack> =
-      PACK_INTENTS
-        .flatMap { (action, category) ->
+      (
+        PACK_INTENTS.flatMap { (action, category) ->
           val intent = Intent(action).apply { category?.let(::addCategory) }
-          runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList())
-        }.map { it.activityInfo.packageName }
-        .distinct()
+          runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList()).map { it.activityInfo.packageName }
+        } + StoreIconSources.CUSCON.filter { installed(it) }
+      ).distinct()
         .mapNotNull { pkg -> runCatching { IconPack(pkg, pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()) }.getOrNull() }
         .sortedBy { it.label.lowercase() }
 
@@ -124,7 +124,6 @@ class StoreIconLoader
         val drawable =
           when (source) {
             StoreIconSources.Source.PACK -> StoreIconSources.packOf(style)?.let { packDrawable(it, pkg) }
-            StoreIconSources.Source.CUSCON -> _cuscon.value?.let { packDrawable(it, pkg) }
             StoreIconSources.Source.APP -> if (installed(pkg)) appIcon(pkg) else null
             StoreIconSources.Source.THEMED -> if (installed(pkg)) themed(pkg, tint, background, sizePx)?.let { return it } else null
             StoreIconSources.Source.TILE -> return null
@@ -136,10 +135,12 @@ class StoreIconLoader
 
     private fun installed(pkg: String): Boolean = runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess
 
-    /** The launcher activity's icon (what the home screen shows), else the app icon. */
+    /** The icon the launcher shows for the app (LauncherApps, at this screen's density), else the app icon. */
     private fun appIcon(pkg: String): Drawable? {
-      val launch = pm.getLaunchIntentForPackage(pkg)
-      return launch?.let { runCatching { pm.getActivityIcon(it) }.getOrNull() } ?: runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
+      val launcher = context.getSystemService(android.content.pm.LauncherApps::class.java)
+      val density = context.resources.displayMetrics.densityDpi
+      return runCatching { launcher?.getActivityList(pkg, android.os.Process.myUserHandle())?.firstOrNull()?.getIcon(density) }.getOrNull()
+        ?: runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
     }
 
     /** Material You style: the icon's monochrome layer in our colors (Android 13+, when the app has one). */

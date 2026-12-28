@@ -38,8 +38,7 @@
   <string name="store_icons_app">App icons (default)</string>
   <string name="store_icons_themed">Themed</string>
   <string name="store_icons_tiles">Simple tiles</string>
-  <string name="store_icons_cuscon">Cuscon icons (default)</string>
-  <string name="store_icons_get_cuscon">Get matching store icons: install Cuscon (free, open source).</string>
+  <string name="store_icons_get_cuscon">Want icon-pack style store icons? Cuscon is free and open source.</string>
   <string name="store_icons_komi">Komi Store</string>
   <string name="store_icons_fdroid">F-Droid</string>
   <string name="store_icons_github">GitHub</string>
