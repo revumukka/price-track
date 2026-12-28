@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- History > Insights (2.5.0). Kept in its own file so it merges cleanly with strings.xml. -->
+<resources>
+    <string name="insights_tab_insights">Insights</string>
+    <string name="insights_period_month">This month</string>
+    <string name="insights_period_3_months">3 months</string>
+    <string name="insights_period_year">This year</string>
+    <string name="insights_period_all">All time</string>
+    <string name="insights_period_custom">Custom</string>
+    <string name="insights_pick_dates">Pick dates</string>
+    <string name="insights_range">%1$s to %2$s</string>
+    <string name="insights_spent">Spent</string>
+    <string name="insights_plus_gas">Plus %1$s on gas</string>
+    <string name="insights_trips">Trips</string>
+    <string name="insights_avg_basket">Avg basket</string>
+    <string name="insights_export">Export CSV</string>
+    <string name="insights_categories">Categories</string>
+    <string name="insights_categories_summary">Spending by category. Biggest: %1$s, %2$s, %3$d%%.</string>
+    <plurals name="insights_units">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <string name="insights_trend_summary">Spending by month, last 12 months. Total %1$s. Highest %2$s, %3$s.</string>
+    <string name="insights_trend_summary_none">Spending by month, last 12 months. No purchases in that time.</string>
+    <string name="insights_by_warehouse">By warehouse</string>
+    <string name="insights_online_vs_store">Online vs warehouse</string>
+    <string name="insights_in_store">Warehouse</string>
+    <string name="insights_online">Online</string>
+    <string name="insights_online_store">%1$s online</string>
+    <string name="insights_gas">Gas</string>
+    <string name="insights_fill_ups">Fill-ups</string>
+    <string name="insights_gallons">Gallons</string>
+    <string name="insights_per_gallon">Per gallon</string>
+    <string name="insights_instant_savings">Instant savings</string>
+    <string name="insights_recovered">Price adjustments</string>
+    <string name="insights_top_items">Top items</string>
+    <string name="insights_frequent">Bought most often</string>
+    <string name="insights_item_caption">%1$s · avg %2$s</string>
+    <string name="insights_increases">Biggest price increases</string>
+    <string name="insights_change_caption">%1$s to %2$s</string>
+    <string name="insights_best_prices">Best prices you got</string>
+    <string name="insights_best_caption">%1$s on %2$s, now %3$s</string>
+    <string name="insights_rhythm">Buying rhythm</string>
+    <plurals name="insights_rhythm_line">
+        <item quantity="one">About every %1$d day, next around %2$s</item>
+        <item quantity="other">About every %1$d days, next around %2$s</item>
+    </plurals>
+    <string name="insights_show_more">Show more</string>
+    <string name="insights_empty_title">Nothing to chart yet</string>
+    <string name="insights_empty_body">Sync or add receipts and your spending shows up here.</string>
+    <string name="insights_empty_filtered_title">No purchases here</string>
+    <string name="insights_empty_filtered_body">Try another period, member or store.</string>
+    <string name="insights_category">Category</string>
+    <string name="insights_change_category">Change category</string>
+    <string name="insights_whole_department">Use for all of %1$s</string>
+    <string name="insights_reset_category">Automatic</string>
+    <string name="insights_price_chart">Price per unit</string>
+    <string name="insights_price_summary">From %1$s to %2$s, lowest %3$s.</string>
+    <string name="insights_purchases">Purchases</string>
+    <string name="insights_qty_at">%1$s at %2$s</string>
+    <string name="insights_deals">Deals</string>
+    <string name="insights_no_deals">No deals seen for this item.</string>
+    <string name="insights_deal_off">%1$s off</string>
+</resources>
