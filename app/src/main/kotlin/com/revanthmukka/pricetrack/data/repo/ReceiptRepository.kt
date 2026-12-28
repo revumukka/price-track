@@ -191,7 +191,10 @@ class ReceiptRepository
       db.withTransaction {
         val accounts = db.accountDao().all().associate { it.id to AccountIdentity(it.id, it.membershipNumber) }
         val incoming = accounts[accountId] ?: AccountIdentity(accountId, "")
+        // Trips the user unchecked on a review step stay out.
+        val skipped = db.personDao().skippedReceiptKeys().toSet()
         for (receipt in result.receipts) {
+          if (receipt.dedupKey in skipped) continue
           val stored =
             dao.findOwner(receipt.dedupKey)?.let {
               StoredReceiptOwner(it.id, it.accountId, ReceiptOwnership.decodeSeen(it.alsoSeenIn))

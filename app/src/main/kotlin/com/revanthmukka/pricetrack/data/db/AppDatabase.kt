@@ -36,8 +36,10 @@ class Converters {
     AppliedRefundEntity::class,
     CategoryOverrideEntity::class,
     ItemInfoEntity::class,
+    PersonEntity::class,
+    SkippedReceiptEntity::class,
   ],
-  version = 7,
+  version = 8,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -58,17 +60,20 @@ abstract class AppDatabase : RoomDatabase() {
 
   abstract fun insightsDao(): InsightsDao
 
+  abstract fun personDao(): PersonDao
+
   companion object {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
       db.execSQL(
-        "INSERT OR IGNORE INTO accounts (id, store, label, colorIndex, role, sortOrder, membershipNumber, lastSyncAt, " +
-          "lastSyncOk, lastSyncMessage, lastReminderAt, createdAt) VALUES (1, 'costco', 'Primary', 0, 'PRIMARY', 0, '', NULL, 1, '', NULL, ?)",
+        "INSERT OR IGNORE INTO store_accounts (id, store, label, colorIndex, role, sortOrder, membershipNumber, lastSyncAt, " +
+          "lastSyncOk, lastSyncMessage, lastReminderAt, createdAt, webProfileName, status) " +
+          "VALUES (1, 'costco', 'Primary', 0, 'PRIMARY', 0, '', NULL, 1, '', NULL, ?, 'Default', 'CARD_ONLY')",
         arrayOf<Any>(System.currentTimeMillis()),
       )
     }
@@ -178,5 +183,41 @@ val MIGRATION_6_7 =
           "`confidence` REAL NOT NULL DEFAULT 0, `costcoName` TEXT NOT NULL DEFAULT '', `costcoBreadcrumb` TEXT NOT NULL DEFAULT '', " +
           "`lookupStatus` TEXT NOT NULL DEFAULT '', `lookedUpAt` INTEGER, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`itemNumber`))",
       )
+    }
+  }
+
+/**
+ * Price Track 2.6.0: store accounts. The members table becomes store_accounts (same ids, so every
+ * receipt, suggestion, refund and widget setting keeps pointing at the right row), with an owner,
+ * barcode format, the WebView profile name each sign-in already uses, and a status. Each distinct
+ * member name becomes a person with the same color. Skipped trips from the review step get a table.
+ * Nothing is dropped.
+ */
+val MIGRATION_7_8 =
+  object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `accounts` RENAME TO `store_accounts`")
+      db.execSQL("ALTER TABLE `store_accounts` ADD COLUMN `ownerPersonId` INTEGER")
+      db.execSQL("ALTER TABLE `store_accounts` ADD COLUMN `barcodeFormat` TEXT NOT NULL DEFAULT 'CODE_128'")
+      db.execSQL("ALTER TABLE `store_accounts` ADD COLUMN `webProfileName` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `store_accounts` ADD COLUMN `status` TEXT NOT NULL DEFAULT ''")
+      // Same rule AccountSessions has always used: id 1 is WebView's default profile, others "acct-<id>".
+      db.execSQL("UPDATE store_accounts SET webProfileName = CASE WHEN id = 1 THEN 'Default' ELSE 'acct-' || id END")
+      db.execSQL(
+        "UPDATE store_accounts SET status = CASE WHEN lastSyncAt IS NULL THEN 'CARD_ONLY' " +
+          "WHEN lastSyncOk = 1 THEN 'CONNECTED' ELSE 'NEEDS_SIGN_IN' END",
+      )
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `people` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `colorIndex` INTEGER NOT NULL)",
+      )
+      db.execSQL(
+        "INSERT INTO people (name, colorIndex) SELECT trim(a.label), a.colorIndex FROM store_accounts a " +
+          "WHERE a.id = (SELECT b.id FROM store_accounts b WHERE lower(trim(b.label)) = lower(trim(a.label)) ORDER BY b.sortOrder, b.id LIMIT 1) " +
+          "ORDER BY a.sortOrder, a.id",
+      )
+      db.execSQL(
+        "UPDATE store_accounts SET ownerPersonId = (SELECT p.id FROM people p WHERE lower(p.name) = lower(trim(store_accounts.label)) ORDER BY p.id LIMIT 1)",
+      )
+      db.execSQL("CREATE TABLE IF NOT EXISTS `skipped_receipts` (`dedupKey` TEXT NOT NULL, `skippedAt` INTEGER NOT NULL, PRIMARY KEY(`dedupKey`))")
     }
   }

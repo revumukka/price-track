@@ -188,3 +188,12 @@ data class ItemTitleRow(
   val itemNumber: String,
   val itemName: String,
 )
+
+/** One trip on the add flow's review step. */
+data class ReviewReceiptRow(
+  val id: Long,
+  val purchaseDate: java.time.LocalDate,
+  val warehouseName: String,
+  val totalCents: Long?,
+  val channel: String,
+)

@@ -27,8 +27,11 @@ enum class MembershipRole(
   BUSINESS_ADDON("Business add-on card"),
 }
 
-/** One costco.com login (primary member, household card, business add-on...). */
-@Entity(tableName = "accounts")
+/**
+ * One store account: a store sign-in and/or membership card (Costco, Sam's Club, ...), optionally owned
+ * by a [PersonEntity]. Receipts, suggestions and refunds point at it by id (their `accountId` column).
+ */
+@Entity(tableName = "store_accounts")
 data class AccountEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val label: String,
@@ -48,6 +51,14 @@ data class AccountEntity(
   val historyFrom: LocalDate? = null,
   /** The full-history import reached the end (Costco returned nothing older). */
   @ColumnInfo(defaultValue = "0") val historyComplete: Boolean = false,
+  /** Who carries this card ([PersonEntity.id]); null = nobody chosen. */
+  val ownerPersonId: Long? = null,
+  /** ML Kit barcode format name of the scanned card (CODE_128 when typed). */
+  @ColumnInfo(defaultValue = "CODE_128") val barcodeFormat: String = "CODE_128",
+  /** WebView profile holding this account's store sign-in (kept as is across upgrades). */
+  @ColumnInfo(defaultValue = "") val webProfileName: String = "",
+  /** Saved [com.revanthmukka.pricetrack.domain.store.StoreAccountStatus] name; empty = not known yet. */
+  @ColumnInfo(defaultValue = "") val status: String = "",
 ) {
   val initial: String get() = label.trim().firstOrNull()?.uppercase() ?: "?"
 
@@ -55,6 +66,21 @@ data class AccountEntity(
     const val DEFAULT_ID = 1L
   }
 }
+
+/** Someone who shops: optional owner of store accounts ("Whose card is this?"). */
+@Entity(tableName = "people")
+data class PersonEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val name: String,
+  val colorIndex: Int,
+)
+
+/** Trips the user unchecked on the review step: later syncs skip them. */
+@Entity(tableName = "skipped_receipts")
+data class SkippedReceiptEntity(
+  @PrimaryKey val dedupKey: String,
+  val skippedAt: Instant,
+)
 
 @Entity(
   tableName = "receipts",

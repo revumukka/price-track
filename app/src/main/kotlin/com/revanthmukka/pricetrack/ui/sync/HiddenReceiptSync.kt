@@ -339,10 +339,14 @@ class HiddenReceiptSyncViewModel
       return when (pageResult) {
         is PageResult.Receipts -> save(id, pageResult.receipts)
         PageResult.SignInNeeded -> {
-          accounts.recordSync(id, false, "Sign in to Costco again")
+          accounts.recordSync(id, false, "Sign in to Costco again", com.revanthmukka.pricetrack.domain.store.StoreAccountStatus.NEEDS_SIGN_IN)
           MemberOutcome.SignInNeeded(id)
         }
-        PageResult.Challenge -> MemberOutcome.Challenge(id)
+        PageResult.Challenge -> {
+          // Never retried silently: the store shows "Needs you" until the user continues the check.
+          accounts.setStatus(id, com.revanthmukka.pricetrack.domain.store.StoreAccountStatus.NEEDS_YOU)
+          MemberOutcome.Challenge(id)
+        }
         PageResult.Failed -> MemberOutcome.Failed(id)
       }
     }

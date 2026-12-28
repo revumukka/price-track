@@ -48,8 +48,20 @@ class ExportRepository
         exportedAt = Instant.now(clock).toString(),
         app = "Price Track ${BuildConfig.VERSION_NAME}",
         accounts =
-          db.accountDao().all().map { a ->
-            ExportAccount(a.id, a.store, a.label, a.role?.name, a.colorIndex, a.sortOrder, a.membershipNumber)
+          db.personDao().all().associateBy { it.id }.let { people ->
+            db.accountDao().all().map { a ->
+              ExportAccount(
+                a.id,
+                a.store,
+                a.label,
+                a.role?.name,
+                a.colorIndex,
+                a.sortOrder,
+                a.membershipNumber,
+                owner = a.ownerPersonId?.let { people[it]?.name }.orEmpty(),
+                barcodeFormat = a.barcodeFormat,
+              )
+            }
           },
         purchases =
           receipts.map { r ->

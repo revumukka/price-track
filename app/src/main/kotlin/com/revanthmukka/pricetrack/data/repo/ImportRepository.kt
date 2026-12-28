@@ -50,6 +50,37 @@ class ImportRepository
   ) {
     suspend fun importJson(text: String): ImportResult = import(ExportCodec.decode(text))
 
+    /** A new store account from a backup, with its owner (a person, found by name or added). */
+    private suspend fun insertAccount(
+      a: com.revanthmukka.pricetrack.domain.export.ExportAccount,
+      now: Instant,
+    ): Long {
+      val people = db.personDao()
+      val ownerName = a.owner.trim().take(40)
+      val owner =
+        ownerName.takeIf { it.isNotEmpty() }?.let { name ->
+          people.all().firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+            ?: people.insert(com.revanthmukka.pricetrack.data.db.PersonEntity(name = name, colorIndex = a.colorIndex))
+        }
+      val id =
+        db.accountDao().insert(
+          AccountEntity(
+            store = a.store,
+            label = a.label.take(40),
+            colorIndex = a.colorIndex,
+            role = a.role?.let { r -> MembershipRole.entries.firstOrNull { it.name == r } },
+            sortOrder = db.accountDao().nextSortOrder(),
+            membershipNumber = a.membershipNumber.filter(Char::isDigit).take(20),
+            createdAt = now,
+            ownerPersonId = owner,
+            barcodeFormat = a.barcodeFormat.ifBlank { "CODE_128" },
+            status = com.revanthmukka.pricetrack.domain.store.StoreAccountStatus.CARD_ONLY.name,
+          ),
+        )
+      db.accountDao().get(id)?.let { db.accountDao().update(it.copy(webProfileName = if (id == AccountEntity.DEFAULT_ID) "Default" else "acct-$id")) }
+      return id
+    }
+
     suspend fun import(bundle: ExportBundle): ImportResult {
       val now = Instant.now(clock)
       var newAccounts = 0
@@ -63,18 +94,7 @@ class ImportRepository
         val idMap = HashMap<Long, Long>()
         for (a in bundle.accounts.sortedBy { it.sortOrder }) {
           val match = existing.firstOrNull { it.store == a.store && it.label.equals(a.label, ignoreCase = true) }
-          idMap[a.id] =
-            match?.id ?: db.accountDao().insert(
-              AccountEntity(
-                store = a.store,
-                label = a.label.take(40),
-                colorIndex = a.colorIndex,
-                role = a.role?.let { r -> MembershipRole.entries.firstOrNull { it.name == r } },
-                sortOrder = db.accountDao().nextSortOrder(),
-                membershipNumber = a.membershipNumber.filter(Char::isDigit).take(20),
-                createdAt = now,
-              ),
-            ).also { newAccounts++ }
+          idMap[a.id] = match?.id ?: insertAccount(a, now).also { newAccounts++ }
         }
         val itemIdByKey = HashMap<String, Long>()
         for (p in bundle.purchases) {

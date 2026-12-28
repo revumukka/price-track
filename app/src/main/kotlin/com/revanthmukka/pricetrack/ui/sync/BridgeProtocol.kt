@@ -1,5 +1,6 @@
 package com.revanthmukka.pricetrack.ui.sync
 
+import com.revanthmukka.pricetrack.domain.store.StoreAccountStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -180,6 +181,16 @@ object BridgeProtocol {
         "Costco's receipts service answered in an unexpected way, so it may have changed. " +
           "You can still import a receipts .json file from the Receipts tab. Details: ${message.take(220)}"
       else -> "Import failed: ${message.take(240)}"
+    }
+
+  /** Store status after an importer error; null (network trouble, busy) keeps the saved status. */
+  fun statusFor(message: String): StoreAccountStatus? =
+    when {
+      message.startsWith("Costco needs you") -> StoreAccountStatus.NEEDS_YOU
+      message.startsWith("NOT_SIGNED_IN") || message.startsWith("AUTH_EXPIRED") || message.startsWith("NO_SESSION") -> StoreAccountStatus.NEEDS_SIGN_IN
+      message.startsWith("RECEIPTS_CHANGED") || message.startsWith("SHAPE") || message.startsWith("GRAPHQL") || message.startsWith("BAD_RESPONSE") ->
+        StoreAccountStatus.SITE_CHANGED
+      else -> null
     }
 
   /** Every importer strategy (the site's own response, replaying its request, our query) failed. */

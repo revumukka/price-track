@@ -245,4 +245,48 @@ class MigrationTest {
       assertTrue(c.isNull(6))
     }
   }
+
+  @Test
+  fun v7_members_become_store_accounts_and_people_with_references_kept() {
+    helper.createDatabase(name, 7).use { db ->
+      val cols = "id, label, colorIndex, role, sortOrder, membershipNumber, lastSyncAt, lastSyncOk, lastSyncMessage, lastReminderAt, createdAt, store"
+      db.execSQL("INSERT INTO accounts ($cols) VALUES (1, 'Me', 0, 'PRIMARY', 0, '111122223333', 1764600000000, 1, 'ok', NULL, 0, 'costco')")
+      db.execSQL("INSERT INTO accounts ($cols) VALUES (2, 'Sam', 3, 'HOUSEHOLD', 1, '', 1764600000000, 0, 'Sign in', NULL, 0, 'costco')")
+      db.execSQL("INSERT INTO accounts ($cols) VALUES (3, ' me ', 5, NULL, 2, '10100000000000001', NULL, 1, '', NULL, 0, 'samsclub')")
+      db.execSQL(
+        "INSERT INTO receipts (id, barcode, purchaseDate, warehouseName, warehouseNumber, channel, source, subtotalCents, totalCents, " +
+          "dedupKey, createdAt, accountId) VALUES (5, 'b5', '2026-12-15', 'SAMPLE TOWN', '1001', 'warehouse', 'costco_sync', NULL, NULL, 'bc:5', 0, 2)",
+      )
+      db.execSQL("INSERT INTO unread_refunds (accountId, barcode, refundDate, seenAt) VALUES (2, 'r1', '2026-12-16', 0)")
+    }
+    val db = helper.runMigrationsAndValidate(name, 8, true, MIGRATION_7_8)
+    db.query("SELECT id, label, membershipNumber, webProfileName, status, barcodeFormat, ownerPersonId FROM store_accounts ORDER BY id").use { c ->
+      val rows = mutableListOf<List<String?>>()
+      while (c.moveToNext()) rows += (0 until 7).map { if (c.isNull(it)) null else c.getString(it) }
+      assertEquals(listOf("1", "Me", "111122223333", "Default", "CONNECTED", "CODE_128"), rows[0].take(6))
+      assertEquals(listOf("2", "Sam", "", "acct-2", "NEEDS_SIGN_IN", "CODE_128"), rows[1].take(6))
+      assertEquals(listOf("3", " me ", "10100000000000001", "acct-3", "CARD_ONLY", "CODE_128"), rows[2].take(6))
+      // "Me" and " me " are one person; Sam is another.
+      assertEquals(rows[0][6], rows[2][6])
+      assertTrue(rows[0][6] != rows[1][6])
+    }
+    db.query("SELECT name, colorIndex FROM people ORDER BY id").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("Me", c.getString(0))
+      assertEquals(0, c.getInt(1))
+      assertTrue(c.moveToNext())
+      assertEquals("Sam", c.getString(0))
+      assertEquals(3, c.getInt(1))
+      assertTrue(!c.moveToNext())
+    }
+    db.query("SELECT accountId FROM receipts WHERE id = 5").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(2L, c.getLong(0))
+    }
+    db.query("SELECT accountId FROM unread_refunds").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(2L, c.getLong(0))
+    }
+    db.execSQL("INSERT INTO skipped_receipts (dedupKey, skippedAt) VALUES ('bc:9', 0)")
+  }
 }

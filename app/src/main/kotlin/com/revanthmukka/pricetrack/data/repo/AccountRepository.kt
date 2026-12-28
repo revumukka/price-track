@@ -4,7 +4,9 @@ import androidx.room.withTransaction
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.data.db.AppDatabase
 import com.revanthmukka.pricetrack.data.db.MembershipRole
+import com.revanthmukka.pricetrack.data.db.PersonEntity
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
+import com.revanthmukka.pricetrack.domain.store.StoreAccountStatus
 import com.revanthmukka.pricetrack.domain.store.StoreIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +48,38 @@ class AccountRepository
 
     /** Members being removed, hidden right away and deleted once the undo time runs out. */
     private val pendingRemovals = MutableStateFlow<Map<Long, Job>>(emptyMap())
+
+    fun observePeople(): Flow<List<PersonEntity>> = db.personDao().observeAll()
+
+    suspend fun people(): List<PersonEntity> = db.personDao().all()
+
+    /** Adds a person (\"Whose card?\"), or returns the one with the same name. */
+    suspend fun addPerson(name: String): Long {
+      val clean = name.trim().take(40)
+      require(clean.isNotEmpty()) { "Name is empty" }
+      val existing = db.personDao().all()
+      existing.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { return it.id }
+      return db.personDao().insert(PersonEntity(name = clean, colorIndex = existing.size % AccountPalette.SIZE))
+    }
+
+    /** Trips unchecked on the review step: deleted now, and skipped by later syncs. */
+    suspend fun skipReceipts(ids: Collection<Long>) {
+      if (ids.isEmpty()) return
+      db.withTransaction {
+        ids.forEach { id ->
+          val receipt = db.receiptDao().receipt(id) ?: return@forEach
+          db.personDao().skipReceipt(receipt.dedupKey, Instant.now(clock).toEpochMilli())
+          db.receiptDao().deleteReceipt(receipt.id)
+        }
+      }
+      matching.recompute()
+    }
+
+    /** Trips saved for [accountId] since [since] (the review step of the add flow). */
+    suspend fun receiptsSince(
+      accountId: Long,
+      since: Instant,
+    ) = db.receiptDao().createdSince(accountId, since)
 
     fun observeAccounts(): Flow<List<AccountEntity>> =
       combine(dao.observeAll(), pendingRemovals) { list, pending -> list.filter { it.id !in pending.keys } }
@@ -109,19 +143,46 @@ class AccountRepository
       colorIndex: Int? = null,
       membershipNumber: String = "",
       store: String = StoreIds.COSTCO,
+      ownerPersonId: Long? = null,
+      barcodeFormat: String = "CODE_128",
     ): Long {
       val existing = dao.all()
-      return dao.insert(
-        AccountEntity(
-          label = label.trim().ifEmpty { "Member ${existing.size + 1}" }.take(40),
-          colorIndex = colorIndex ?: (existing.size % AccountPalette.SIZE),
-          role = role,
-          sortOrder = dao.nextSortOrder(),
-          membershipNumber = membershipNumber.filter(Char::isDigit).take(20),
-          createdAt = Instant.now(clock),
-          store = store,
-        ),
-      )
+      val owner = ownerPersonId?.let { id -> db.personDao().all().firstOrNull { it.id == id } }
+      val id =
+        dao.insert(
+          AccountEntity(
+            label = label.trim().ifEmpty { owner?.name ?: "Member ${existing.size + 1}" }.take(40),
+            colorIndex = colorIndex ?: owner?.colorIndex ?: (existing.size % AccountPalette.SIZE),
+            role = role,
+            sortOrder = dao.nextSortOrder(),
+            membershipNumber = membershipNumber.filter(Char::isDigit).take(20),
+            createdAt = Instant.now(clock),
+            store = store,
+            ownerPersonId = owner?.id,
+            barcodeFormat = barcodeFormat.ifBlank { "CODE_128" },
+            status = StoreAccountStatus.CARD_ONLY.name,
+          ),
+        )
+      dao.get(id)?.let { dao.update(it.copy(webProfileName = sessions.profileName(id))) }
+      return id
+    }
+
+    /**
+     * The store account a new \"Add <store>\" flow should fill in: the untouched default Costco row a
+     * fresh install starts with (no card, never synced, no receipts), so it is not duplicated.
+     */
+    suspend fun reusableDefault(store: String): AccountEntity? {
+      val first = dao.get(AccountEntity.DEFAULT_ID) ?: return null
+      val untouched = first.store == store && first.membershipNumber.isBlank() && first.lastSyncAt == null
+      return first.takeIf { untouched && receiptCount(it.id) == 0 }
+    }
+
+    suspend fun setStatus(
+      id: Long,
+      status: StoreAccountStatus,
+    ) {
+      val account = dao.get(id) ?: return
+      if (account.status != status.name) dao.update(account.copy(status = status.name))
     }
 
     suspend fun update(account: AccountEntity) {
@@ -169,7 +230,9 @@ class AccountRepository
       status: com.revanthmukka.pricetrack.domain.store.StoreAccountStatus? = null,
     ) {
       val account = dao.get(id) ?: return
-      dao.update(account.copy(lastSyncAt = Instant.now(clock), lastSyncOk = ok, lastSyncMessage = message.take(300)))
+      // A failure without a known cause (offline, busy) keeps the saved status.
+      val saved = status?.name ?: if (ok) StoreAccountStatus.CONNECTED.name else account.status
+      dao.update(account.copy(lastSyncAt = Instant.now(clock), lastSyncOk = ok, lastSyncMessage = message.take(300), status = saved))
     }
 
     /**
@@ -202,13 +265,13 @@ class AccountRepository
     }
 
     /**
-     * Signs this account out of costco.com: clears its cookies and storage, then deletes its WebView
+     * Signs this account out of its store site: clears its cookies and storage, then deletes its WebView
      * profile (recreated empty on the next sync). Other accounts stay signed in.
      */
     suspend fun signOut(id: Long) {
       sessions.delete(id)
       val account = dao.get(id) ?: return
-      dao.update(account.copy(lastSyncOk = false, lastSyncMessage = "Signed out of costco.com"))
+      dao.update(account.copy(lastSyncOk = false, lastSyncMessage = "Signed out", status = StoreAccountStatus.NEEDS_SIGN_IN.name))
     }
 
     suspend fun receiptCount(id: Long): Int = db.receiptDao().countForAccount(id)

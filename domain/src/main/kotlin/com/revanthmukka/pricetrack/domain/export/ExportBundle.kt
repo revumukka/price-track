@@ -15,7 +15,8 @@ data class ExportBundle(
   val version: Int = VERSION,
   /**
    * Backward-compatible additions within [version]: 0 = 2.0/2.1, 1 = 2.2 (returned items),
-   * 2 = 2.3.1 (claimed price adjustments on items, shelf prices on manual deals). Readers
+   * 2 = 2.3.1 (claimed price adjustments on items, shelf prices on manual deals), 3 = 2.6.0 (store
+   * accounts: owner name and barcode format). Readers
    * accept any minor; older readers ignore the new optional fields.
    */
   val formatMinor: Int = 0,
@@ -31,7 +32,7 @@ data class ExportBundle(
   companion object {
     const val FORMAT = "price-track-export"
     const val VERSION = 1
-    const val FORMAT_MINOR = 2
+    const val FORMAT_MINOR = 3
   }
 }
 
@@ -45,6 +46,10 @@ data class ExportAccount(
   val colorIndex: Int = 0,
   val sortOrder: Int = 0,
   val membershipNumber: String = "",
+  /** Person who carries this card ("Whose card?"), empty = nobody chosen. Minor 3. */
+  val owner: String = "",
+  /** Barcode format of the card, e.g. CODE_128. Minor 3. */
+  val barcodeFormat: String = "CODE_128",
 )
 
 @Serializable
