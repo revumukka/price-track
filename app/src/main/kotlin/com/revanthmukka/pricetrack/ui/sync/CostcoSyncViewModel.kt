@@ -80,6 +80,7 @@ class CostcoSyncViewModel
     private val accounts: AccountRepository,
     private val sessions: AccountSessions,
     savedState: SavedStateHandle,
+    private val itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository,
   ) : ViewModel() {
     private val _state = MutableStateFlow(CostcoSyncState(isolatedSessions = sessions.isolated))
     val state: StateFlow<CostcoSyncState> = _state
@@ -211,7 +212,7 @@ class CostcoSyncViewModel
         lastStrategy = null
         lastLive = null
         _state.update { it.copy(phase = SyncPhase.Importing("Finding receipts…", null), received = 0, log = emptyList(), stalledSeconds = 0) }
-        batcher = ImportBatcher(receipts, _state.value.account?.id ?: AccountEntity.DEFAULT_ID)
+        batcher = ImportBatcher(receipts, _state.value.account?.id ?: AccountEntity.DEFAULT_ID) { itemInfo.recategorizeInBackground() }
         lastMessageAt = 0L
         scripts.send(importerScript(attempt = 1))
         startWatchdog()

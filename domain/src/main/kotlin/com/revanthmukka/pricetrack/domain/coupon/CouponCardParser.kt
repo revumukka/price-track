@@ -14,6 +14,8 @@ data class OcrWord(
   val top: Int,
   val width: Int,
   val height: Int,
+  /** Character boxes when the OCR engine gives them (superscript cents show up as smaller digits). */
+  val symbols: List<OcrSymbol> = emptyList(),
 ) {
   val cx: Int get() = left + width / 2
   val cy: Int get() = top + height / 2
@@ -34,6 +36,8 @@ data class RawCouponCard(
   /** Regular price and final ("YOUR COST") price printed on the card, when readable. */
   val regularPriceCents: Long? = null,
   val finalPriceCents: Long? = null,
+  /** The SAVE amount could be dollars or superscript cents with nothing to decide: show "Check amount". */
+  val amountUncertain: Boolean = false,
 )
 
 /**
@@ -77,7 +81,26 @@ object CouponCardParser {
     val x: Int,
     val y: Int,
     val cents: Long,
+    /** Plain digits (no decimal point, 3+ digits, not ending in 00) that may hide superscript cents. */
+    val ambiguousDigits: String? = null,
   )
+
+  private val plainDigits = Regex("""^[S$]?(\d{3,4})[*?.,]*$""")
+
+  /** The amount a SAVE badge shows: superscript geometry first, then the digits (maybe ambiguous). */
+  private fun badgeAmount(
+    word: OcrWord,
+    next: OcrWord?,
+    x: Int,
+    y: Int,
+  ): Badge? {
+    val token = glued.matchEntire(word.text.trim())?.groupValues?.get(1) ?: word.text.trim()
+    AmountReader.superscriptCents(word)?.let { return Badge(x, y, it) }
+    if (next != null) AmountReader.splitCents(word.copy(text = token), next)?.let { return Badge(x, y, it) }
+    val cents = extractAmountCents(token) ?: return null
+    val digits = plainDigits.matchEntire(token)?.groupValues?.get(1)?.takeIf { !it.endsWith("00") }
+    return Badge(x, y, cents, digits)
+  }
 
   fun parse(
     words: List<OcrWord>,
@@ -93,7 +116,8 @@ object CouponCardParser {
     val cardHeight = max((height * 0.28).toInt(), 320)
     val cards = mutableListOf<RawCouponCard>()
 
-    for (b in badges) {
+    for (badge in badges) {
+      var b = badge
       var boxRight = b.x + colWidth
       var boxBottom = b.y + cardHeight
       // Clamp when another badge sits cleanly below / beside this one.
@@ -127,6 +151,16 @@ object CouponCardParser {
 
       if (itemNums.isEmpty() && !variable && keywords.isEmpty()) continue
       val nums = itemNums.toList()
+      // "SAVE $3³⁰" read as "$330": decide between dollars and cents from the card's printed prices and words.
+      var uncertain = false
+      b.ambiguousDigits?.let { digits ->
+        val printed = CouponPrices.extract(zoneText, null)
+        val known = listOfNotNull(printed.regularCents, printed.finalCents).maxOrNull()
+        AmountReader.resolveDiscount(digits, known, zoneText)?.let { r ->
+          b = b.copy(cents = r.cents)
+          uncertain = r.uncertain
+        }
+      }
       var prices = CouponPrices.extract(zoneText, b.cents)
       if (prices.finalCents == null && !CouponPrices.hasFinalLabel(zoneText)) {
         // The YOUR COST line often sits just below or right of the estimated card box.
@@ -150,6 +184,7 @@ object CouponCardParser {
           dateOverride = CouponDates.findCardOverride(zoneText, referenceYear),
           regularPriceCents = prices.regularCents,
           finalPriceCents = prices.finalCents,
+          amountUncertain = uncertain,
         )
     }
     return cards
@@ -164,9 +199,9 @@ object CouponCardParser {
     val rowTolerance = max(40, (height * 0.03).toInt())
     val maxGap = (width * 0.14).toInt()
     for ((i, w) in words.withIndex()) {
-      glued.matchEntire(w.text.trim())?.let { m ->
-        extractAmountCents(m.groupValues[1])?.let { badges += Badge(w.left, w.top, it) }
-        return@let
+      if (glued.matchEntire(w.text.trim()) != null) {
+        badgeAmount(w, words.getOrNull(i + 1), w.left, w.top)?.let { badges += it }
+        continue
       }
       if (w.text.uppercase().trimEnd(':') != "SAVE") continue
       // Prefer the next few words (reading order), then any word on the same row to the right.
@@ -175,16 +210,17 @@ object CouponCardParser {
       val candidates =
         following +
           rest.filter { abs(it.cy - w.cy) <= rowTolerance }.sortedBy { it.left }
-      var amount: Long? = null
+      var found: Badge? = null
       for (nxt in candidates) {
         if (abs(nxt.cy - w.cy) > rowTolerance) continue
         if (nxt.left < w.left - 10 || nxt.left - (w.left + w.width) > maxGap) continue
         if (nxt.text.startsWith("$") || startsWithAmount.containsMatchIn(nxt.text)) {
-          amount = extractAmountCents(nxt.text)
-          if (amount != null) break
+          val after = words.getOrNull(words.indexOf(nxt) + 1)
+          found = badgeAmount(nxt, after, w.left, w.top)
+          if (found != null) break
         }
       }
-      if (amount != null) badges += Badge(w.left, w.top, amount)
+      found?.let { badges += it }
     }
     return badges.distinct()
   }

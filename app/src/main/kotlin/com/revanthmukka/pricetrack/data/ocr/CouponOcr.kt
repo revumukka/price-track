@@ -8,6 +8,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.revanthmukka.pricetrack.domain.coupon.CouponCardParser
+import com.revanthmukka.pricetrack.domain.coupon.OcrSymbol
 import com.revanthmukka.pricetrack.domain.coupon.OcrWord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -57,6 +58,18 @@ class CouponOcr
                   top = (box.top * scale).roundToInt(),
                   width = (box.width() * scale).roundToInt(),
                   height = (box.height() * scale).roundToInt(),
+                  // Character boxes: superscript cents ("$3³⁰") are smaller, raised digits.
+                  symbols =
+                    element.symbols.mapNotNull { sym ->
+                      val b = sym.boundingBox ?: return@mapNotNull null
+                      OcrSymbol(
+                        sym.text,
+                        (b.left * scale).roundToInt(),
+                        (b.top * scale).roundToInt(),
+                        (b.width() * scale).roundToInt(),
+                        (b.height() * scale).roundToInt(),
+                      )
+                    },
                 )
             }
           }

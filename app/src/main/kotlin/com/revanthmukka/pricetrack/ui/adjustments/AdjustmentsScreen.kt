@@ -683,13 +683,19 @@ fun AdjustmentCard(
         }
       }
       Row(verticalAlignment = Alignment.Top) {
-        Text(
-          text = row.description,
-          style = MaterialTheme.typography.titleMedium,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
+        // The readable name first ("Kirkland Signature Ultra Filtered Milk"), the receipt text small underneath.
+        val readable = row.readableName.takeIf { it.isNotBlank() && !it.equals(row.description, ignoreCase = true) }
+        Column(Modifier.weight(1f)) {
+          Text(
+            text = readable ?: row.description,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (readable != null) {
+            Text(row.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+          }
+        }
         Spacer(Modifier.width(Spacing.sm))
         val daysText =
           when {
@@ -778,6 +784,9 @@ fun AdjustmentCard(
       ) {
         row.quantityLimit?.let {
           Pill(stringResource(R.string.limit_n, it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+        if (com.revanthmukka.pricetrack.data.repo.DealNotes.checkAmount(row.dealNotes)) {
+          com.revanthmukka.pricetrack.ui.deals.CheckAmountChip(onClick = { showCoupon = true })
         }
         if (askClaimed) {
           Pill(

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Clock
@@ -60,7 +61,15 @@ class ReceiptsViewModel
     private val returns: ReturnsRepository,
     private val savedState: SavedStateHandle,
     private val clock: Clock,
+    itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository,
   ) : ViewModel() {
+    /** Readable names by item number ("Kirkland Signature Ultra Filtered Milk" for "KS ULF MLK"). */
+    val readableNames: StateFlow<Map<String, String>> =
+      itemInfo
+        .observeInfo()
+        .map { m -> m.mapValues { it.value.readableName }.filterValues { it.isNotBlank() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     private val messages = Channel<String>(Channel.BUFFERED)
     val messageFlow: Flow<String> = messages.receiveAsFlow()
 

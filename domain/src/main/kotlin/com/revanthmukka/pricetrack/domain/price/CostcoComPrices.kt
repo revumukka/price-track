@@ -23,6 +23,10 @@ data class CostcoPageScan(
   val jsonLd: List<String> = emptyList(),
   /** The page script saw a challenge, queue, or sign-in wall. */
   val challenge: Boolean = false,
+  /** The page's category breadcrumb (JSON-LD BreadcrumbList or the rendered one). */
+  val breadcrumb: List<String> = emptyList(),
+  /** The page heading (h1), read only on a page labeled with the item number. */
+  val heading: String = "",
 )
 
 sealed interface CostcoLookup {

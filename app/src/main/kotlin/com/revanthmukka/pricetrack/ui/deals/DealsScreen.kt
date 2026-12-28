@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -388,6 +389,10 @@ internal fun DealCard(
       )
       FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = Spacing.sm)) {
         Pill(Stores.displayName(deal.store), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+        if (com.revanthmukka.pricetrack.data.repo.DealNotes.checkAmount(deal.notes)) {
+          // The book's cents may be superscript ("$3³⁰"): look at the scan.
+          CheckAmountChip(onClick = { showCoupon = true })
+        }
         Pill(DealSources.label(deal.source), MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
         deal.quantityLimit?.let { Pill(stringResource(R.string.limit_n, it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) }
         if (expired) Pill(stringResource(R.string.expired), MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
@@ -649,3 +654,20 @@ private fun ShelfPriceDialog(
     },
   )
 }
+
+/** "Check amount": the SAVE amount could be dollars or superscript cents; tapping shows the coupon scan. */
+@Composable
+internal fun CheckAmountChip(onClick: () -> Unit) {
+  androidx.compose.material3.AssistChip(
+    onClick = onClick,
+    label = { Text(stringResource(R.string.check_amount), maxLines = 1) },
+    leadingIcon = {
+      androidx.compose.material3.Icon(
+        androidx.compose.material.icons.Icons.Outlined.Info,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+      )
+    },
+  )
+}
+

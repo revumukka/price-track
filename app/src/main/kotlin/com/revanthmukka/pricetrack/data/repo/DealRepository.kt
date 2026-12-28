@@ -245,6 +245,14 @@ class DealRepository
  * place (same ids, so suggestions stay linked).
  */
 object CouponPageVersions {
-  /** 2 = 2.3.1: YOUR COST / final prices (pages cached before 2.2.0 had none). */
-  const val CURRENT = 2
+  /** 2 = 2.3.1: YOUR COST / final prices. 3 = 2.5.2: superscript cents ("SAVE $3³⁰" is $3.30, not $330). */
+  const val CURRENT = 3
+}
+
+/** Marks in a deal's notes. */
+object DealNotes {
+  /** The SAVE amount may be dollars or superscript cents: the user should look at the scan. */
+  const val CHECK_AMOUNT = "[check amount]"
+
+  fun checkAmount(notes: String): Boolean = notes.contains(CHECK_AMOUNT)
 }

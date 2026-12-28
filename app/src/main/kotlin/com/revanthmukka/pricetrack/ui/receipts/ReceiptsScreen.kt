@@ -158,6 +158,7 @@ fun ReceiptsScreen(
   }
   val list by viewModel.list.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
+  val readableNames by viewModel.readableNames.collectAsStateWithLifecycle()
   val importing by viewModel.importing.collectAsStateWithLifecycle()
   val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
   if (pendingImport) {
@@ -286,6 +287,7 @@ fun ReceiptsScreen(
             else ->
               ReceiptDetailPane(
                 receipt = current,
+                readableNames = readableNames,
                 accounts = list.accountsById,
                 showBack = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden,
                 snackbar = snackbar,
@@ -516,6 +518,7 @@ private fun ReceiptRow(
 @Composable
 private fun ReceiptDetailPane(
   receipt: ReceiptWithItems,
+  readableNames: Map<String, String> = emptyMap(),
   accounts: Map<Long, AccountEntity>,
   showBack: Boolean,
   snackbar: SnackbarHostState,
@@ -631,6 +634,7 @@ private fun ReceiptDetailPane(
         items(receipt.items, key = { it.id }) { item ->
           ItemRow(
             item,
+            readable = readableNames[item.itemNumber],
             onDelete = { itemToDelete = item.id },
             onCheckPrice = { onCheckPrice(item.id) },
             onMarkReturned = { onMarkReturned(item.id) },
@@ -709,6 +713,7 @@ internal fun ReceiptBarcode(
 @Composable
 private fun ItemRow(
   item: ReceiptItemEntity,
+  readable: String? = null,
   onDelete: () -> Unit,
   onCheckPrice: () -> Unit,
   onMarkReturned: () -> Unit,
@@ -798,11 +803,18 @@ private fun ItemRow(
       }
     },
   ) {
-    Text(
-      item.description,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
-      color = if (item.fullyReturned) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-    )
+    // The readable name first, the receipt's own text small underneath.
+    val title = readable?.takeIf { it.isNotBlank() && !it.equals(item.description, ignoreCase = true) }
+    Column {
+      Text(
+        title ?: item.description,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        color = if (item.fullyReturned) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+      )
+      if (title != null) {
+        Text(item.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+      }
+    }
   }
 }

@@ -665,4 +665,5 @@
         <item quantity="one">No progress for %d second.</item>
         <item quantity="other">No progress for %d seconds.</item>
     </plurals>
+    <string name="check_amount">Check amount</string>
 </resources>

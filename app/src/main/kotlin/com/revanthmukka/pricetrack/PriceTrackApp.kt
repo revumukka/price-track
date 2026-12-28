@@ -37,6 +37,8 @@ class PriceTrackApp :
 
   @Inject lateinit var updates: com.revanthmukka.pricetrack.data.update.UpdateRepository
 
+  @Inject lateinit var itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository
+
   @Inject @ApplicationScope
   lateinit var appScope: CoroutineScope
 
@@ -53,6 +55,8 @@ class PriceTrackApp :
     // In-app updates: delete leftover downloads (a verified one still on offer is kept). Checks run on
     // every app open or resume (15 min rule), on pull to refresh, and every 6 hours in the background.
     updates.cleanUpOnStart()
+    // Readable names and better categories for items saved before 2.5.2 (once, in the background).
+    itemInfo.recategorizeIfNeeded()
     // Keep the home-screen widget in step with what the app shows.
     appScope.launch {
       adjustments

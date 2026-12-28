@@ -301,6 +301,13 @@ interface AccountDao {
 
 @Dao
 interface DealDao {
+  /** Product titles the coupon books and weekly lists give for item numbers (they name receipt items). */
+  @Query(
+    "SELECT itemNumber, itemName FROM deals WHERE store = 'costco' AND itemNumber != '' AND itemName != '' " +
+      "AND source IN ('coupon_book', 'weekly', 'hot_buys', 'instant_savings')",
+  )
+  suspend fun itemTitles(): List<ItemTitleRow>
+
   @Query("SELECT * FROM deals ORDER BY promoEnd IS NULL, promoEnd DESC, itemName COLLATE NOCASE")
   fun observeAll(): Flow<List<DealEntity>>
 
@@ -373,11 +380,13 @@ interface AdjustmentDao {
              SELECT 1 FROM unread_refunds u
              WHERE u.accountId = r.accountId AND r.store = 'costco' AND u.refundDate >= r.purchaseDate
                AND (a.claimCheckAck IS NULL OR u.refundDate > a.claimCheckAck)
-           ) AS possiblyClaimed, r.barcode AS receiptBarcode, r.channel AS receiptChannel
+           ) AS possiblyClaimed, r.barcode AS receiptBarcode, r.channel AS receiptChannel,
+           COALESCE(ii.readableName, '') AS readableName, d.notes AS dealNotes
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
     JOIN deals d ON d.id = a.dealId
+    LEFT JOIN item_info ii ON ii.itemNumber = ri.itemNumber AND r.store = 'costco'
     WHERE a.status IN ('ELIGIBLE', 'UPCOMING') AND ri.returnedQty < ri.qty AND ri.claimedAt IS NULL
     """,
   )
@@ -392,11 +401,12 @@ interface AdjustmentDao {
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
            d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId,
            r.store, ri.productUrl, ri.idType, a.resolvedReason, ri.reviewRefundCents, 0 AS possiblyClaimed,
-           r.barcode AS receiptBarcode, r.channel AS receiptChannel
+           r.barcode AS receiptBarcode, r.channel AS receiptChannel, COALESCE(ii.readableName, '') AS readableName, d.notes AS dealNotes
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
     JOIN deals d ON d.id = a.dealId
+    LEFT JOIN item_info ii ON ii.itemNumber = ri.itemNumber AND r.store = 'costco'
     WHERE a.status IN ('ADJUSTED', 'DISMISSED') AND a.supersededById IS NULL
     ORDER BY a.resolvedAt DESC
     """,

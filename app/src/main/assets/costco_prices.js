@@ -4,7 +4,7 @@
  * solves anything: on a challenge, queue or sign-in wall it reports that and stops.
  *
  * Posts PriceTrackBridge.postMessage(JSON) once:
- *   {type:'prices', items:[...], url, title, challenge, apiTexts:[...], pageText, jsonLd:[...]}
+ *   {type:'prices', items:[...], url, title, challenge, apiTexts:[...], pageText, jsonLd:[...], breadcrumb:[...], heading}
  * apiTexts are the site's own search/product API responses captured in the page by
  * costco_capture.js (only those mentioning one of the item numbers). Nothing else leaves the page.
  * Placeholder replaced by the app: __ITEMS__ (a JSON array of item numbers).
@@ -54,6 +54,35 @@
     } catch (e) { /* ignore */ }
     return out;
   }
+  /* The category path: JSON-LD BreadcrumbList first, else the rendered breadcrumb (names only). */
+  function breadcrumb() {
+    var names = [];
+    try {
+      var nodes = document.querySelectorAll('script[type="application/ld+json"]');
+      for (var i = 0; i < nodes.length && i < 10 && !names.length; i++) {
+        var t = nodes[i].textContent || '';
+        if (t.length > 200000 || t.indexOf('BreadcrumbList') < 0) { continue; }
+        var j;
+        try { j = JSON.parse(t); } catch (e) { continue; }
+        var list = [].concat(j && j['@graph'] ? j['@graph'] : j).filter(function (o) { return o && o['@type'] === 'BreadcrumbList'; })[0];
+        if (!list || !Array.isArray(list.itemListElement)) { continue; }
+        names = list.itemListElement.slice().sort(function (a, b) { return (a.position || 0) - (b.position || 0); })
+          .map(function (e) { return String((e && (e.name || (e.item && e.item.name))) || '').trim(); });
+      }
+      if (!names.length) {
+        var els = document.querySelectorAll('nav[aria-label*="readcrumb"] li, ol.breadcrumb li, [class*="breadcrumb"] li, [data-testid*="readcrumb"] li');
+        for (var k = 0; k < els.length && k < 12; k++) { names.push(String(els[k].innerText || els[k].textContent || '').trim()); }
+      }
+    } catch (e) { /* ignore */ }
+    return names.filter(function (n) { return n && n.length < 60; }).slice(0, 8);
+  }
+  function heading(text) {
+    if (!labeled(text)) { return ''; }
+    try {
+      var h = document.querySelector && document.querySelector('h1');
+      return h ? String(h.innerText || h.textContent || '').trim().slice(0, 200) : '';
+    } catch (e) { return ''; }
+  }
   function isChallenge(text) {
     return /\/LogonForm/i.test(location.pathname) || CHALLENGE.test(document.title || '') || CHALLENGE.test(text.slice(0, 4000));
   }
@@ -83,7 +112,9 @@
       challenge: challenge,
       apiTexts: api,
       pageText: text,
-      jsonLd: ld
+      jsonLd: ld,
+      breadcrumb: challenge ? [] : breadcrumb(),
+      heading: challenge ? '' : heading(text)
     });
     return true;
   }

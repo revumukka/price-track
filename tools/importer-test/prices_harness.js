@@ -17,10 +17,16 @@ window.PriceTrackBridge = { postMessage: function (s) { messages.push(JSON.parse
 window.location = { href: 'https://www.costco.com/s?keyword=1896208', pathname: '/s', host: 'www.costco.com' };
 var PAGE_TEXT = '';
 var LD = [];
+var CRUMBS = [];
+var H1 = '';
 window.document = {
   title: 'Costco',
   body: { get innerText() { return PAGE_TEXT; } },
-  querySelectorAll: function () { return LD.map(function (t) { return { textContent: t }; }); }
+  querySelectorAll: function (sel) {
+    if (/readcrumb/.test(sel)) { return CRUMBS.map(function (t) { return { innerText: t }; }); }
+    return LD.map(function (t) { return { textContent: t }; });
+  },
+  querySelector: function (sel) { return sel === 'h1' && H1 ? { innerText: H1 } : null; }
 };
 
 function response(status, text) {
@@ -68,6 +74,14 @@ function sitePage() {
     });
     PAGE_TEXT = 'Sample Cotton Swabs\nItem 1896208\n$14.99';
   }
+  if (SCENARIO === 'prices-product') {
+    /* A product page: JSON-LD Product and BreadcrumbList, a rendered breadcrumb and heading. */
+    PAGE_TEXT = 'Sample Cotton Swabs, 3 x 625 ct\nItem 1896208\n$14.99';
+    H1 = 'Sample Cotton Swabs, 3 x 625 ct';
+    CRUMBS = ['Home', 'Health & Personal Care', 'Cotton Swabs'];
+    LD = ['{"@type":"Product","sku":"1896208","name":"Sample Cotton Swabs, 3 x 625 ct","offers":{"price":"14.99"}}',
+      '{"@type":"BreadcrumbList","itemListElement":[{"position":1,"name":"Home"},{"position":2,"name":"Health & Personal Care"},{"position":3,"name":"Cotton Swabs"}]}'];
+  }
   if (SCENARIO === 'prices-notfound') { PAGE_TEXT = 'We were not able to find a match for 1896208. Results for other items: Item 2222222 $5.99'; }
 }
 
@@ -77,6 +91,14 @@ function results() {
   var m = messages.filter(function (x) { return x.type === 'prices'; });
   check(m.length === 1, 'expected exactly one prices message, got ' + m.length);
   var p = m[0] || {};
+  if (SCENARIO === 'prices-product') {
+    check(p.heading === 'Sample Cotton Swabs, 3 x 625 ct', 'heading not read: ' + p.heading);
+    check(JSON.stringify(p.breadcrumb) === JSON.stringify(['Home', 'Health & Personal Care', 'Cotton Swabs']), 'breadcrumb not read: ' + JSON.stringify(p.breadcrumb));
+    check(p.challenge === false, 'not a challenge');
+  }
+  if (SCENARIO === 'prices-challenge') {
+    check((p.breadcrumb || []).length === 0 && !p.heading, 'a challenge page must not report a name or breadcrumb');
+  }
   if (SCENARIO === 'prices-api') {
     check((p.apiTexts || []).length === 1, 'site search response captured');
     check(/1896208/.test((p.apiTexts || [])[0] || ''), 'captured response has the item');

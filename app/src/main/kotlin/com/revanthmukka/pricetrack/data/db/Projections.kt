@@ -56,6 +56,10 @@ data class AdjustmentRow(
   val receiptBarcode: String = "",
   /** warehouse, online, refund or a store channel. */
   val receiptChannel: String = "",
+  /** Readable name from item_info ("Kirkland Signature Ultra Filtered Milk"), blank when unknown. */
+  val readableName: String = "",
+  /** The deal's notes (carries the "check amount" mark). */
+  val dealNotes: String = "",
 )
 
 data class ReceiptSummary(
@@ -179,3 +183,9 @@ data class ItemSummaryRow(
   val trips: Int,
   val gas: Boolean,
 )
+
+data class ItemTitleRow(
+  val itemNumber: String,
+  val itemName: String,
+)
+

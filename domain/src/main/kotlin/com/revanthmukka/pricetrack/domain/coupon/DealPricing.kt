@@ -125,12 +125,13 @@ object CouponPrices {
     text: String,
     discountCents: Long?,
   ): CardPrices {
-    val finalCents = finalPrice(text) ?: return CardPrices(null, null)
-    val discount = discountCents?.takeIf { it > 0 } ?: printedSavings(text)
+    val big = AmountReader.bigTicket(text)
+    val finalCents = finalPrice(text, big) ?: return CardPrices(null, null)
+    val discount = discountCents?.takeIf { it > 0 } ?: printedSavings(text, big)
     val printedRegular =
       REGULAR
         .findAll(text)
-        .mapNotNull { cents(it, requireDollarOrCents = true) }
+        .mapNotNull { cents(it, requireDollarOrCents = true, big = big) }
         .firstOrNull { reg ->
           if (discount != null) kotlin.math.abs(reg - discount - finalCents) <= 1 else reg > finalCents
         }
@@ -138,44 +139,61 @@ object CouponPrices {
     return CardPrices(regular, finalCents)
   }
 
-  private fun finalPrice(text: String): Long? = labeledFinal(text) ?: afterOff(text)
+  private fun finalPrice(
+    text: String,
+    big: Boolean,
+  ): Long? = labeledFinal(text, big) ?: afterOff(text, big)
 
-  private fun afterOff(text: String): Long? =
-    AFTER_OFF.findAll(text).firstNotNullOfOrNull { m -> cents(m, requireDollarOrCents = true) }
+  private fun afterOff(
+    text: String,
+    big: Boolean,
+  ): Long? = AFTER_OFF.findAll(text).firstNotNullOfOrNull { m -> cents(m, requireDollarOrCents = true, big = big) }
 
   /** True when the text has a YOUR COST label at all (used to decide whether to look past a card's edges). */
   fun hasFinalLabel(text: String): Boolean = LABEL.containsMatchIn(text) || AFTER_OFF.containsMatchIn(text)
 
-  private fun labeledFinal(text: String): Long? {
+  private fun labeledFinal(
+    text: String,
+    big: Boolean,
+  ): Long? {
     for (label in LABEL.findAll(text)) {
       val after = text.substring(label.range.last + 1)
       val a = AFTER_LABEL.find(after)
       if (a != null && a.groupValues[1].isNotEmpty() && !OFF_AFTER.containsMatchIn(after.substring(a.range.last + 1))) {
-        cents(a, requireDollarOrCents = true)?.let { return it }
+        cents(a, requireDollarOrCents = true, big = big)?.let { return it }
       }
       val before = text.substring(0, label.range.first)
       val b = BEFORE_LABEL.find(before)
       if (b != null && !SAVE_BEFORE.containsMatchIn(before.substring(0, b.range.first))) {
-        cents(b, requireDollarOrCents = true)?.let { return it }
+        cents(b, requireDollarOrCents = true, big = big)?.let { return it }
       }
     }
     return null
   }
 
-  private fun printedSavings(text: String): Long? =
+  private fun printedSavings(
+    text: String,
+    big: Boolean,
+  ): Long? =
     SAVINGS
       .findAll(text)
-      .mapNotNull { m -> cents(m, requireDollarOrCents = true) }
+      .mapNotNull { m -> cents(m, requireDollarOrCents = true, big = big) }
       .firstOrNull()
 
   private fun cents(
     m: MatchResult,
     requireDollarOrCents: Boolean,
+    big: Boolean = false,
   ): Long? {
     val hasDollar = m.groupValues[1].isNotEmpty()
     val frac = m.groupValues[3]
     if (requireDollarOrCents && !hasDollar && frac.isEmpty()) return null
-    val dollars = m.groupValues[2].replace(",", "").toLongOrNull() ?: return null
+    val raw = m.groupValues[2]
+    // "$1399" with no decimal point is "$13⁹⁹" (superscript cents), unless the card is big-ticket.
+    if (frac.isEmpty() && !raw.contains(',')) {
+      return AmountReader.resolvePrice(raw, if (big) "tv" else "")?.takeIf { valid(it) }
+    }
+    val dollars = raw.replace(",", "").toLongOrNull() ?: return null
     val value = dollars * 100 + (frac.toLongOrNull() ?: 0L)
     return value.takeIf { valid(it) }
   }

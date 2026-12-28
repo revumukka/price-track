@@ -124,6 +124,8 @@ class CostcoPriceLookups
 internal data class PriceReading(
   val lookup: CostcoLookup,
   val url: String,
+  /** The product's own name and category breadcrumb on Costco.com, when the page showed them. */
+  val info: com.revanthmukka.pricetrack.domain.price.ProductInfo? = null,
 )
 
 /** Parses a costco_prices.js message for [itemNumber]; null for any other message. */
@@ -146,8 +148,14 @@ internal fun readPricesMessage(
       pageText = str("pageText"),
       jsonLd = list("jsonLd"),
       challenge = (o["challenge"] as? JsonPrimitive)?.booleanOrNull == true,
+      breadcrumb = list("breadcrumb"),
+      heading = str("heading"),
     )
-  return PriceReading(CostcoComPrices.parse(scan, listOf(itemNumber)), scan.url)
+  return PriceReading(
+    CostcoComPrices.parse(scan, listOf(itemNumber)),
+    scan.url,
+    com.revanthmukka.pricetrack.domain.price.CostcoProductInfo.parse(scan, itemNumber),
+  )
 }
 
 /**
@@ -182,6 +190,7 @@ class AutoCostcoPricesViewModel
     private val documents: DocumentReader,
     private val lookups: CostcoPriceLookups,
     private val clock: Clock,
+    private val itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository,
   ) : ViewModel() {
     private val _activeBatch = MutableStateFlow(0)
     private var batchCount = 0
@@ -198,6 +207,7 @@ class AutoCostcoPricesViewModel
     private var keepSession = false
     private var suppressed = false
     private var lookedUpThisSession = 0
+    private var namesThisSession = 0
     private var batch: Job? = null
     private var memberId: Long? = null
     private var current: PriceCandidate? = null
@@ -228,7 +238,10 @@ class AutoCostcoPricesViewModel
       if (value == foreground) return
       foreground = value
       if (value) {
-        if (!keepSession) lookedUpThisSession = 0
+        if (!keepSession) {
+          lookedUpThisSession = 0
+          namesThisSession = 0
+        }
         keepSession = false
         onTrigger(PriceTrigger.APP_FOREGROUND)
       } else {
@@ -261,9 +274,14 @@ class AutoCostcoPricesViewModel
                 lookedUpThisSession = lookedUpThisSession,
                 busy = lookups.isBusyFor(this@AutoCostcoPricesViewModel),
               )
-            if (!plan.runs || !lookups.claim(this@AutoCostcoPricesViewModel)) return@launch
+            // Product names and categories for the user's own items, most-bought first (same rules: foreground, paused after a challenge).
+            val paused = settings.costcoPricesPausedUntil.first()?.isAfter(Instant.now(clock)) == true
+            val names =
+              if (paused || lookups.isBusyFor(this@AutoCostcoPricesViewModel)) emptyList() else itemInfo.nameLookupCandidates(NAMES_PER_SESSION - namesThisSession)
+            if ((!plan.runs && names.isEmpty()) || !lookups.claim(this@AutoCostcoPricesViewModel)) return@launch
             if (trigger == PriceTrigger.MANUAL_REFRESH) lookedUpThisSession = 0
-            run(plan.items)
+            val stoppedByChallenge = plan.runs && !run(plan.items)
+            if (!stoppedByChallenge && names.isNotEmpty() && runNames(names)) itemInfo.recategorizeInBackground()
           } finally {
             // A batch stopped by stop() was already cleaned up (and a newer one may be running).
             if (batch === self) {
@@ -274,7 +292,32 @@ class AutoCostcoPricesViewModel
         }
     }
 
-    private suspend fun run(items: List<PriceCandidate>) {
+    /** Looks up Costco.com names and categories; true when anything was saved. Stops quietly on a challenge. */
+    private suspend fun runNames(itemNumbers: List<String>): Boolean {
+      if (memberId == null) memberId = costcoLookupMember(accounts, sessions)
+      if (_activeBatch.value == 0) _activeBatch.value = ++batchCount
+      var saved = false
+      for ((index, number) in itemNumbers.withIndex()) {
+        val wait = AutoPricePolicy.delayBefore(if (index == 0 && lookedUpThisSession == 0) 0 else 1).toMillis()
+        if (wait > 0) delay(wait)
+        if (!foreground || suppressed) break
+        val reading = lookup(PriceCandidate(dealId = NO_DEAL, itemNumber = number, checkedAt = null, hasPrice = false))
+        namesThisSession++
+        if (reading?.lookup == CostcoLookup.Challenge) {
+          settings.setCostcoPricesPausedUntil(AutoPricePolicy.pausedUntilAfterChallenge(Instant.now(clock)))
+          break
+        }
+        // No answer from the page: tried again another time. An answer without a product is remembered.
+        if (reading != null) {
+          itemInfo.saveLookup(number, reading.info)
+          saved = saved || reading.info != null
+        }
+      }
+      return saved
+    }
+
+    /** Returns false when a challenge stopped it. */
+    private suspend fun run(items: List<PriceCandidate>): Boolean {
       memberId = costcoLookupMember(accounts, sessions)
       lookups.setPending(this, items.map { it.dealId }.toSet())
       _activeBatch.value = ++batchCount
@@ -287,15 +330,18 @@ class AutoCostcoPricesViewModel
         when (val r = reading?.lookup) {
           CostcoLookup.Challenge -> {
             settings.setCostcoPricesPausedUntil(AutoPricePolicy.pausedUntilAfterChallenge(Instant.now(clock)))
-            return
+            return false
           }
           is CostcoLookup.Found ->
             deals.saveOnlinePrice(item.dealId, r.onlineCents, r.finalCents(item.discountCents), reading.url, found = true, warehouse = r.warehouse)
           CostcoLookup.NotFound -> deals.saveOnlinePrice(item.dealId, null, null, reading.url, found = false)
           null -> Unit // the page never reported: not cached, tried again next time
         }
+        // The same page often names the product and its category: keep that for Insights.
+        reading?.info?.let { itemInfo.saveLookup(item.itemNumber, it) }
         lookups.done(item.dealId)
       }
+      return true
     }
 
     private suspend fun lookup(item: PriceCandidate): PriceReading? {
@@ -376,6 +422,8 @@ class AutoCostcoPricesViewModel
       const val PAGE_SETTLE_MS = 1_200L
       const val NOT_FOUND_GRACE_MS = 1_500L
       const val ITEM_TIMEOUT_MS = 25_000L
+      const val NAMES_PER_SESSION = 20
+      const val NO_DEAL = -1L
     }
   }
 

@@ -252,6 +252,7 @@ class HiddenReceiptSyncViewModel
     private val settings: SettingsRepository,
     private val documents: DocumentReader,
     private val lookups: CostcoPriceLookups,
+    private val itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository,
   ) : ViewModel() {
     private val _active = MutableStateFlow(0)
     private var runs = 0
@@ -315,7 +316,7 @@ class HiddenReceiptSyncViewModel
     private suspend fun syncMember(id: Long): MemberOutcome {
       memberId = id
       collected.clear()
-      batcher = ImportBatcher(receipts, id)
+      batcher = ImportBatcher(receipts, id) { itemInfo.recategorizeInBackground() }
       injected = false
       val result = CompletableDeferred<PageResult>()
       page = result

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 class ImportBatcher(
   private val receipts: ReceiptRepository,
   private val accountId: Long,
+  private val onFinished: () -> Unit = {},
 ) {
   private val mutex = Mutex()
   private val pending = mutableListOf<JsonElement>()
@@ -48,6 +49,7 @@ class ImportBatcher(
     flush()
     val combined = mutex.withLock { ImportSummary.combine(summaries.toList()) }
     receipts.rememberUnread(accountId, combined.unreadRefundList)
+    onFinished()
     return combined
   }
 
