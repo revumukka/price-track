@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Readable names, category drill-down and recategorizing (2.5.2). Own file so it merges cleanly. -->
+<!-- Readable names, categories and the category drill-down. -->
 <resources>
     <string name="categories_improving">Improving categories… %1$d/%2$d</string>
     <string name="categories_show_items">Show items</string>

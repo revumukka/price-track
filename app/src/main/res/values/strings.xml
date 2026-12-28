@@ -233,19 +233,19 @@
     <string name="widget_description">How much you can claim and the soonest expiry</string>
 
     <!-- Accounts (v1.1) -->
-    <string name="empty_receipts_account_title">No receipts for this member</string>
-    <string name="empty_receipts_account_body">Sync this member from Costco, or show everyone.</string>
-    <string name="empty_history_account_title">Nothing here for this member</string>
-    <string name="empty_history_account_body">Pick another member, or show everyone.</string>
+    <string name="empty_receipts_account_title">No receipts for this card</string>
+    <string name="empty_receipts_account_body">Sync this store, or show everyone.</string>
+    <string name="empty_history_account_title">Nothing here for this card</string>
+    <string name="empty_history_account_body">Pick another card, or show everyone.</string>
     <string name="filter_all_accounts">Everyone</string>
     <string name="account_color">Color</string>
     <string name="account_color_n">Use color %1$d</string>
-    <string name="sync_account_n_of">Member %1$d of %2$d: %3$s</string>
-    <string name="sync_account">Member: %1$s</string>
-    <string name="sync_shared_session_note">Switching members needs a new Costco sign-in on this phone.</string>
-    <string name="sync_shared_session_reset">Switched members, so the previous Costco sign-in was cleared. Sign in as this member.</string>
+    <string name="sync_account_n_of">Account %1$d of %2$d: %3$s</string>
+    <string name="sync_account">Account: %1$s</string>
+    <string name="sync_shared_session_note">Switching accounts needs a new Costco sign-in on this phone.</string>
+    <string name="sync_shared_session_reset">Switched accounts, so the previous Costco sign-in was cleared. Sign in as this member.</string>
     <string name="sync_next_account">Next: %1$s…</string>
-    <string name="action_skip_account">Skip this member</string>
+    <string name="action_skip_account">Skip this account</string>
     <string name="sync_pick_title">Sync from Costco</string>
     <string name="sync_all_accounts">Sync everyone</string>
     <string name="last_synced_on">Last synced %1$s</string>
@@ -253,7 +253,7 @@
     <string name="notif_receipts_title_account">Sync %1$s\'s Costco receipts</string>
     <string name="bought_with">Bought with</string>
     <string name="also_seen_in">Also seen under %1$s</string>
-    <string name="accounts_help">Add a member if someone has their own card.</string>
+    <string name="accounts_help">Add a card if someone has their own.</string>
     <string name="action_edit">Edit</string>
     <string name="action_move_up">Move up</string>
     <string name="action_move_down">Move down</string>
@@ -265,14 +265,14 @@
     <string name="import_pick_account">Whose receipts are these?</string>
     <string name="action_import">Import</string>
     <string name="field_account_value">Bought with %1$s</string>
-    <string name="field_account">Member</string>
+    <string name="field_account">Card</string>
     <plurals name="remove_account_body">
         <item quantity="one">%1$s has %2$d receipt on this phone. What should happen to it?</item>
         <item quantity="other">%1$s has %2$d receipts on this phone. What should happen to them?</item>
     </plurals>
     <plurals name="sync_all_help">
-        <item quantity="one">Syncs %1$d member</item>
-        <item quantity="other">Goes through all %1$d members, one after another</item>
+        <item quantity="one">Syncs %1$d account</item>
+        <item quantity="other">Goes through all %1$d accounts, one after another</item>
     </plurals>
     <string name="settings_data">Your data</string>
     <string name="export_help">Back up, or move data from another phone.</string>
@@ -398,10 +398,8 @@
     <string name="final_about">Final about %1$s</string>
     <string name="reg_price">Reg %1$s</string>
     <string name="you_paid_off">You paid %1$s, %2$s off</string>
-
-    <!-- 2.2.0: members wizard, cards, returns, barcodes -->
     <string name="wiz_add_title">Add a member</string>
-    <string name="wiz_edit_title">Edit member</string>
+    <string name="wiz_edit_title">Edit card</string>
     <string name="wiz_who_title">Who shops with this card?</string>
     <string name="wiz_name">Name</string>
     <string name="wiz_chip_me">Me</string>
@@ -421,7 +419,7 @@
     <string name="wiz_skip">Skip for now</string>
     <string name="wiz_done_title">%1$s is set up</string>
     <string name="wiz_done_title_me">You\'re set up</string>
-    <string name="wiz_done_body">You can change this any time in Settings, Members.</string>
+    <string name="wiz_done_body">You can change this any time on the Stores tab.</string>
     <string name="wiz_add_another">Add another member</string>
     <string name="wiz_more_options">More options</string>
     <string name="wiz_fewer_options">Fewer options</string>
@@ -437,7 +435,7 @@
     <string name="card_suggest_body">Costco receipts show card number %1$s. Save it for Show card?</string>
     <string name="action_no_thanks">No thanks</string>
     <string name="card_none_title">No card numbers yet</string>
-    <string name="card_none_body">Add a membership number to a member, then show its barcode at the register.</string>
+    <string name="card_none_body">Add a card number, then show its barcode at the register.</string>
     <string name="card_add_number">Add a card number</string>
     <string name="card_note">Won\'t scan? Use the store\'s app or your card.</string>
     <string name="card_shortcut_short">My card</string>
@@ -492,8 +490,6 @@
     <string name="update_wifi_only_help">Wait for Wi-Fi to check and download.</string>
     <string name="update_up_to_date">Price Track is up to date.</string>
     <string name="update_blocked">GitHub asked to wait. Try again after %1$s.</string>
-
-    <!-- 2.3.1 -->
     <string name="add_price">Add price</string>
     <string name="shelf_price_off">Shelf %1$s, %2$s off</string>
     <string name="shelf_dialog_title">Add the shelf price</string>
@@ -511,8 +507,6 @@
     <string name="claimed_badge">Claimed %1$s</string>
     <string name="editor_is_price_adjustment">This is a price adjustment refund</string>
     <string name="update_verification_blocked">Android\'s app check stopped the update. Try again.</string>
-
-    <!-- 2.3.2: costco.com prices -->
     <string name="prices_title">Costco.com prices</string>
     <string name="prices_checking">Checking %1$d/%2$d · #%3$s</string>
     <string name="prices_needs_user">Costco needs you to continue</string>
@@ -527,15 +521,11 @@
         <item quantity="other">%d not on costco.com</item>
     </plurals>
     <string name="add_price_hint">Type the shelf price if Costco.com doesn\'t have it.</string>
-
-    <!-- 2.3.5: automatic costco.com prices -->
     <string name="getting_price">Getting price…</string>
     <string name="costco_com_price_off">Costco.com %1$s, %2$s off</string>
     <string name="warehouse_price_off">Warehouse %1$s, %2$s off</string>
     <string name="prices_paused">Costco.com prices paused. Tap to continue</string>
     <string name="refresh_costco_prices">Refresh Costco.com prices</string>
-
-    <!-- 2.3.3 -->
     <string name="receipts_never_synced">Receipts never synced</string>
     <string name="receipts_sync_failed">Last receipt sync failed</string>
     <string name="receipts_synced_just_now">Receipts synced just now</string>
@@ -556,7 +546,6 @@
         <item quantity="one">%d possibly claimed</item>
         <item quantity="other">%d possibly claimed</item>
     </plurals>
-    <!-- 2.4.0: one visit per warehouse -->
     <plurals name="group_items">
         <item quantity="one">%1$d item, %2$s</item>
         <item quantity="other">%1$d items, %2$s</item>
@@ -585,7 +574,6 @@
     </plurals>
     <string name="coverage_title">What Price Track can\'t see</string>
     <string name="coverage_body">Manager markdowns (.97), apparel sizes and colors, and some bulky or delivered items.</string>
-    <!-- 2.4.1: pull to refresh -->
     <string name="action_refresh">Refresh</string>
     <string name="refreshing">Refreshing</string>
     <string name="refresh_sign_in">Sign in to Costco to sync %s</string>
@@ -601,7 +589,6 @@
         <item quantity="one">Moved %d to History.</item>
         <item quantity="other">Moved %d to History.</item>
     </plurals>
-    <!-- 2.4.2: instant updates -->
     <string name="update_auto_install">Install updates automatically</string>
     <string name="update_auto_install_help">In the background, when you\'re not using the app.</string>
     <string name="update_status_up_to_date">You\'re up to date (%1$s), checked %2$s</string>
@@ -640,7 +627,6 @@
     <string name="update_installed_body">Tap to open.</string>
     <string name="action_whats_new">What\'s new</string>
     <string name="whats_new_title">What\'s new in %1$s</string>
-    <!-- 2.5.0: full Costco history -->
     <string name="action_reimport_history">Re-import full history</string>
     <string name="action_stop_continue_later">Stop, continue later</string>
     <plurals name="sync_stalled">

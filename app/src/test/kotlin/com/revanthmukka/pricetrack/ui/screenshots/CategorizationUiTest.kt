@@ -50,7 +50,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 import java.time.LocalDate
 
-/** 2.6.4 Needs review, category sources, the Review queue, AI consent and the categorization report (made-up data). */
+/** Needs review, category sources, the Review queue, AI consent and the categorization report (made-up data). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class)

@@ -360,7 +360,7 @@ class ReturnsRepositoryTest {
   fun `a receipt saved without lines is updated and its refund classified once`() =
     runTest {
       receipts.importJson(purchase, ReceiptSources.COSTCO_SYNC)
-      // What 2.3.3 saved: the refund receipt with its line as a $0 purchase.
+      // What an older version saved: the refund receipt with its line as a $0 purchase.
       val parsed = ReceiptJsonParser.parse(readRefund, LocalDate.of(2026, 12, 18)).receipts.single()
       val id =
         db.receiptDao().insertReceipt(

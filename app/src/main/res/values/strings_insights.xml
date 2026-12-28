@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- History > Insights (2.5.0). Kept in its own file so it merges cleanly with strings.xml. -->
+<!-- History > Insights. -->
 <resources>
     <string name="insights_tab_insights">Insights</string>
     <string name="insights_period_month">This month</string>
@@ -49,7 +49,7 @@
     <string name="insights_empty_title">Nothing to chart yet</string>
     <string name="insights_empty_body">Sync or add receipts and your spending shows up here.</string>
     <string name="insights_empty_filtered_title">No purchases here</string>
-    <string name="insights_empty_filtered_body">Try another period, member or store.</string>
+    <string name="insights_empty_filtered_body">Try another period, card or store.</string>
     <string name="insights_category">Category</string>
     <string name="insights_change_category">Change category</string>
     <string name="insights_whole_department">Use for all of %1$s</string>

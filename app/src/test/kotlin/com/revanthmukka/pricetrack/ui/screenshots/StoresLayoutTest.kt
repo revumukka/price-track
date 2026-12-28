@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 import java.time.LocalDate
 
-/** 2.6.0: the Stores tab and the "Add a store" flow at phone, Fold cover, inner screen and 320x400 pop-up sizes (fake data). */
+/** The Stores tab and the "Add a store" flow at phone, Fold cover, inner screen and 320x400 pop-up sizes (fake data). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class)

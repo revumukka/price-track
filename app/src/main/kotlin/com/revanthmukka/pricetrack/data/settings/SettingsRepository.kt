@@ -223,16 +223,6 @@ class SettingsRepository
       }
     }
 
-    suspend fun recordReceiptSync(
-      message: String,
-      at: Instant,
-    ) {
-      context.dataStore.edit {
-        it[Keys.lastReceiptSyncAt] = at.toEpochMilli()
-        it[Keys.lastReceiptSyncMessage] = message.take(500)
-      }
-    }
-
     suspend fun markExpiringNotice(key: String) {
       context.dataStore.edit { it[Keys.lastExpiringNotice] = key }
     }

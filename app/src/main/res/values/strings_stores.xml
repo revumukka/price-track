@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Stores tab and the "Add a store" flow (2.6.0). Own file so it merges cleanly. -->
+<!-- Stores tab and the "Add a store" flow. -->
 <resources>
   <string name="nav_stores">Stores</string>
   <string name="stores_title">Stores</string>

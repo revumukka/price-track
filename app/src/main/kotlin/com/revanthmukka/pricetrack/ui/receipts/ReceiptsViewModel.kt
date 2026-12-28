@@ -173,7 +173,7 @@ class ReceiptsViewModel
         try {
           val head = text.take(4096)
           when {
-            // A Price Track (or Costco Price Watch 1.2.0) export file.
+            // A Price Track export file.
             head.contains("\"price-track-export\"") -> messages.send(importer.importJson(text).message)
             // Amazon "Request Your Data" order history (Retail.OrderHistory CSV).
             head.contains("Order ID") && head.contains("ASIN") -> {

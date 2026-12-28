@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Savings screen (2.4.0). Kept in its own file so it merges cleanly with strings.xml. -->
+<!-- Savings screen. -->
 <resources>
     <string name="nav_savings">Savings</string>
     <string name="savings_open">See savings</string>
@@ -20,8 +20,8 @@
         <item quantity="other">%d claims</item>
     </plurals>
     <string name="savings_by_store">By store</string>
-    <string name="savings_by_member">By member</string>
-    <string name="savings_member_unknown">Other member</string>
+    <string name="savings_by_member">By card</string>
+    <string name="savings_member_unknown">Other card</string>
     <string name="savings_best_claims">Best claims</string>
     <string name="savings_empty_title">No savings yet</string>
     <string name="savings_empty_body">Claim a price adjustment and your refunds add up here.</string>

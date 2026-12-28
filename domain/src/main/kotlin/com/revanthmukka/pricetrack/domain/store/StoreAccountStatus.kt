@@ -35,7 +35,7 @@ enum class StoreChip { CONNECTED, SYNCING, NEEDS_SIGN_IN, NEEDS_YOU, CARD_ONLY, 
 object StoreChips {
   /**
    * The chip for one store account: Syncing while a sync runs; Card only for stores without a
-   * sign-in import; else the saved status, or (rows saved before 2.6.0) one derived from the last sync.
+   * sign-in import; else the saved status, or (older rows without a status) one derived from the last sync.
    */
   fun chip(
     store: String,

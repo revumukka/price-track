@@ -38,7 +38,7 @@ data class ImportResult(
         (if (accounts > 0) ", $accounts new member${if (accounts == 1) "" else "s"}" else "") + "."
 }
 
-/** Imports a Price Track export (also written by Costco Price Watch 1.2.0) without duplicating anything. */
+/** Imports a Price Track export file (any format minor) without duplicating anything. */
 @Singleton
 class ImportRepository
   @Inject

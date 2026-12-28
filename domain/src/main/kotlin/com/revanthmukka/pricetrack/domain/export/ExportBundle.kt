@@ -4,8 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * Portable backup of purchases, accounts and claim history, shared by Costco Price Watch (export
- * only, from 1.2.0) and Price Track (export and import). Store-neutral: every record names its store
+ * Portable backup of purchases, accounts and claim history. Store-neutral: every record names its store
  * and product id type, so other stores fit the same shape. Contains only what the user saved on
  * their own phone; nothing here is sent anywhere by the apps.
  */
@@ -22,7 +21,7 @@ data class ExportBundle(
   val formatMinor: Int = 0,
   /** ISO-8601 instant. */
   val exportedAt: String,
-  /** App name and version that wrote the file, e.g. "Costco Price Watch 1.2.0". */
+  /** App name and version that wrote the file, e.g. "Price Track 2.6.6". */
   val app: String,
   val accounts: List<ExportAccount> = emptyList(),
   val purchases: List<ExportPurchase> = emptyList(),

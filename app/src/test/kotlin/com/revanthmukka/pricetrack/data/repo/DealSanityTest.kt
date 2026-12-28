@@ -108,7 +108,7 @@ class DealSanityTest {
   @Test
   fun `startup repair merges old duplicate rows and fixes stored amounts`() =
     runTest {
-      // As saved by 2.5.2: the old key included the amount, so the corrected re-read added a second row.
+      // As saved by an older version: the old key included the amount, so the corrected re-read added a second row.
       db.dealDao().insert(stored(1, 45_000, "old-key-a", Instant.parse("2026-12-20T00:00:00Z")))
       db.dealDao().insert(stored(2, 450, "old-key-b", Instant.parse("2026-12-27T00:00:00Z")))
       db.dealDao().insert(stored(3, 33_000, "old-key-c", Instant.parse("2026-12-20T00:00:00Z")).copy(itemNumber = "1781395"))

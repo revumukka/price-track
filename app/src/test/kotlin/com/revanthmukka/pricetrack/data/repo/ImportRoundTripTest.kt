@@ -93,13 +93,13 @@ class ImportRoundTripTest {
     }
 
   @Test
-  fun `costco price watch export with claim history imports`() =
+  fun `an older export with claim history imports`() =
     runTest {
       val (_, importB, _) = stack(dbB)
       val bundle =
         ExportBundle(
           exportedAt = "2026-12-23T20:00:00Z",
-          app = "Costco Price Watch 1.2.0",
+          app = "Price Track 2.0.0",
           purchases =
             listOf(
               ExportPurchase(

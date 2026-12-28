@@ -39,7 +39,7 @@ import java.time.Instant
 import java.time.LocalDate
 
 /**
- * 2.2.0: the member wizard at phone, Fold cover and 320x400 pop-up sizes, the "Show card" barcode,
+ * The member wizard at phone, Fold cover and 320x400 pop-up sizes, the "Show card" barcode,
  * the receipt barcode and deals with final prices (all numbers are obviously fake).
  */
 @RunWith(RobolectricTestRunner::class)

@@ -40,7 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 import java.time.LocalDate
 
-/** 2.4.0 Savings screen at Fold cover, pop-up, inner screen and 200% font sizes (all numbers are fake). */
+/** Savings screen at Fold cover, pop-up, inner screen and 200% font sizes (all numbers are fake). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -114,7 +114,7 @@ class SavingsLayoutTest {
   fun small_popup_window_scrolls_to_every_section() {
     compose.setContent { Content() }
     compose.onNodeWithText("Recovered, all time").assertIsDisplayed()
-    listOf("Last 12 months", "Best claims", "SAMPLE TV 55 IN", "By store", "Best Buy", "By member", "Partner").forEach {
+    listOf("Last 12 months", "Best claims", "SAMPLE TV 55 IN", "By store", "Best Buy", "By card", "Partner").forEach {
       compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
     }
   }
@@ -151,7 +151,7 @@ class SavingsLayoutTest {
       DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) { Content() }
     }
     val root = compose.onRoot().getUnclippedBoundsInRoot()
-    listOf("Recovered, all time", "Value per trip", "5 trips", "Last 12 months", "Best claims", "By member").forEach {
+    listOf("Recovered, all time", "Value per trip", "5 trips", "Last 12 months", "Best claims", "By card").forEach {
       val node = compose.onNodeWithText(it).performScrollTo()
       node.assertIsDisplayed()
       val bounds = node.getUnclippedBoundsInRoot()

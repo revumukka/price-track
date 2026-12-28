@@ -89,7 +89,7 @@ class SamsLookupStore
       at: Instant,
     ) = prefs.edit { putLong(KEY_ITEM + item, at.toEpochMilli()) }
 
-    /** Which version of the Sam's history logic last marked this account's history (2.6.1 marked it complete too early). */
+    /** Which version of the Sam's history logic last marked this account's history (older versions marked it complete too early). */
     fun historyVersion(accountId: Long): Int = prefs.getInt(KEY_HISTORY + accountId, 0)
 
     fun setHistoryVersion(

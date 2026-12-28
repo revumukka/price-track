@@ -53,16 +53,6 @@ class SyncScheduler
       workManager.enqueueUniquePeriodicWork(UPDATE_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
-    /** One check now (app start when the last one is over 12 hours old). */
-    fun checkForUpdateSoon() {
-      val request =
-        OneTimeWorkRequestBuilder<UpdateCheckWorker>()
-          .setConstraints(updateConstraints(updates.current().wifiOnly))
-          .addTag(UPDATE_TAG)
-          .build()
-      workManager.enqueueUniqueWork(UPDATE_ONE_TIME, ExistingWorkPolicy.KEEP, request)
-    }
-
     private fun updateConstraints(wifiOnly: Boolean) =
       Constraints
         .Builder()

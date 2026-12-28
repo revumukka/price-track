@@ -151,7 +151,7 @@ class DealRepository
     }
 
     /**
-     * Once, after updating to 2.5.3: deals saved under the old dedup key (which included the amount,
+     * Once after updating: deals saved under the old dedup key (which included the amount,
      * so a corrected re-read added a second row) get the new key; duplicates merge into one row (the
      * newest reading's amounts, the oldest id; claimed history moves along). Then every amount is
      * checked and suggestions are recomputed.
@@ -314,7 +314,7 @@ private const val REPAIR_VERSION = 1
  * place (same ids, so suggestions stay linked).
  */
 object CouponPageVersions {
-  /** 2 = 2.3.1: YOUR COST / final prices. 3 = 2.5.2: superscript cents ("SAVE $3³⁰" is $3.30, not $330). */
+  /** 2: YOUR COST / final prices. 3: superscript cents ("SAVE $3³⁰" is $3.30, not $330). */
   const val CURRENT = 3
 }
 

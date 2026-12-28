@@ -112,7 +112,7 @@ class SettingsViewModel
       viewModelScope.launch { stores.setEnabled(store, enabled) }
     }
 
-    /** Imports a Price Track export file (also written by Costco Price Watch 1.2.0). */
+    /** Imports a Price Track export file. */
     fun importFrom(uri: Uri) {
       viewModelScope.launch {
         val result = runCatching { importer.importJson(documents.readText(uri)) }

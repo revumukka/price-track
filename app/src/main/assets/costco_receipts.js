@@ -96,8 +96,6 @@
   // Extra list requests that make sure refund documents are included; dropped once Costco rejects them.
   // No extra refund requests: "all/refund" is an invalid combination, and refund documents already
   // come back in the all/all list.
-  var REFUND_VARIANTS = [];
-  var rejectedVariants = {};
   var credentialsMode = null;
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -242,7 +240,6 @@
     request: null,
     replay: null,
     capture: null,
-    refundVariants: {},
     siteReceiptsSeen: false
   };
   var mainStatuses = [];
@@ -592,7 +589,7 @@
   async function send(url, init, via) {
     var resp = await withTimeout(rawFetch.call(window, url, init), REQUEST_TIMEOUT_MS, (via || 'request'));
     if (diag.http.length < 60) { diag.http.push(resp.status); }
-    if (via !== 'refund-variant') { mainStatuses.push(resp.status); }
+    mainStatuses.push(resp.status);
     var text = await withTimeout(resp.text(), REQUEST_TIMEOUT_MS, (via || 'request') + ' body');
     var json = null;
     try { json = JSON.parse(text); } catch (e) { json = null; }
@@ -780,28 +777,6 @@
     return rwc.receipts;
   }
 
-  /* Extra requests for refund documents; a variant Costco rejects is never asked again. */
-  async function refundExtras(baseVars, run) {
-    var out = [];
-    if (!baseVars || typeof baseVars !== 'object' || !Object.prototype.hasOwnProperty.call(baseVars, 'documentSubType')) { return out; }
-    for (var i = 0; i < REFUND_VARIANTS.length; i++) {
-      var v = REFUND_VARIANTS[i];
-      if (rejectedVariants[v.name]) { continue; }
-      var vars = Object.assign({}, baseVars, v.vars);
-      try {
-        var list = await run(vars);
-        out = out.concat(list || []);
-        var prev = diag.refundVariants[v.name];
-        var count = (prev && prev.receipts) || 0;
-        diag.refundVariants[v.name] = { status: 'accepted', receipts: count + (list || []).length };
-      } catch (e) {
-        rejectedVariants[v.name] = true;
-        diag.refundVariants[v.name] = { status: 'rejected', reason: scrub(String(e && e.message || e)).slice(0, 160) };
-      }
-    }
-    return out;
-  }
-
   function noteOurRequest(variant, vars) {
     var r = diag.request || { operation: 'receiptsWithCounts', variantsTried: [] };
     r.variableNames = Object.keys(vars);
@@ -822,10 +797,7 @@
       try {
         var list = countsList(await gqlAdaptive(listQueryWithCounts, vars, variant.fields));
         state.ok = true;
-        var extras = await refundExtras(vars, async function (v) {
-          return countsList(await gqlAdaptive(listQueryWithCounts, v, variant.fields, 'refund-variant'));
-        });
-        return list.concat(extras);
+        return list;
       } catch (e) {
         var msg = String((e && e.message) || e);
         if (state.ok || e.status === 401 || e.status === 403 || /NOT_SIGNED_IN|NO_SESSION/.test(msg)) { throw e; }
@@ -1352,10 +1324,7 @@
       }
       var list = findReceipts(json);
       if (list === null) { throw errorWith('SHAPE', 'the site query answered without a receipts list'); }
-      var extras = await refundExtras(vars, async function (v) {
-        return findReceipts(await sendCaptured(req, v, 'refund-variant')) || [];
-      });
-      count += await queueOrIngest(list.concat(extras));
+      count += await queueOrIngest(list);
       history.chunks++;
       diag.replay.pages = page + 1;
       empty = list.length ? 0 : empty + 1;

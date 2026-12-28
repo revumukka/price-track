@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
-/** 2.3.1: price adjustments already claimed vs returns, and forgiving coupon prices (synthetic data). */
+/** Price adjustments already claimed vs returns, and forgiving coupon prices (synthetic data). */
 class ClaimsAndPricesTest {
   private val fallback = LocalDate.of(2026, 12, 23)
 

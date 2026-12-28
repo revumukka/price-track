@@ -52,7 +52,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 import java.time.LocalDate
 
-/** 2.5.2 readable names in Insights and the category drill-down (every purchase is made up). */
+/** Readable names in Insights and the category drill-down (every purchase is made up). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class)

@@ -70,7 +70,7 @@ class DealPricesTest {
   @Test
   fun `pages read before 2_3_1 count as unscanned until read again`() =
     runTest {
-      // As after the 2.2 -> 2.3.1 migration: every cached page is parser version 1.
+      // As after an upgrade: every cached page is parser version 1.
       deals.savePage(page("https://example.invalid/p1.jpg", 1), emptyList())
       deals.savePage(page("https://example.invalid/p2.jpg", 1), emptyList())
       assertTrue(deals.scannedPages(post).isEmpty())

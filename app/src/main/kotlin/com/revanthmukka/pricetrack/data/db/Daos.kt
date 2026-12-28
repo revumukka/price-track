@@ -149,9 +149,6 @@ interface ReceiptDao {
   @Query("SELECT COUNT(*) FROM receipts")
   fun observeCount(): Flow<Int>
 
-  @Query("SELECT MAX(createdAt) FROM receipts WHERE source = :source")
-  suspend fun lastCreatedAt(source: String): Instant?
-
   @Query("SELECT id, accountId, alsoSeenIn FROM receipts WHERE dedupKey = :key LIMIT 1")
   suspend fun findOwner(key: String): ReceiptOwnerRow?
 
@@ -173,9 +170,6 @@ interface ReceiptDao {
 
   @Query("SELECT COUNT(*) FROM receipts WHERE accountId = :accountId")
   suspend fun countForAccount(accountId: Long): Int
-
-  @Query("SELECT id, accountId, alsoSeenIn FROM receipts WHERE alsoSeenIn != ''")
-  suspend fun receiptsSeenElsewhere(): List<ReceiptOwnerRow>
 
   @Transaction
   @Query("SELECT * FROM receipts ORDER BY purchaseDate, id")

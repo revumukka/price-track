@@ -13,9 +13,6 @@ import com.revanthmukka.pricetrack.ui.AccountsViewModel
 /** Wizard target meaning "a new member". */
 const val WIZARD_NEW = 0L
 
-/** Who "Add the people who shop" should open: the untouched default member first, otherwise a new one. */
-fun wizardTargetForAdd(accounts: List<AccountEntity>): Long = accounts.singleOrNull()?.takeIf { it.isUntouchedDefault() }?.id ?: WIZARD_NEW
-
 /**
  * Shows the member wizard for [target] (null = hidden, [WIZARD_NEW] = add, otherwise edit that member).
  * "Add another member" restarts it fresh.

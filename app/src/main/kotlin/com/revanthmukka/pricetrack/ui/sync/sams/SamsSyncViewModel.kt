@@ -262,7 +262,7 @@ class SamsSyncViewModel
       _state.update { it.copy(phase = SamsPhase.Importing(""), received = 0, stalledSeconds = 0) }
       lastMessageAt = 0L
       viewModelScope.launch {
-        // 2.6.1 could mark the history complete after only the default view: read it all once more.
+        // An older version could mark the history complete after only the default view: read it all once more.
         if (lookupStore.historyVersion(id) < HISTORY_VERSION) {
           accounts.resetHistory(id)
           lookupStore.setHistoryVersion(id, HISTORY_VERSION)

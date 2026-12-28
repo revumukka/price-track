@@ -57,10 +57,10 @@ class PriceTrackApp :
     // In-app updates: delete leftover downloads (a verified one still on offer is kept). Checks run on
     // every app open or resume (15 min rule), on pull to refresh, and every 6 hours in the background.
     updates.cleanUpOnStart()
-    // Readable names and better categories for items saved before 2.5.2 (once, in the background).
+    // Readable names and categories for items saved before the current pipeline (once, in the background).
     itemInfo.recategorizeIfNeeded()
     appScope.launch { runCatching { itemInfo.refreshCoverage() } }
-    // Once after 2.5.3: merge deals a corrected re-read had duplicated, then fix misread amounts.
+    // Once: merge deals an older dedup key had duplicated, then fix misread amounts.
     appScope.launch { runCatching { deals.repairOnce(getSharedPreferences("deal_repair", MODE_PRIVATE)) } }
     // Keep the home-screen widget in step with what the app shows.
     appScope.launch {

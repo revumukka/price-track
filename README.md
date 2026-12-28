@@ -12,9 +12,6 @@ but you can still return the item and buy it again at the lower price inside the
 Price Track keeps every purchase on a countdown, checks prices politely, and explains how to claim
 at each store.
 
-It grew out of [Costco Price Watch](https://github.com/revumukka/costco-price-watch), which stays
-available as a separate Costco-only app.
-
 | Home on the cover screen | Dark mode | Inner screen (Fold) |
 | --- | --- | --- |
 | ![Home on the cover screen](docs/screenshots/adjustments-cover-light.png) | ![Dark mode](docs/screenshots/adjustments-cover-dark.png) | ![Inner screen](docs/screenshots/adjustments-inner-light.png) |
@@ -27,9 +24,9 @@ available as a separate Costco-only app.
 | --- | --- | --- | --- |
 | ![Shared email](docs/screenshots/pricetrack-share-email.png) | ![Tap to check](docs/screenshots/pricetrack-tap-to-check.png) | ![Price drop](docs/screenshots/pricetrack-home-drop.png) | ![How to claim](docs/screenshots/pricetrack-how-to-claim.png) |
 
-| Add a member | Show card at the register | Deals with final prices | Receipt barcode | Update inside the app |
+| Insights | Show card at the register | Deals with final prices | Receipt barcode | Update inside the app |
 | --- | --- | --- | --- | --- |
-| ![Member wizard](docs/screenshots/pricetrack-wizard-compact-1.png) | ![Show card](docs/screenshots/pricetrack-card-emulator.png) | ![Final prices](docs/screenshots/pricetrack-deals-real.png) | ![Receipt barcode](docs/screenshots/pricetrack-receipt-barcode.png) | ![Update sheet](docs/screenshots/pricetrack-update-sheet.png) |
+| ![Insights](docs/screenshots/insights-compact.png) | ![Show card](docs/screenshots/pricetrack-card-emulator.png) | ![Final prices](docs/screenshots/pricetrack-deals-real.png) | ![Receipt barcode](docs/screenshots/pricetrack-receipt-barcode.png) | ![Update sheet](docs/screenshots/pricetrack-update-sheet.png) |
 
 The first rows are rendered on the JVM by Robolectric and Roborazzi from the real Compose UI
 (`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`); the last row is from an Android 16
@@ -39,11 +36,11 @@ emulator with synthetic data.
 
 | Store | What the store does | How purchases get in | How today's price is checked |
 | --- | --- | --- | --- |
-| Costco | Price adjustment within 30 days | Sign in to costco.com in the app (warehouse receipts, several member accounts), share, manual | Coupon books and weekly coupons, read on the phone |
+| Costco | Price adjustment within 30 days | Sign in to costco.com in the app (warehouse receipts, several accounts), share, manual | Coupon books and weekly coupons, read on the phone |
 | Best Buy | Price match within 15 days (60 with My Best Buy Plus or Total) | Share an order email or link, scan a barcode, manual | Best Buy's official Products API with your own free key; tap to check without one |
 | Target | Price match within 14 days; holiday rule (bought Nov 1 to Dec 24, claim until Dec 24) | Share, scan, manual | One polite page check, tap to check if blocked |
 | Home Depot | Price match within 30 days | Share, scan, manual | Tap to check (automatic checks are usually blocked) |
-| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Sign in to samsclub.com in the app (in-club and online purchase history, new in 2.6.0), share, scan, manual | Instant Savings checked on samsclub.com for what you bought, Instant Savings book pages you share, tap to check |
+| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Sign in to samsclub.com in the app (in-club and online purchase history), share, scan, manual | Instant Savings checked on samsclub.com for what you bought, Instant Savings book pages you share, tap to check |
 | Walmart | No price adjustments; return and rebuy within 90 days (30 for most electronics) | Share, scan, manual | One polite page check, tap to check if blocked |
 | Amazon | No price adjustments; return and rebuy within about 30 days of delivery | Share, manual | Tap to check |
 
@@ -77,7 +74,7 @@ Every store card has a **How to claim** sheet with the store's instructions and 
    site shows you; if it asks you to prove you're human, the store shows **Needs you** until you
    finish it. Sam's adjustments are up to the club, so suggestions say "May be eligible, ask Member
    Services".
-7. **Full Costco history**: a member's first sync reads every receipt Costco keeps (in 92-day steps,
+7. **Full Costco history**: an account's first sync reads every receipt Costco keeps (in 92-day steps,
    about 3 years back at most), including gas station receipts and Costco.com orders. Later syncs only
    read from the last receipt minus 35 days. Long imports save as they go: tap **Stop, continue
    later** or close the app, and the next sync picks up where it stopped. The Stores tab shows
@@ -91,7 +88,7 @@ never creates duplicates.
 Price Track never suggests a price adjustment for something you took back:
 
 - **Costco**: refund receipts and returned lines in your synced receipts mark the original purchase as
-  returned (same member when known, same item number, the earliest purchase still at home before the
+  returned (same account when known, same item number, the earliest purchase still at home before the
   return date, quantity by quantity). A partial return counts only the units you kept.
 - **Return emails and screenshots**: share a return or refund confirmation from any store. Price Track
   matches it to the purchase by order number and item; if it can't, it asks you to pick the item.
@@ -106,7 +103,7 @@ Claimed a price adjustment at the counter? Sync your Costco receipts: the refund
 Price Track moves the item to History ("Detected automatically"). A refund equal to what you paid is
 a return; a smaller one that matches the saving is a price adjustment; anything unclear asks you.
 Price adjustment emails from other stores work the same way when shared. Each card also has an
-**Already claimed?** button. Home shows when each member's receipts were last synced; when that's over a day ago, cards
+**Already claimed?** button. Home shows when each account's receipts were last synced; when that's over a day ago, cards
 offer **Sync to check** first, and after a sync they say "Not claimed as of today".
 
 If Costco won't return a refund receipt's lines, Price Track opens that receipt on the Orders page so
@@ -117,13 +114,13 @@ without lines get them on the next sync; each refund line is applied only once.
 ## Savings
 
 Tap the total in History (or Savings in the rail on wide screens) to see what you recovered all time and
-this year, a 12 month chart, best claims, value per trip and totals by store and member.
+this year, a 12 month chart, best claims, value per trip and totals by store and card.
 
 ## Insights
 
 History > Insights shows what you spend, worked out on the phone from your receipts (returns taken out): totals, trips and
-average basket; spend by member, warehouse, online vs warehouse and category; gas on its own (gallons, price per gallon);
-top and most frequent items, price changes, buying rhythm and a 12 month trend. Filter by member, store and period, tap an
+average basket; spend by card, warehouse, online vs warehouse and category; gas on its own (gallons, price per gallon);
+top and most frequent items, price changes, buying rhythm and a 12 month trend. Filter by card, store and period, tap an
 item for its history and deals, long press to change its category (it sticks to the item number), and export a CSV.
 Receipt shorthand is decoded on the phone ("KS ULF MLK" reads Kirkland Signature Ultra Filtered Milk, in Dairy & Eggs), with
 the receipt text kept underneath. Tap a category (or its donut slice) to see every item and purchase in it, search and sort
@@ -145,19 +142,19 @@ on-device self-test.
 ## Swipe down to refresh
 
 Pull down on Home, Purchases, Deals, History, Savings or a receipt. Home and Purchases also sync Costco
-receipts for members still signed in, in a hidden page while the app is open (at most every 10 minutes
+receipts for accounts still signed in, in a hidden page while the app is open (at most every 10 minutes
 unless you pull again). An expired sign-in asks you to sign in; a Costco check stops it. The toolbar
 refresh button and Ctrl+R do the same.
 
 ## Cards and barcodes
 
 - **One visit per warehouse**: Adjustments are grouped by warehouse ("S Indianapolis #1227: 3 items,
-  $18.00"). **Counter checklist** lists the member cards and receipt barcodes to bring, each item with
+  $18.00"). **Counter checklist** lists the membership cards and receipt barcodes to bring, each item with
   paid vs now, and the total to ask for. Costco.com orders get **Claim online** (form or chat) instead.
 - **What Price Track can't see**: manager markdowns (.97), apparel sizes and colors, and some bulky or
   delivered items.
-- **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
-  number in large text, for the register. Swipe between members. Open it from the card icon on Home,
+- **Show card**: a bright, full-screen Code 128 barcode of a membership number with the
+  number in large text, for the register. Swipe between cards. Open it from the card icon on Home,
   the Stores tab, the launcher shortcut **Show my card**, or the Quick Settings tile. The screen goes
   to full brightness while it's shown. If a register can't scan it, use the store's official app or
   your physical card. Numbers are shown masked (last 4 digits) everywhere else.
@@ -169,10 +166,10 @@ Barcodes are drawn on the phone with ZXing; nothing is sent anywhere.
 ## How prices are checked
 
 - **Costco**: the current coupon book and weekly coupons are read from public Costco Insider pages
-  with on-device text recognition, as in Costco Price Watch 1.0.2 (feed first, polite, cached). When a
+  with on-device text recognition (feed first, polite, cached). When a
   coupon shows its "YOUR COST" price, the Deals tab shows the final price after the discount ("Final
   $29.99, Reg $34.99, $5 off"). Otherwise it uses a shelf price you add (tap **Add price**) or what you
-  paid for that item. Pages read before 2.3.1 are read again once so older deals get their prices.
+  paid for that item.
   The book prints cents small and raised ("SAVE $3³⁰"); Price Track reads the glyph sizes so that is
   $3.30, not $330. When only the digits are known it picks the plausible amount (a known price, or
   big-ticket words like TV or mattress) and marks unclear ones **Check amount** with the scan one tap away.
@@ -238,13 +235,9 @@ confirmation. Settings, About and updates shows the status and has **Copy update
 Track doesn't take update ownership, so Komi Store can keep updating it too; if Komi installs first,
 the banner simply disappears.
 
-Price Track installs next to Costco Price Watch (it has its own app id). To bring your Costco data
-over, update Costco Price Watch to 1.2.0, tap Settings, **Export data for Price Track**, then in Price
-Track tap Settings, **Import data**.
-
 ## Large screens and foldables
 
-Price Track keeps the foldable quality bar of Costco Price Watch: no orientation lock, bottom bar on
+Foldable-first: no orientation lock, bottom bar on
 the cover screen, navigation rail and list-detail layouts on the inner screen, a permanent drawer on
 very wide windows, tabletop and book posture support, state kept across fold, unfold, rotation and
 resizing, usable down to a 320 x 400 dp pop-up window, keyboard shortcuts (Ctrl+R, Ctrl+F, Ctrl+N,
@@ -261,7 +254,7 @@ insets, and a resizable home-screen widget.
   request now and then, or when you open them yourself). All traffic is HTTPS.
 - Update checks contact only GitHub (`api.github.com` and GitHub's release download servers). No
   data about you or your purchases is sent; the request carries only the app's name and version.
-- Export and import use files you pick; nothing is sent anywhere. The export includes your members'
+- Export and import use files you pick; nothing is sent anywhere. The export includes your
   card numbers (your own data), so keep the file somewhere private.
 
 ## Build from source
@@ -276,7 +269,7 @@ swift tools/importer-test/run.swift             # macOS: Costco importer script 
 ```
 
 Release builds read signing details from a properties file outside the repository
-(`~/.android/costco-adjust-keystore.properties`, or the path in `COSTCO_ADJUST_KEYSTORE_PROPERTIES`)
+(`~/.android/price-track-release.properties`, or the path in `PRICE_TRACK_KEYSTORE_PROPERTIES`)
 and fall back to the debug key when it is missing. Never commit keystores or passwords.
 
 | Module | What it contains |
@@ -289,8 +282,7 @@ and fall back to the debug key when it is missing. Never commit keystores or pas
 - Store policies are summarized and can change; check the store's policy page before you go.
 - Most store sites block automated price checks; those stores rely on tap to check.
 - Email layouts vary. The review screen lets you fix anything the parser missed.
-- Sam's Club import and Instant Savings checks are new in 2.6.0 and learn the site's format on the
-  first real run; use **Copy diagnostics** on the Sam's Club screen if something is missing. Pull to
+- Sam's Club import and Instant Savings checks depend on samsclub.com's page format; use **Copy diagnostics** on the Sam's Club screen if something is missing. Pull to
   refresh does not sync Sam's Club yet; tap **Sync** on the Stores tab.
 - Sign-in import is Costco and Sam's Club only for now; other stores are cards only ("Coming soon").
 - **Show card** draws a Code 128 barcode, whatever format the card was scanned in.

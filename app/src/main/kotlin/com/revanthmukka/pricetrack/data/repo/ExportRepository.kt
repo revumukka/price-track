@@ -117,7 +117,5 @@ class ExportRepository
       )
     }
 
-    suspend fun exportJson(): String = ExportCodec.encode(buildBundle())
-
     private fun com.revanthmukka.pricetrack.data.db.ReceiptEntity.orderId(): String = barcode.ifBlank { dedupKey }
   }

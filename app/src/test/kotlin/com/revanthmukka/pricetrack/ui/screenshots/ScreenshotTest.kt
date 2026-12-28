@@ -121,7 +121,7 @@ class ScreenshotTest {
   @OptIn(ExperimentalMaterial3Api::class)
   @Composable
   private fun AdjustmentsPreview() {
-    Scaffold(topBar = { TopAppBar(title = { Text("Costco Price Watch") }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Price Track") }) }) { padding ->
       AdjustmentGrid(
         state = state,
         modifier = Modifier.fillMaxSize().padding(padding),

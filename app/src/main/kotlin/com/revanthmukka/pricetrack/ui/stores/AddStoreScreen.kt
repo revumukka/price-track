@@ -423,22 +423,6 @@ private fun PickStep(
   }
 }
 
-/** Two-letter badge, kept for callers outside the store tiles. */
-@Composable
-fun Monogram(
-  letters: String,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    color = MaterialTheme.colorScheme.secondaryContainer,
-    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    modifier = modifier.size(48.dp),
-  ) {
-    Box(contentAlignment = Alignment.Center) { Text(letters, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
-  }
-}
-
 @Composable
 private fun ScanConfirmStep(
   state: AddStoreState,

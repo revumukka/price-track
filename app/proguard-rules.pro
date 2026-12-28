@@ -1,4 +1,4 @@
-# Costco Price Watch R8 rules.
+# Price Track R8 rules.
 # Most libraries (Room, Hilt, WorkManager, ML Kit, kotlinx.serialization, OkHttp, Glance) ship
 # their own consumer rules. The rules below cover app-specific reflection.
 

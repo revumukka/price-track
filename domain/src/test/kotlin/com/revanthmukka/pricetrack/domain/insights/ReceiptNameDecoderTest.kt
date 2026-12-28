@@ -274,7 +274,7 @@ class ReceiptNameDecoderTest {
     assertEquals(c.HOME, cat.categorize("5", "KS GAS GRILL"))
   }
 
-  // 2.6.2: failures seen on real receipts (rewritten as synthetic strings)
+  // Failures seen on real receipts (rewritten as synthetic strings)
 
   @Test
   fun fused_receipt_tokens_and_leading_stars() {

@@ -55,7 +55,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 import java.time.LocalDate
 
-/** 2.5.0 History > Insights at Fold cover, inner screen, pop-up and empty states (every purchase is made up). */
+/** History > Insights at Fold cover, inner screen, pop-up and empty states (every purchase is made up). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class)

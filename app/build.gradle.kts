@@ -10,14 +10,17 @@ plugins {
   alias(libs.plugins.ktlint)
 }
 
-// Release signing is read from a properties file that lives OUTSIDE the repository
-// (default ~/.android/costco-adjust-keystore.properties). If it is missing (for example
-// on CI), release builds fall back to the debug key so the build still succeeds.
+// Release signing is read from a properties file that lives OUTSIDE the repository:
+// $PRICE_TRACK_KEYSTORE_PROPERTIES, else ~/.android/price-track-release.properties, else the older
+// file name kept on existing machines. If none exists (for example on CI), release builds fall back
+// to the debug key so the build still succeeds.
 val keystorePropsFile =
-  File(
-    System.getenv("COSTCO_ADJUST_KEYSTORE_PROPERTIES")
-      ?: "${System.getProperty("user.home")}/.android/costco-adjust-keystore.properties",
-  )
+  listOfNotNull(
+    System.getenv("PRICE_TRACK_KEYSTORE_PROPERTIES"),
+    System.getenv("COSTCO_ADJUST_KEYSTORE_PROPERTIES"),
+    "${System.getProperty("user.home")}/.android/price-track-release.properties",
+    "${System.getProperty("user.home")}/.android/costco-adjust-keystore.properties",
+  ).map(::File).firstOrNull { it.isFile } ?: File("${System.getProperty("user.home")}/.android/price-track-release.properties")
 val keystoreProps =
   Properties().apply {
     if (keystorePropsFile.isFile) keystorePropsFile.inputStream().use { load(it) }
@@ -43,8 +46,8 @@ android {
     applicationId = "com.revanthmukka.pricetrack"
     minSdk = 29
     targetSdk = 37
-    versionCode = versionCodeOverride ?: 23
-    versionName = versionNameOverride ?: "2.6.5"
+    versionCode = versionCodeOverride ?: 24
+    versionName = versionNameOverride ?: "2.6.6"
     buildConfigField("String", "UPDATE_LATEST_URL", "\"$updateUrl\"")
     manifestPlaceholders["networkSecurityConfig"] =
       if (e2eLocalCleartext) "@xml/network_security_config_e2e" else "@xml/network_security_config"

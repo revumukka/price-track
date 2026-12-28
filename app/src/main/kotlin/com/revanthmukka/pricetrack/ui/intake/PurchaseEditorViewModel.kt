@@ -509,11 +509,6 @@ class PurchaseEditorViewModel
       }
     }
 
-    fun linkFromText(text: String) {
-      val link = ProductLinks.findAll(text).firstOrNull() ?: return
-      viewModelScope.launch { fromParsed(ParsedOrder(store = link.store, links = listOf(link)), "link") }
-    }
-
     private companion object {
       const val KEY_DRAFT = "draft"
       const val KEY_NOTE = "note"

@@ -16,7 +16,7 @@ class ExportCodecTest {
   private val bundle =
     ExportBundle(
       exportedAt = "2026-12-23T20:00:00Z",
-      app = "Costco Price Watch 1.2.0",
+      app = "Price Track 2.0.0",
       accounts = listOf(ExportAccount(1, "costco", "Primary", "PRIMARY"), ExportAccount(2, "costco", "Household", "HOUSEHOLD", 1, 1)),
       purchases =
         listOf(
