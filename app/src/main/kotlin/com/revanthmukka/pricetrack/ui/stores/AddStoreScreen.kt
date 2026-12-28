@@ -2,6 +2,7 @@ package com.revanthmukka.pricetrack.ui.stores
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -87,6 +89,8 @@ import com.revanthmukka.pricetrack.domain.store.StoreImport
 import com.revanthmukka.pricetrack.domain.store.StorePicker
 import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.card.BarcodeImage
+import com.revanthmukka.pricetrack.ui.common.StoreArtwork
+import com.revanthmukka.pricetrack.ui.common.StoreIcon
 import com.revanthmukka.pricetrack.ui.theme.Spacing
 
 private val FlowMaxWidth = 560.dp
@@ -389,9 +393,21 @@ private fun PickStep(
     }
     items(tiles, key = { it }) { id ->
       val name = names[id].orEmpty()
-      ElevatedCard(onClick = { actions.onPick(id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
+      val selected = state.store == id
+      val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+      ElevatedCard(
+        onClick = { actions.onPick(id) },
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .heightIn(min = 112.dp)
+            .then(
+              if (selected) Modifier.border(2.dp, StoreArtwork.art(id).accentFor(dark), RoundedCornerShape(12.dp)) else Modifier,
+            ),
+      ) {
         Column(Modifier.fillMaxWidth().padding(Spacing.md), horizontalAlignment = Alignment.CenterHorizontally) {
-          Monogram(StorePicker.monogram(id, name))
+          // The name is read below, so the tile itself stays silent for TalkBack.
+          StoreIcon(id, size = 56.dp, name = "")
           Spacer(Modifier.height(Spacing.sm))
           Text(name, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -407,7 +423,7 @@ private fun PickStep(
   }
 }
 
-/** Two-letter store badge: plain letters on a tonal tile, never a logo or brand color. */
+/** Two-letter badge, kept for callers outside the store tiles. */
 @Composable
 fun Monogram(
   letters: String,

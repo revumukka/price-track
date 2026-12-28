@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
 
   @Inject lateinit var inbox: IntakeInbox
 
+  @Inject lateinit var storeIcons: com.revanthmukka.pricetrack.data.icons.StoreIconLoader
+
   /** Stable id of this window (kept across rotation and folding), so shares open in the window that got them. */
   private lateinit var instanceId: String
 
@@ -57,7 +59,7 @@ class MainActivity : ComponentActivity() {
     }
     setContent {
       val state by appViewModel.state.collectAsStateWithLifecycle()
-      CompositionLocalProvider(LocalShortcuts provides shortcuts) {
+      CompositionLocalProvider(LocalShortcuts provides shortcuts, com.revanthmukka.pricetrack.ui.common.LocalStoreIcons provides storeIcons) {
         PriceTrackTheme(dynamicColor = state.settings.dynamicColor) {
           if (!state.loading) {
             if (state.settings.onboardingDone) {
@@ -89,6 +91,12 @@ class MainActivity : ComponentActivity() {
 
   private companion object {
     const val KEY_INSTANCE = "instance_id"
+  }
+
+  override fun onStart() {
+    super.onStart()
+    // A store app or icon pack may have changed while we were away: icons are read again.
+    storeIcons.clear()
   }
 
   override fun onNewIntent(intent: Intent) {

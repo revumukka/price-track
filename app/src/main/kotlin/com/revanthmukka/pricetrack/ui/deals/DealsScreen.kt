@@ -94,7 +94,6 @@ import com.revanthmukka.pricetrack.domain.coupon.DealPrice
 import com.revanthmukka.pricetrack.domain.coupon.DealPricing
 import com.revanthmukka.pricetrack.domain.normalizeItemNumber
 import com.revanthmukka.pricetrack.domain.refresh.RefreshScope
-import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.common.CouponSheet
 import com.revanthmukka.pricetrack.ui.common.EmptyState
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
@@ -393,7 +392,7 @@ internal fun DealCard(
         modifier = Modifier.padding(top = Spacing.xs),
       )
       FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = Spacing.sm)) {
-        Pill(Stores.displayName(deal.store), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+        com.revanthmukka.pricetrack.ui.common.StorePill(deal.store)
         if (com.revanthmukka.pricetrack.data.repo.DealNotes.checkAmount(deal.notes) || (price is DealPrice.OffOnly && price.checkAmount)) {
           // The book's cents may be superscript ("$3³⁰"): look at the scan.
           CheckAmountChip(onClick = { showCoupon = true })

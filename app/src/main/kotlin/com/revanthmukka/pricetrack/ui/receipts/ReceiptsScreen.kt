@@ -459,6 +459,8 @@ private fun ReceiptRow(
       },
   ) {
     Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+      com.revanthmukka.pricetrack.ui.common.StoreIcon(r.store, size = 40.dp)
+      Spacer(Modifier.width(Spacing.md))
       Column(Modifier.weight(1f)) {
         Text(
           Stores.displayName(r.store),
@@ -727,7 +729,12 @@ private fun ItemRow(
     supportingContent = {
       Column {
         Text(
-          "#${item.itemNumber} · ${item.qty} × ${Money.format(item.unitPriceCents)}$savings",
+          // A $0 line from a store list (no prices yet) waits for its order details.
+          if (item.unitPriceCents == 0L && item.idType != "costco_item") {
+            "#${item.itemNumber.takeUnless { it.startsWith("name:") }.orEmpty()} · ${item.qty} × " + stringResource(R.string.price_pending)
+          } else {
+            "#${item.itemNumber} · ${item.qty} × ${Money.format(item.unitPriceCents)}$savings"
+          },
           style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
         )
         if (item.returnedQty > 0) {

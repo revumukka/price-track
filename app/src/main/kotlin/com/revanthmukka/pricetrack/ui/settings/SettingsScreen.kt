@@ -300,6 +300,7 @@ fun SettingsScreen(
             enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
             onChange = { v -> viewModel.update { it.copy(dynamicColor = v) } },
           )
+          StoreIconsSetting()
 
           Section(stringResource(R.string.settings_data))
           Text(stringResource(R.string.export_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

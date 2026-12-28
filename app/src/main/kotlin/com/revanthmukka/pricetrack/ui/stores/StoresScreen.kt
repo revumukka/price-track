@@ -283,7 +283,7 @@ private fun StoreCard(
   OutlinedCard(Modifier.fillMaxWidth()) {
     Column(Modifier.padding(Spacing.lg)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Monogram(StorePicker.monogram(a.store, title))
+        com.revanthmukka.pricetrack.ui.common.StoreIcon(a.store, size = 40.dp, name = title)
         Spacer(Modifier.width(Spacing.md))
         Column(Modifier.weight(1f)) {
           Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

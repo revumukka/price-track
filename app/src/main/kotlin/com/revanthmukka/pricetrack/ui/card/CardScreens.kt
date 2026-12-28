@@ -126,6 +126,7 @@ fun BarcodePage(
   subtitle: String,
   note: String?,
   modifier: Modifier = Modifier,
+  store: String? = null,
 ) {
   Column(
     modifier =
@@ -137,6 +138,7 @@ fun BarcodePage(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
+    store?.let { com.revanthmukka.pricetrack.ui.common.StoreIcon(it, size = 56.dp, dark = false) }
     Text(title, color = Color.Black, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
     if (subtitle.isNotBlank()) Text(subtitle, color = Color(0xFF333333), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     Spacer(Modifier.height(Spacing.xl))
@@ -243,6 +245,7 @@ fun MemberCardScreen(
         title = m.label,
         subtitle = Stores.displayName(m.store) + if (list.size > 1) "  ·  ${page + 1} / ${list.size}" else "",
         note = note,
+        store = m.store,
       )
     }
     BackOverlay(onBack)

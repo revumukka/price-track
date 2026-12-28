@@ -8,7 +8,31 @@
     <!-- In-app updates from this app's own GitHub releases, verified before the system installs them. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <application
+    <!-- Store icons from this phone: only these store apps and icon packs (by their theme intents), never all apps. -->
+  <queries>
+    <package android:name="com.costco.app.android" />
+    <package android:name="com.rfi.sams.android" />
+    <package android:name="com.bestbuy.android" />
+    <package android:name="com.target.ui" />
+    <package android:name="com.thehomedepot" />
+    <package android:name="com.walmart.android" />
+    <package android:name="com.amazon.mShop.android.shopping" />
+    <package android:name="in.amazon.mShop.android.shopping" />
+    <package android:name="com.froxot.cuscon" />
+    <package android:name="com.froxot.cuscon.foss" />
+    <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+    <intent><action android:name="com.novalauncher.THEME" /></intent>
+    <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+    <intent><action android:name="com.teslacoilsw.launcher.THEME" /></intent>
+    <intent><action android:name="com.anddoes.launcher.THEME" /></intent>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="com.anddoes.launcher.THEME" />
+    </intent>
+    <intent><action android:name="app.lawnchair.icons.THEMED_ICON" /></intent>
+  </queries>
+
+  <application
         android:name=".PriceTrackApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

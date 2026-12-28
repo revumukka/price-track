@@ -644,12 +644,7 @@ fun AdjustmentCard(
   ) {
     Column(Modifier.padding(Spacing.lg)) {
       if (showStore) {
-        Text(
-          Stores.displayName(row.store),
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.padding(bottom = Spacing.xs),
-        )
+        com.revanthmukka.pricetrack.ui.common.StorePill(row.store, Modifier.padding(bottom = Spacing.xs))
       }
       Box {
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -1063,7 +1058,7 @@ private fun StoreFilterRow(
   Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
     FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text(stringResource(R.string.filter_all_stores)) })
     stores.forEach { id ->
-      FilterChip(selected = selected == id, onClick = { onSelect(id) }, label = { Text(Stores.displayName(id), maxLines = 1) })
+      FilterChip(selected = selected == id, onClick = { onSelect(id) }, label = { Text(Stores.displayName(id), maxLines = 1) }, leadingIcon = { com.revanthmukka.pricetrack.ui.common.StoreIcon(id, size = 18.dp, name = "") })
     }
   }
 }

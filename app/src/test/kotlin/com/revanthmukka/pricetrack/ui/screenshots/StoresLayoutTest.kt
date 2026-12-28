@@ -189,4 +189,30 @@ class StoresLayoutTest {
     compose.onNodeWithText("Add card").assertIsDisplayed()
     compose.onNodeWithText("Add another member").assertIsDisplayed()
   }
+
+  @Test fun every_store_has_its_own_art() {
+    (StoreIds.ALL + StorePicker.OTHER).forEach { id ->
+      assertEquals(true, com.revanthmukka.pricetrack.ui.common.StoreArtwork.byStore[id]?.glyph != null)
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi-night")
+  fun picker_dark() {
+    compose.setContent {
+      PriceTrackTheme(darkTheme = true) {
+        AddStoreContent(
+          state = AddStoreState.start(null, 0).copy(store = StoreIds.SAMS_CLUB),
+          people = emptyList(),
+          review = emptyList(),
+          unchecked = emptySet(),
+          doneName = "",
+          doneHasCard = false,
+          actions = AddStoreActions(),
+        )
+      }
+    }
+    compose.onNodeWithText("Pick a store").assertIsDisplayed()
+    compose.onRoot().captureRoboImage("../docs/screenshots/add-store-pick-dark.png")
+  }
 }

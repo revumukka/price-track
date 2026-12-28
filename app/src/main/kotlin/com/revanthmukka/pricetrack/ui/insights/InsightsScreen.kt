@@ -358,7 +358,7 @@ private fun Filters(
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         FilterChip(selected = state.storeFilter == null, onClick = { actions.onStore(null) }, label = { Text(stringResource(R.string.filter_all_stores)) })
         state.stores.forEach { id ->
-          FilterChip(selected = state.storeFilter == id, onClick = { actions.onStore(id) }, label = { Text(Stores.displayName(id), maxLines = 1) })
+          FilterChip(selected = state.storeFilter == id, onClick = { actions.onStore(id) }, label = { Text(Stores.displayName(id), maxLines = 1) }, leadingIcon = { com.revanthmukka.pricetrack.ui.common.StoreIcon(id, size = 18.dp, name = "") })
         }
       }
     }
