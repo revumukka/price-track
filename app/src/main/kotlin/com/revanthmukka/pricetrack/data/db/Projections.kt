@@ -188,4 +188,3 @@ data class ItemTitleRow(
   val itemNumber: String,
   val itemName: String,
 )
-
