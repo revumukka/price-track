@@ -104,7 +104,8 @@ class DealPricingTest {
   @Test
   fun `describe from the paid price`() {
     assertEquals(DealPrice.FromPaid(1300, 1700, 400), DealPricing.describe(PromoType.AMOUNT_OFF, 400, null, null, null, 1700))
-    assertEquals(DealPrice.FromPaid(0, 300, 400), DealPricing.describe(PromoType.AMOUNT_OFF, 400, null, null, null, 300))
+    // A final at or below $0 is never shown.
+    assertEquals(DealPrice.OffOnly(400, checkAmount = true), DealPricing.describe(PromoType.AMOUNT_OFF, 400, null, null, null, 300))
     // FIXED_PRICE without a promo price falls through to the same rules.
     assertEquals(DealPrice.FromPaid(1300, 1700, 400), DealPricing.describe(PromoType.FIXED_PRICE, 400, null, null, null, 1700))
   }

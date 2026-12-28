@@ -36,9 +36,10 @@ sealed interface DealPrice {
     val warehouse: Boolean = false,
   ) : DealPrice
 
-  /** Only the discount is known: "$X off". */
+  /** Only the discount is known: "$X off". [checkAmount]: the amount can't be right for the known price. */
   data class OffOnly(
     val offCents: Long,
+    val checkAmount: Boolean = false,
   ) : DealPrice
 }
 
@@ -52,6 +53,7 @@ object DealPricing {
    *  4. the costco.com (or warehouse) price: FromCostcoCom(final, online, discount, warehouse);
    *  5. the unit price the user paid and the discount: FromPaid(paid - discount, paid, discount);
    *  6. otherwise just the discount. Nothing is ever made up.
+   * A final at or below $0 is never shown: the row falls back to "$X off" with Check amount.
    */
   fun describe(
     promoType: PromoType,
@@ -69,19 +71,24 @@ object DealPricing {
       val off = regularPriceCents?.let { (it - promoPriceCents).coerceAtLeast(0) }
       return DealPrice.Final(promoPriceCents, regularPriceCents, off)
     }
+    val implausible = DealPrice.OffOnly(discountCents ?: 0, checkAmount = true)
     if (finalPriceCents != null) {
+      if (finalPriceCents <= 0) return implausible
       val regular = regularPriceCents ?: discountCents?.let { finalPriceCents + it }
       return DealPrice.Final(finalPriceCents, regular, discountCents)
     }
     if (shelfPriceCents != null && shelfPriceCents > 0 && discountCents != null) {
-      return DealPrice.FromShelf((shelfPriceCents - discountCents).coerceAtLeast(0), shelfPriceCents, discountCents)
+      val final = DiscountSanity.finalOrNull(shelfPriceCents, discountCents) ?: return implausible
+      return DealPrice.FromShelf(final, shelfPriceCents, discountCents)
     }
     if (onlinePriceCents != null && onlinePriceCents > 0) {
-      val final = onlineFinalCents ?: (onlinePriceCents - (discountCents ?: 0)).coerceAtLeast(0)
+      val final = onlineFinalCents?.takeIf { it > 0 } ?: DiscountSanity.finalOrNull(onlinePriceCents, discountCents) ?: return implausible
+      if (final >= onlinePriceCents && discountCents != null && discountCents > 0) return implausible
       return DealPrice.FromCostcoCom(final, onlinePriceCents, discountCents ?: (onlinePriceCents - final).takeIf { it > 0 }, onlineIsWarehouse)
     }
     if (paidUnitCents != null && discountCents != null) {
-      return DealPrice.FromPaid((paidUnitCents - discountCents).coerceAtLeast(0), paidUnitCents, discountCents)
+      val final = DiscountSanity.finalOrNull(paidUnitCents, discountCents) ?: return implausible
+      return DealPrice.FromPaid(final, paidUnitCents, discountCents)
     }
     return DealPrice.OffOnly(discountCents ?: 0)
   }

@@ -188,3 +188,9 @@ data class ItemTitleRow(
   val itemNumber: String,
   val itemName: String,
 )
+
+/** Most paid per unit for an item number. */
+data class ItemPaidRow(
+  val itemNumber: String,
+  val cents: Long,
+)

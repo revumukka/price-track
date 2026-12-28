@@ -82,6 +82,13 @@ interface ReceiptDao {
   @Query("SELECT * FROM receipts WHERE id = :id")
   fun observeWithItems(id: Long): Flow<ReceiptWithItems?>
 
+  /** The most paid per unit for each item number (a known price for the deal amount check). */
+  @Query("SELECT itemNumber, MAX(unitPriceCents) AS cents FROM receipt_items WHERE unitPriceCents > 0 GROUP BY itemNumber")
+  suspend fun maxPaidByItem(): List<ItemPaidRow>
+
+  @Query("SELECT MAX(unitPriceCents) FROM receipt_items WHERE itemNumber = :itemNumber AND unitPriceCents > 0")
+  suspend fun maxPaid(itemNumber: String): Long?
+
   @Query("SELECT id FROM receipts WHERE dedupKey = :key LIMIT 1")
   suspend fun findIdByDedupKey(key: String): Long?
 
@@ -367,6 +374,13 @@ interface DealDao {
 
 @Dao
 interface AdjustmentDao {
+  /** Merging duplicate deals: claimed/dismissed history moves to the kept deal (open ones are recomputed). */
+  @Query("UPDATE OR IGNORE adjustments SET dealId = :to WHERE dealId = :from AND status NOT IN ('ELIGIBLE', 'UPCOMING')")
+  suspend fun moveResolved(
+    from: Long,
+    to: Long,
+  )
+
   @Query(
     """
     SELECT a.id, a.receiptItemId, a.dealId, a.savingsPerUnitCents, a.totalSavingsCents, a.estimatedSaleCents,
