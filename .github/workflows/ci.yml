@@ -22,8 +22,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+      # The runner's preinstalled SDK (setup-android@v3 downloads an old sdkmanager that fails).
+      - name: Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
       - run: ./gradlew :domain:test --stacktrace
       - if: always()
         uses: actions/upload-artifact@v4
@@ -37,8 +41,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+      # The runner's preinstalled SDK (setup-android@v3 downloads an old sdkmanager that fails).
+      - name: Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
       - run: ./gradlew :app:testDebugUnitTest --stacktrace
       - if: always()
         uses: actions/upload-artifact@v4
@@ -52,8 +60,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+      # The runner's preinstalled SDK (setup-android@v3 downloads an old sdkmanager that fails).
+      - name: Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
       - run: ./gradlew ktlintCheck :app:lintDebug --stacktrace
       - if: always()
         uses: actions/upload-artifact@v4
@@ -67,8 +79,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+      # The runner's preinstalled SDK (setup-android@v3 downloads an old sdkmanager that fails).
+      - name: Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
       - run: ./gradlew :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with: { name: price-track-debug, path: app/build/outputs/apk/debug/*.apk }
