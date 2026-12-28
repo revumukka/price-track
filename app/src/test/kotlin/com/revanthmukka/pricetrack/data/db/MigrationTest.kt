@@ -193,4 +193,36 @@ class MigrationTest {
     db.execSQL("INSERT INTO applied_refunds (refundKey, appliedAt) VALUES ('costco:x#0', 0)")
     db.query("SELECT claimCheckAck FROM adjustments").use { c -> assertTrue(!c.moveToFirst()) }
   }
+
+  @Test
+  fun v5_upgrade_keeps_data_and_adds_history_department_fuel_and_category_overrides() {
+    helper.createDatabase(name, 5).use { db ->
+      db.execSQL(
+        "INSERT INTO accounts (id, label, colorIndex, role, sortOrder, membershipNumber, lastSyncAt, lastSyncOk, lastSyncMessage, " +
+          "lastReminderAt, createdAt, store) VALUES (1, 'Me', 0, 'PRIMARY', 0, '', NULL, 1, '', NULL, 1764600000000, 'costco')",
+      )
+      db.execSQL(
+        "INSERT INTO receipts (id, barcode, purchaseDate, warehouseName, warehouseNumber, channel, source, subtotalCents, totalCents, " +
+          "dedupKey, createdAt) VALUES (5, '21000100000002612150005', '2026-12-15', 'SAMPLE TOWN', '1001', 'warehouse', 'costco_sync', NULL, NULL, " +
+          "'bc:5', 1764600000000)",
+      )
+      db.execSQL(
+        "INSERT INTO receipt_items (id, receiptId, itemNumber, description, qty, unitPriceCents, instantSavingsCents, netUnitCents, expiresOn) " +
+          "VALUES (50, 5, '1234567', 'SAMPLE TOWELS', 2, 1299, 0, 1299, '2027-01-14')",
+      )
+    }
+    val db = helper.runMigrationsAndValidate(name, 6, true, MIGRATION_5_6)
+    db.query("SELECT qty, unitPriceCents, department, fuelQuantity, fuelPriceMilli FROM receipt_items WHERE id = 50").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals(2, c.getInt(0))
+      assertEquals(1299L, c.getLong(1))
+      assertTrue(c.isNull(2) && c.isNull(3) && c.isNull(4))
+    }
+    db.query("SELECT historyFrom, historyComplete FROM accounts WHERE id = 1").use { c ->
+      assertTrue(c.moveToFirst())
+      assertTrue(c.isNull(0))
+      assertEquals(0, c.getInt(1))
+    }
+    db.execSQL("INSERT INTO category_overrides (itemNumber, category, updatedAt) VALUES ('1234567', 'Paper Goods', 0)")
+  }
 }

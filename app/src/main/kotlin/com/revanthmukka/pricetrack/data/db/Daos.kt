@@ -513,3 +513,18 @@ interface StoreDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsert(entity: StoreOverrideEntity)
 }
+
+@Dao
+interface CategoryDao {
+  @Query("SELECT * FROM category_overrides")
+  fun observeAll(): Flow<List<CategoryOverrideEntity>>
+
+  @Query("SELECT * FROM category_overrides")
+  suspend fun all(): List<CategoryOverrideEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(override: CategoryOverrideEntity)
+
+  @Query("DELETE FROM category_overrides WHERE itemNumber = :itemNumber")
+  suspend fun delete(itemNumber: String)
+}

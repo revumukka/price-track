@@ -76,6 +76,11 @@ data class ParsedReceiptItem(
   val unitPriceCents: Long,
   /** Instant savings already taken at the register, per unit. */
   val instantSavingsCents: Long,
+  /** Costco department number (itemDepartmentNumber), when present. */
+  val department: Int? = null,
+  /** Gas lines: quantity pumped and price per unit in thousandths of a dollar. */
+  val fuelQuantity: Double? = null,
+  val fuelPriceMilli: Long? = null,
 ) {
   val netUnitCents: Long get() = (unitPriceCents - instantSavingsCents).coerceAtLeast(0)
 }

@@ -468,6 +468,9 @@ class ReceiptRepository
       instantSavingsCents = instantSavingsCents,
       netUnitCents = netUnitCents,
       expiresOn = expires,
+      department = department,
+      fuelQuantity = fuelQuantity,
+      fuelPriceMilli = fuelPriceMilli,
     )
   }
 

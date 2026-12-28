@@ -34,8 +34,9 @@ class Converters {
     StoreOverrideEntity::class,
     UnreadRefundEntity::class,
     AppliedRefundEntity::class,
+    CategoryOverrideEntity::class,
   ],
-  version = 5,
+  version = 6,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -50,11 +51,13 @@ abstract class AppDatabase : RoomDatabase() {
 
   abstract fun storeDao(): StoreDao
 
+  abstract fun categoryDao(): CategoryDao
+
   companion object {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -137,5 +140,25 @@ val MIGRATION_4_5 =
           "AND receiptId IN (SELECT id FROM receipts WHERE channel = 'refund')"
       db.execSQL("DELETE FROM adjustments WHERE receiptItemId IN ($bogus)")
       db.execSQL("DELETE FROM receipt_items WHERE id IN ($bogus)")
+    }
+  }
+
+/**
+ * Price Track 2.5.0: full Costco history (how far back each member's import reached), department and
+ * fuel fields on receipt lines (for Insights and gas), and the user's category per item number.
+ * Columns and a table are added in place; nothing is rebuilt or dropped.
+ */
+val MIGRATION_5_6 =
+  object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `accounts` ADD COLUMN `historyFrom` TEXT")
+      db.execSQL("ALTER TABLE `accounts` ADD COLUMN `historyComplete` INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `department` INTEGER")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `fuelQuantity` REAL")
+      db.execSQL("ALTER TABLE `receipt_items` ADD COLUMN `fuelPriceMilli` INTEGER")
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `category_overrides` (`itemNumber` TEXT NOT NULL, `category` TEXT NOT NULL, " +
+          "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`itemNumber`))",
+      )
     }
   }

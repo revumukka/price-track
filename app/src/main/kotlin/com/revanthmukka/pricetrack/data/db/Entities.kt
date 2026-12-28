@@ -44,6 +44,10 @@ data class AccountEntity(
   val createdAt: Instant,
   /** Store this login belongs to (accounts are Costco logins today). */
   @ColumnInfo(defaultValue = "costco") val store: String = StoreIds.COSTCO,
+  /** Oldest receipt date a full-history import reached for this member. */
+  val historyFrom: LocalDate? = null,
+  /** The full-history import reached the end (Costco returned nothing older). */
+  @ColumnInfo(defaultValue = "0") val historyComplete: Boolean = false,
 ) {
   val initial: String get() = label.trim().firstOrNull()?.uppercase() ?: "?"
 
@@ -129,6 +133,11 @@ data class ReceiptItemEntity(
   val reviewRefundCents: Long? = null,
   @ColumnInfo(defaultValue = "0") val reviewRefundQty: Int = 0,
   @ColumnInfo(defaultValue = "") val reviewRefundSource: String = "",
+  /** Costco department number of the line (itemDepartmentNumber), when the receipt has it. */
+  val department: Int? = null,
+  /** Gas station lines: gallons (or litres) pumped and the price per unit in thousandths of a dollar. */
+  val fuelQuantity: Double? = null,
+  val fuelPriceMilli: Long? = null,
 ) {
   val openQty: Int get() = (qty - returnedQty).coerceAtLeast(0)
   val fullyReturned: Boolean get() = returnedQty >= qty
@@ -261,4 +270,12 @@ data class StoreOverrideEntity(
   val windowDays: Int? = null,
   /** Membership tier id from the policy (for example Best Buy "plus"). */
   val tierId: String? = null,
+)
+
+/** The user's category for an item number ("Recategorize"), applied to every purchase of it. */
+@Entity(tableName = "category_overrides")
+data class CategoryOverrideEntity(
+  @PrimaryKey val itemNumber: String,
+  val category: String,
+  val updatedAt: Instant,
 )
