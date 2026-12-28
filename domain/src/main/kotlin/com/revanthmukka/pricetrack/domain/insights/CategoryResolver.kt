@@ -15,6 +15,8 @@ data class CategoryEvidence(
   val decoded: DecodedName? = null,
   /** A coupon title for the same item number, decoded. */
   val couponDecoded: DecodedName? = null,
+  /** The full Costco.com product name decoded ("Jongga Sliced Napa Cabbage Kimchi, 52.9 oz"). */
+  val nameDecoded: DecodedName? = null,
 )
 
 data class ResolvedCategory(
@@ -33,11 +35,16 @@ object CategoryResolver {
 
   private fun String?.present(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
 
+  /** The decode with a category and the highest confidence (earlier wins ties), or null. */
+  fun bestDecoded(vararg reads: DecodedName?): DecodedName? =
+    reads.filterNotNull().filter { it.category.present() != null && it.category != Categories.OTHER }.maxByOrNull { it.confidence }
+
   fun resolve(evidence: CategoryEvidence): ResolvedCategory {
     evidence.override.present()?.let { return ResolvedCategory(it, CategorySource.OVERRIDE, 1.0) }
     evidence.costco.present()?.let { return ResolvedCategory(it, CategorySource.COSTCO, 0.95) }
     evidence.learned.present()?.let { return ResolvedCategory(it, CategorySource.LEARNED, 0.85) }
-    val decoded = evidence.decoded?.takeIf { it.category.present() != null }
+    // The receipt text and the Costco.com name are two reads of the same item: the surer one counts.
+    val decoded = bestDecoded(evidence.decoded, evidence.nameDecoded)
     if (decoded != null && decoded.confidence >= HIGH_CONFIDENCE) {
       return ResolvedCategory(decoded.category!!.trim(), CategorySource.DECODER_HIGH, decoded.confidence)
     }

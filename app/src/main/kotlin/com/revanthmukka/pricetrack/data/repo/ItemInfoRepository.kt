@@ -284,6 +284,7 @@ class ItemInfoRepository
                   learned = item.department?.let { learned[it] },
                   decoded = d,
                   couponDecoded = title.takeIf { it.isNotBlank() }?.let(ReceiptNameDecoder::decode),
+                  nameDecoded = old.costcoName.takeIf { it.isNotBlank() }?.let(ReceiptNameDecoder::decode),
                 ),
               )
             }

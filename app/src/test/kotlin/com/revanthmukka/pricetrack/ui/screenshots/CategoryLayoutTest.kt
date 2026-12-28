@@ -190,6 +190,42 @@ class CategoryLayoutTest {
   }
 
   @Test
+  @Config(qualifiers = "w344dp-h882dp-xxhdpi")
+  fun review_other_suggests_and_accepts_categories() {
+    val other =
+      listOf(
+        line("3001", "KS ORG WH MK", 3, 699, 20),
+        line("3002", "ZORBLAX QWV", 4, 1500, 21),
+        line("3003", "MYSTERY THING", 6, 2500, 22),
+      )
+    // The user once put the milk in Other; the mystery item gets an outside (AI) suggestion.
+    val detail =
+      categoryDetail(
+        Categories.OTHER,
+        other,
+        mapOf("3001" to Categories.OTHER, "3003" to Categories.OTHER),
+        emptyMap(),
+        listOf(me),
+        InsightsFilter(),
+        today,
+        suggestions = mapOf("3003" to Categories.HOUSEHOLD),
+      )
+    assertEquals(mapOf("3001" to Categories.DAIRY, "3003" to Categories.HOUSEHOLD), detail.items.filter { it.suggestion != null }.associate { it.itemNumber to it.suggestion })
+    val accepted = mutableListOf<Map<String, String>>()
+    compose.setContent {
+      PriceTrackTheme(darkTheme = false) {
+        Surface(Modifier.fillMaxSize()) { CategoryContent(detail, mapOf(1L to me), false, {}, { _, _ -> }, { accepted += it }) }
+      }
+    }
+    compose.onNodeWithText("2 items have a better fit").assertIsDisplayed()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/category-review-other.png")
+    compose.onNodeWithText("Move to Dairy & Eggs").performClick()
+    assertEquals(mapOf("3001" to Categories.DAIRY), accepted.last())
+    compose.onNodeWithText("Accept all").performClick()
+    assertEquals(mapOf("3001" to Categories.DAIRY, "3003" to Categories.HOUSEHOLD), accepted.last())
+  }
+
+  @Test
   @Config(qualifiers = "w884dp-h832dp-xhdpi")
   fun expanded_inner_screen_shows_the_category() {
     compose.setContent { Category() }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,13 +19,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -97,9 +101,10 @@ fun CategorySheet(
   onDismiss: () -> Unit,
   onOpenItem: (ItemKey) -> Unit,
   onMove: (List<String>, String) -> Unit,
+  onAccept: (Map<String, String>) -> Unit = {},
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-    CategoryContent(detail, accountsById, showMembers, onOpenItem, onMove)
+    CategoryContent(detail, accountsById, showMembers, onOpenItem, onMove, onAccept)
   }
 }
 
@@ -114,6 +119,7 @@ fun CategoryContent(
   showMembers: Boolean,
   onOpenItem: (ItemKey) -> Unit,
   onMove: (List<String>, String) -> Unit,
+  onAccept: (Map<String, String>) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var query by rememberSaveable(detail.category) { mutableStateOf("") }
@@ -135,6 +141,10 @@ fun CategoryContent(
       verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
       item(key = "title") { CategoryHeader(detail) }
+      val suggested = detail.items.filter { it.suggestion != null }
+      if (suggested.isNotEmpty()) {
+        item(key = "review") { ReviewBar(suggested.size) { onAccept(suggested.associate { it.itemNumber to it.suggestion!! }) } }
+      }
       item(key = "search") {
         OutlinedTextField(
           value = query,
@@ -172,6 +182,7 @@ fun CategoryContent(
           // Only item numbers can carry a category choice.
           onLongClick = if (item.itemNumber.isNotBlank()) toggle else null,
           onToggleExpand = { expanded = if (k in expanded) expanded - k else expanded + k },
+          onAcceptSuggestion = { s -> onAccept(mapOf(item.itemNumber to s)) },
         )
       }
     }
@@ -217,6 +228,26 @@ private fun CategoryHeader(detail: CategoryDetail) {
   }
 }
 
+/** Review Other: how many items have a suggestion, and Accept all. */
+@Composable
+private fun ReviewBar(
+  count: Int,
+  onAcceptAll: () -> Unit,
+) {
+  FlowRow(
+    Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Text(
+      pluralStringResource(R.plurals.categories_review, count, count),
+      style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.align(Alignment.CenterVertically),
+    )
+    FilledTonalButton(onClick = onAcceptAll) { Text(stringResource(R.string.categories_accept_all)) }
+  }
+}
+
 @Composable
 private fun SelectionBar(
   count: Int,
@@ -242,6 +273,7 @@ private fun CategoryItemRow(
   onClick: () -> Unit,
   onLongClick: (() -> Unit)?,
   onToggleExpand: () -> Unit,
+  onAcceptSuggestion: (String) -> Unit = {},
 ) {
   Column(Modifier.fillMaxWidth()) {
     HorizontalDivider()
@@ -283,6 +315,14 @@ private fun CategoryItemRow(
           contentDescription = stringResource(if (isExpanded) R.string.categories_hide_purchases else R.string.categories_show_purchases),
         )
       }
+    }
+    item.suggestion?.let { s ->
+      AssistChip(
+        onClick = { onAcceptSuggestion(s) },
+        label = { Text(stringResource(R.string.categories_suggestion, s)) },
+        leadingIcon = { Icon(Icons.Outlined.Check, contentDescription = null) },
+        modifier = Modifier.heightIn(min = 48.dp),
+      )
     }
     AnimatedVisibility(isExpanded) {
       Column(Modifier.padding(start = Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {

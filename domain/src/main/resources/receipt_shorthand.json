@@ -2,6 +2,257 @@
   "note": "Costco receipt shorthand for ReceiptNameDecoder. Each group gives its entries a category (an Insights category name, or null for brands and describing words) and a weight: 3 or more for a specific product word (MLK, YGRT, CHS), 2 for a fairly specific one, 1 for a generic hint; Frozen markers (FRZN) weigh 8 so frozen chicken lands in Frozen. Keys are uppercase receipt tokens; a key with a space is a phrase matched across consecutive tokens (longest first). Values are the readable expansion. Add a line to teach the decoder a new word; brand words must stay in a null group so they never decide a category.",
   "groups": [
     {
+      "category": "Bakery",
+      "weight": 3,
+      "entries": {
+        "CROISSANTS": "Croissants",
+        "MUFFINS": "Muffins",
+        "BAGELS": "Bagels",
+        "TORTILLAS": "Tortillas",
+        "CHURRO": "Churro",
+        "CONCHA": "Concha",
+        "PANETTONE": "Panettone"
+      }
+    },
+    {
+      "category": "Snacks",
+      "weight": 3,
+      "entries": {
+        "CLIF": "Clif",
+        "RXBAR": "RXBAR",
+        "CHEEZ IT": "Cheez-It",
+        "CHEEZIT": "Cheez-It",
+        "PIRATES BOOTY": "Pirate's Booty",
+        "SKINNY POP": "SkinnyPop",
+        "SKINNYPOP": "SkinnyPop",
+        "KETTLE CHIPS": "Kettle Chips",
+        "POTATO CHIPS": "Potato Chips",
+        "SEAWEED SNACK": "Seaweed Snack",
+        "RICE CRACKER": "Rice Cracker"
+      }
+    },
+    {
+      "category": "Produce",
+      "weight": 2,
+      "entries": {
+        "TOFU": "Tofu",
+        "HERB": "Herb"
+      }
+    },
+    {
+      "category": "Produce",
+      "weight": 3,
+      "entries": {
+        "CABBAGE": "Cabbage",
+        "BOK CHOY": "Bok Choy",
+        "NAPA CABBAGE": "Napa Cabbage",
+        "DAIKON": "Daikon",
+        "JICAMA": "Jicama",
+        "PLANTAIN": "Plantain",
+        "TOMATILLO": "Tomatillo",
+        "JALAPENO": "Jalapeno",
+        "SCALLION": "Scallion",
+        "SHALLOT": "Shallot",
+        "LEEK": "Leek",
+        "OKRA": "Okra",
+        "PERSIMMON": "Persimmon",
+        "LYCHEE": "Lychee",
+        "GUAVA": "Guava",
+        "PAPAYA": "Papaya",
+        "DRAGON FRUIT": "Dragon Fruit"
+      }
+    },
+    {
+      "category": "Frozen",
+      "weight": 2,
+      "entries": {
+        "ENCHILADA": "Enchilada",
+        "QUESADILLA": "Quesadilla"
+      }
+    },
+    {
+      "category": "Frozen",
+      "weight": 3,
+      "entries": {
+        "SAMOSA": "Samosa",
+        "WONTON": "Wonton",
+        "BAO": "Bao",
+        "EMPANADA": "Empanada",
+        "TAMALE": "Tamale",
+        "PUPUSA": "Pupusa",
+        "PIEROGI": "Pierogi",
+        "FALAFEL": "Falafel",
+        "SPRING ROLL": "Spring Roll",
+        "FRIED RICE": "Fried Rice",
+        "XIAO LONG BAO": "Xiao Long Bao",
+        "DUMPLINGS": "Dumplings"
+      }
+    },
+    {
+      "category": "Meat & Seafood",
+      "weight": 2,
+      "entries": {
+        "SUSHI": "Sushi",
+        "POKE": "Poke",
+        "CRMBL": "Crumbles"
+      }
+    },
+    {
+      "category": "Meat & Seafood",
+      "weight": 3,
+      "entries": {
+        "BULGOGI": "Bulgogi",
+        "KALBI": "Kalbi",
+        "GALBI": "Galbi",
+        "CARNITAS": "Carnitas",
+        "BARBACOA": "Barbacoa",
+        "PASTRAMI": "Pastrami",
+        "ROTISS": "Rotisserie",
+        "ROTISSERIE CHICKEN": "Rotisserie Chicken",
+        "CHICKEN BAKE": "Chicken Bake"
+      }
+    },
+    {
+      "category": "Pantry",
+      "weight": 3,
+      "entries": {
+        "KIMCHI": "Kimchi",
+        "CABBAGE KIMCHI": "Cabbage Kimchi",
+        "NAPA CABBAGE KIMCHI": "Napa Cabbage Kimchi",
+        "UDON": "Udon",
+        "SOBA": "Soba",
+        "MISO": "Miso",
+        "CURRY": "Curry",
+        "MASALA": "Masala",
+        "TIKKA": "Tikka",
+        "GOCHUJANG": "Gochujang",
+        "TAHINI": "Tahini",
+        "HUMMUS": "Hummus",
+        "PHO": "Pho",
+        "COUSCOUS": "Couscous",
+        "HARISSA": "Harissa",
+        "GHEE": "Ghee",
+        "DAL": "Dal",
+        "DAAL": "Daal",
+        "TAMARIND": "Tamarind",
+        "NORI": "Nori",
+        "TERIYAKI": "Teriyaki",
+        "CHANA": "Chana",
+        "GNOCCHI": "Gnocchi",
+        "TORTELLINI": "Tortellini",
+        "PAD THAI": "Pad Thai",
+        "COCONUT MILK": "Coconut Milk",
+        "CHOW MEIN": "Chow Mein",
+        "LO MEIN": "Lo Mein",
+        "FISH SAUCE": "Fish Sauce",
+        "OYSTER SAUCE": "Oyster Sauce",
+        "CHEERIOS": "Cheerios",
+        "RAISIN BRAN": "Raisin Bran",
+        "HONEY NUT": "Honey Nut",
+        "SPAM": "Spam",
+        "LENTIL": "Lentil",
+        "LENTILS": "Lentils",
+        "VERMICELLI": "Vermicelli",
+        "RICE NOODLE": "Rice Noodle",
+        "INSTANT NOODLE": "Instant Noodle",
+        "SALSA VERDE": "Salsa Verde",
+        "ENCHILADA SAUCE": "Enchilada Sauce",
+        "REFRIED BEANS": "Refried Beans",
+        "GUACAMOLE": "Guacamole",
+        "GUAC": "Guacamole",
+        "PIZZA SAUCE": "Pizza Sauce"
+      }
+    },
+    {
+      "category": "Alcohol",
+      "weight": 3,
+      "entries": {
+        "MODELO": "Modelo",
+        "CORONA": "Corona",
+        "MICHELOB": "Michelob",
+        "HEINEKEN": "Heineken",
+        "STELLA": "Stella",
+        "KS VODKA": "Kirkland Signature Vodka",
+        "BLANC": "Blanc",
+        "NOIR": "Noir",
+        "GRIGIO": "Grigio",
+        "RESERVA": "Reserva"
+      }
+    },
+    {
+      "category": "Beverages",
+      "weight": 3,
+      "entries": {
+        "WATR": "Water",
+        "BTL WTR": "Bottled Water",
+        "BOTTLED WATER": "Bottled Water",
+        "SPRKLNG WTR": "Sparkling Water",
+        "SPARKLING WATER": "Sparkling Water",
+        "STARBUCKS": "Starbucks",
+        "NESCAFE": "Nescafe",
+        "FIJI": "Fiji",
+        "SMARTWATER": "Smartwater",
+        "ESSENTIA": "Essentia",
+        "TOPO CHICO": "Topo Chico",
+        "LIQUID IV": "Liquid I.V.",
+        "BODYARMOR": "Bodyarmor",
+        "VITAMINWATER": "Vitaminwater",
+        "OAT BEV": "Oat Beverage",
+        "ALMOND BEV": "Almond Beverage",
+        "ALMD BEV": "Almond Beverage",
+        "COCONUT MILK BEV": "Coconut Milk Beverage"
+      }
+    },
+    {
+      "category": "Dairy & Eggs",
+      "weight": 1,
+      "entries": {
+        "SKM": "Skim",
+        "SKIM": "Skim"
+      }
+    },
+    {
+      "category": "Dairy & Eggs",
+      "weight": 2,
+      "entries": {
+        "TILLAMOOK": "Tillamook"
+      }
+    },
+    {
+      "category": "Dairy & Eggs",
+      "weight": 3,
+      "entries": {
+        "MK": "Milk",
+        "WH MK": "Whole Milk",
+        "WH MLK": "Whole Milk",
+        "WH MILK": "Whole Milk",
+        "WHL MK": "Whole Milk",
+        "WHL MLK": "Whole Milk",
+        "2% MK": "2% Milk",
+        "1% MK": "1% Milk",
+        "SKM MLK": "Skim Milk",
+        "SKM MK": "Skim Milk",
+        "SKIM MILK": "Skim Milk",
+        "PANEER": "Paneer",
+        "BURRATA": "Burrata",
+        "LABNEH": "Labneh",
+        "HALLOUMI": "Halloumi",
+        "TZATZIKI": "Tzatziki",
+        "CHOBANI": "Chobani",
+        "KERRYGOLD": "Kerrygold",
+        "OIKOS": "Oikos",
+        "SIGGI": "Siggi's",
+        "DANNON": "Dannon",
+        "CAGE FREE": "Cage Free",
+        "LG EGGS": "Large Eggs",
+        "GRK YGRT": "Greek Yogurt",
+        "GREEK YOGURT": "Greek Yogurt",
+        "COTTAGE CHEESE": "Cottage Cheese",
+        "SHRD CHS": "Shredded Cheese",
+        "SHREDDED CHEESE": "Shredded Cheese"
+      }
+    },
+    {
       "category": null,
       "weight": 0,
       "entries": {

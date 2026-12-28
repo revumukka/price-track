@@ -274,6 +274,79 @@ class ReceiptNameDecoderTest {
     assertEquals(c.HOME, cat.categorize("5", "KS GAS GRILL"))
   }
 
+  // 2.6.2: failures seen on real receipts (rewritten as synthetic strings)
+
+  @Test
+  fun fused_receipt_tokens_and_leading_stars() {
+    listOf("KSWTR40PK", "***KSWTR40PK", "* KSWTR40PK").forEach { text ->
+      val d = ReceiptNameDecoder.decode(text)
+      assertEquals(text, "Kirkland Signature Water, 40 pk", d.readable)
+      assertEquals(text, c.BEVERAGES, d.category)
+      assertTrue(text, d.confidence >= CategoryResolver.HIGH_CONFIDENCE)
+    }
+    assertEquals("Kirkland Signature Eggs, 24 ct", ReceiptNameDecoder.decode("KS24CTEGGS").readable)
+    // Words with digits but no unit stay whole.
+    assertEquals("PS5 Console", ReceiptNameDecoder.decode("PS5 CONSOLE").readable)
+    assertEquals("Vitamin D3", ReceiptNameDecoder.decode("VIT D3").readable)
+    // Real words never split into dictionary pieces.
+    assertEquals("Brandywine", ReceiptNameDecoder.decode("BRANDYWINE").readable)
+  }
+
+  @Test
+  fun whole_milk_only_pairs_wh_with_milk() {
+    val d = ReceiptNameDecoder.decode("KS ORG WH MK")
+    assertEquals("Kirkland Signature Organic Whole Milk", d.readable)
+    assertEquals(c.DAIRY, d.category)
+    assertTrue(d.confidence >= CategoryResolver.HIGH_CONFIDENCE)
+    assertEquals("Kirkland Signature Organic Whole Milk", ReceiptNameDecoder.decode("KS ORG WH MLK").readable)
+    assertEquals(c.DAIRY, ReceiptNameDecoder.decode("KS 2% MK").category)
+    assertEquals("Skim Milk", ReceiptNameDecoder.decode("SKM MLK").readable)
+    // WH alone means nothing.
+    assertEquals("WH Zorb", ReceiptNameDecoder.decode("WH ZORB").readable)
+    assertNull(ReceiptNameDecoder.decode("WH ZORB").category)
+  }
+
+  @Test
+  fun kimchi_and_world_foods_are_groceries() {
+    listOf("KIMCHI", "Jongga Sliced Napa Cabbage Kimchi, 52.9 oz", "ORG TOFU", "KS UDON 6PK", "HUMMUS 2PK", "BIBIGO GYOZA", "PANEER", "BULGOGI", "NAAN 8CT", "MOCHI").forEach { text ->
+      val d = ReceiptNameDecoder.decode(text)
+      assertTrue("$text -> ${d.category}", d.category in setOf(c.PANTRY, c.PRODUCE, c.DAIRY, c.MEAT, c.FROZEN, c.BAKERY))
+    }
+    assertEquals(c.PANTRY, ReceiptNameDecoder.decode("Jongga Sliced Napa Cabbage Kimchi, 52.9 oz").category)
+  }
+
+  @Test
+  fun a_size_after_a_food_word_raises_confidence() {
+    assertTrue(ReceiptNameDecoder.decode("KS SALSA 2PK").confidence > ReceiptNameDecoder.decode("KS SALSA").confidence)
+  }
+
+  @Test
+  fun reserve_alone_is_not_guessed() {
+    // "Reserve" could be wine, liquor or a bakery or furniture line: never a confident category.
+    val d = ReceiptNameDecoder.decode("RESERVE")
+    assertTrue("${d.category} ${d.confidence}", d.category == null || d.confidence < CategoryResolver.HIGH_CONFIDENCE)
+    assertEquals(c.ALCOHOL, ReceiptNameDecoder.decode("KS RESERVE CAB SAUV").category)
+  }
+
+  @Test
+  fun resolver_reads_the_costco_name_when_the_breadcrumb_is_missing() {
+    val receipt = ReceiptNameDecoder.decode("KIMCHI")
+    val name = ReceiptNameDecoder.decode("Jongga Sliced Napa Cabbage Kimchi, 52.9 oz")
+    val r = CategoryResolver.resolve(CategoryEvidence(decoded = ReceiptNameDecoder.decode("JNG KMCH"), nameDecoded = name))
+    assertEquals(c.PANTRY, r.category)
+    assertTrue(r.source == CategorySource.DECODER_HIGH || r.source == CategorySource.DECODER_LOW)
+    // A mapped breadcrumb still wins over any decode.
+    assertEquals(c.HOME, CategoryResolver.resolve(CategoryEvidence(costco = c.HOME, decoded = receipt, nameDecoded = name)).category)
+    // The surer of the two reads counts.
+    val weak = DecodedName("x", c.SNACKS, 0.2)
+    val strong = DecodedName("y", c.DAIRY, 0.9)
+    assertEquals(strong, CategoryResolver.bestDecoded(weak, strong, null))
+    assertNull(CategoryResolver.bestDecoded(DecodedName("z", null, 0.0)))
+    // Insights reads the readable name too, and an item_info Other no longer blocks a better answer.
+    val cat = Categorizer(departments = emptyMap(), automatic = mapOf("9" to c.OTHER), names = mapOf("9" to "Jongga Sliced Napa Cabbage Kimchi, 52.9 oz"))
+    assertEquals(c.PANTRY, cat.categorize("9", "JNG KMCH"))
+  }
+
   // CostcoBreadcrumbs
 
   @Test
@@ -310,6 +383,59 @@ class ReceiptNameDecoderTest {
     assertNull(CostcoBreadcrumbs.categoryFor(listOf("Grocery")))
     assertNull(CostcoBreadcrumbs.categoryFor(emptyList()))
     assertTrue(Categories.ALL.containsAll(CostcoBreadcrumbs.map.values))
+  }
+
+  @Test
+  fun breadcrumbs_cover_every_costco_top_level() {
+    mapOf(
+      "Grocery > Pantry & Dry Goods > Pasta, Rice & Grains" to c.PANTRY,
+      "Grocery > Snacks" to c.SNACKS,
+      "Grocery > Beverages & Water > Sparkling Water" to c.BEVERAGES,
+      "Grocery > Coffee" to c.BEVERAGES,
+      "Grocery > Breakfast" to c.PANTRY,
+      "Grocery > Candy" to c.SNACKS,
+      "Grocery > Meat & Seafood > Beef" to c.MEAT,
+      "Grocery > Bakery & Desserts" to c.BAKERY,
+      "Grocery > Dairy & Eggs" to c.DAIRY,
+      "Grocery > Frozen" to c.FROZEN,
+      "Grocery > Produce" to c.PRODUCE,
+      "Health & Personal Care > Vitamins & Supplements" to c.HEALTH,
+      "Household > Paper & Plastic" to c.PAPER,
+      "Household > Laundry" to c.HOUSEHOLD,
+      "Household > Cleaning" to c.HOUSEHOLD,
+      "Baby > Diapers & Wipes" to c.BABY,
+      "Pet Supplies > Dog Food" to c.PET,
+      "Electronics > Televisions" to c.ELECTRONICS,
+      "Appliances > Refrigerators" to c.HOME,
+      "Furniture > Living Room" to c.HOME,
+      "Home & Kitchen > Cookware" to c.HOME,
+      "Patio & Garden > Grills" to c.HOME,
+      "Clothing > Men's" to c.APPAREL,
+      "Jewelry" to c.APPAREL,
+      "Toys" to c.HOME,
+      "Office > Office Supplies" to c.HOUSEHOLD,
+      "Automotive > Tires" to c.OTHER,
+      "Automotive > Car Care" to c.OTHER,
+      "Gift Cards" to c.OTHER,
+      "Floral" to c.HOME,
+      "Wine & Liquor > Red Wine" to c.ALCOHOL,
+      "Pharmacy" to c.PHARMACY,
+    ).forEach { (path, want) -> assertEquals(path, want, CostcoBreadcrumbs.categoryFor(listOf(path))) }
+  }
+
+  @Test
+  fun breadcrumbs_deepest_known_segment_wins_and_unmapped_paths_are_reported() {
+    // Household alone is Household; its Paper & Plastic aisle is Paper Goods.
+    assertEquals(c.PAPER, CostcoBreadcrumbs.categoryFor(listOf("Household", "Paper & Plastic", "Some New Shelf")))
+    assertEquals(c.FROZEN, CostcoBreadcrumbs.categoryFor(listOf("Grocery", "Meat & Seafood", "Frozen Seafood")))
+    // Broad aisles defer to a deeper crumb, and alone they map to nothing.
+    assertEquals(c.DAIRY, CostcoBreadcrumbs.categoryFor(listOf("Grocery", "Deli", "Cheese")))
+    assertNull(CostcoBreadcrumbs.categoryFor(listOf("Grocery", "Deli")))
+    assertEquals(c.HOME, CostcoBreadcrumbs.categoryFor(listOf("PATIO LAWN AND GARDEN")))
+    assertNull(CostcoBreadcrumbs.unmappedPath(listOf("Grocery", "Deli")))
+    assertNull(CostcoBreadcrumbs.unmappedPath(listOf("Grocery > Dairy & Eggs")))
+    assertNull(CostcoBreadcrumbs.unmappedPath(emptyList()))
+    assertEquals("Grocery > Mystery Aisle", CostcoBreadcrumbs.unmappedPath(listOf("Grocery > Mystery Aisle")))
   }
 
   // CategoryResolver

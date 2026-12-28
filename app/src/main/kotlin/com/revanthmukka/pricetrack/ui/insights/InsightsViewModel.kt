@@ -12,7 +12,9 @@ import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
 import com.revanthmukka.pricetrack.data.repo.InsightsRepository
 import com.revanthmukka.pricetrack.data.repo.ItemInfoRepository
 import com.revanthmukka.pricetrack.data.repo.RecategorizeProgress
+import com.revanthmukka.pricetrack.domain.insights.Categories
 import com.revanthmukka.pricetrack.domain.insights.Categorizer
+import com.revanthmukka.pricetrack.domain.insights.CategoryResolver
 import com.revanthmukka.pricetrack.domain.insights.InsightsCsv
 import com.revanthmukka.pricetrack.domain.insights.InsightsFilter
 import com.revanthmukka.pricetrack.domain.insights.ItemKey
@@ -108,6 +110,8 @@ data class CategoryItem(
   val trips: Int,
   val last: LocalDate,
   val purchases: List<PurchaseLine>,
+  /** In Other: the category this item probably belongs in (one tap accepts it), or null. */
+  val suggestion: String? = null,
 )
 
 /** A category for the current filters: total, units and its items (most money first). */
@@ -128,7 +132,27 @@ fun readableName(
 fun categorizer(
   overrides: Map<String, String>,
   info: Map<String, ItemInfoEntity>,
-): Categorizer = Categorizer(overrides, automatic = info.mapValues { it.value.category })
+): Categorizer =
+  Categorizer(
+    overrides,
+    automatic = info.mapValues { it.value.category },
+    names = info.mapValues { (_, i) -> i.costcoName.ifBlank { i.readableName } },
+  )
+
+/**
+ * Where an item in Other probably belongs: [suggested] (an outside suggestion, e.g. on-device AI)
+ * first, else the decoder over its readable name and receipt text. Null without an item number.
+ */
+fun suggestCategory(
+  itemNumber: String,
+  name: String,
+  description: String,
+  suggested: String? = null,
+): String? {
+  if (itemNumber.isBlank()) return null
+  suggested?.trim()?.takeIf { it.isNotEmpty() && it != Categories.OTHER }?.let { return it }
+  return CategoryResolver.bestDecoded(ReceiptNameDecoder.decode(name), ReceiptNameDecoder.decode(description))?.category?.takeIf { it != Categories.GAS }
+}
 
 /** Member and store filters only apply when there is more than one to pick from. */
 private fun effectiveFilter(
@@ -154,6 +178,7 @@ fun categoryDetail(
   accounts: List<AccountEntity>,
   requested: InsightsFilter,
   today: LocalDate,
+  suggestions: Map<String, String> = emptyMap(),
 ): CategoryDetail {
   val (filter, _) = effectiveFilter(lines, accounts, requested)
   val categorize = categorizer(overrides, info)
@@ -165,16 +190,18 @@ fun categoryDetail(
       .map { (key, l) ->
         val sorted = l.sortedWith(newestFirst)
         val latest = sorted.first()
+        val name = readableName(latest.description, info[latest.itemNumber])
         CategoryItem(
           key = key,
           itemNumber = latest.itemNumber,
           description = latest.description,
-          name = readableName(latest.description, info[latest.itemNumber]),
+          name = name,
           cents = l.sumOf { it.totalCents },
           qty = l.sumOf { it.qty },
           trips = l.mapTo(HashSet()) { it.receiptId }.size,
           last = latest.date,
           purchases = sorted,
+          suggestion = if (category == Categories.OTHER) suggestCategory(latest.itemNumber, name, latest.description, suggestions[latest.itemNumber]) else null,
         )
       }.sortedWith(compareByDescending<CategoryItem> { it.cents }.thenBy { it.name })
   return CategoryDetail(category, inCategory.sumOf { it.totalCents }, inCategory.sumOf { it.qty }, items)
@@ -360,6 +387,16 @@ class InsightsViewModel
       viewModelScope.launch {
         numbers.forEach { repo.setCategory(it, category) }
         messages.send(if (numbers.size == 1) "Moved 1 item to $category" else "Moved ${numbers.size} items to $category")
+      }
+    }
+
+    /** Review Other: sticks each suggested category (item number to category) as the user's choice. */
+    fun acceptSuggestions(accepted: Map<String, String>) {
+      val picks = accepted.filter { (n, c) -> n.isNotBlank() && c.isNotBlank() }
+      if (picks.isEmpty()) return
+      viewModelScope.launch {
+        picks.forEach { (n, c) -> repo.setCategory(n, c) }
+        messages.send(if (picks.size == 1) "Moved 1 item to ${picks.values.first()}" else "Sorted ${picks.size} items out of Other")
       }
     }
 
