@@ -19,9 +19,9 @@ available as a separate Costco-only app.
 | --- | --- | --- |
 | ![Home on the cover screen](docs/screenshots/adjustments-cover-light.png) | ![Dark mode](docs/screenshots/adjustments-cover-dark.png) | ![Inner screen](docs/screenshots/adjustments-inner-light.png) |
 
-| Several stores | Stores in Settings |
-| --- | --- |
-| ![Multi-store home](docs/screenshots/multistore-compact.png) | ![Multi-store on the inner screen](docs/screenshots/multistore-expanded.png) |
+| Stores tab | Add a store | Before you sign in | Several stores |
+| --- | --- | --- | --- |
+| ![Stores tab](docs/screenshots/stores-compact.png) | ![Pick a store](docs/screenshots/add-store-pick-compact.png) | ![Trust step](docs/screenshots/add-store-trust-compact.png) | ![Multi-store home](docs/screenshots/multistore-compact.png) |
 
 | Share an order email | Tap to check a blocked price | Price drop found | How to claim |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ emulator with synthetic data.
 | Best Buy | Price match within 15 days (60 with My Best Buy Plus or Total) | Share an order email or link, scan a barcode, manual | Best Buy's official Products API with your own free key; tap to check without one |
 | Target | Price match within 14 days; holiday rule (bought Nov 1 to Dec 24, claim until Dec 24) | Share, scan, manual | One polite page check, tap to check if blocked |
 | Home Depot | Price match within 30 days | Share, scan, manual | Tap to check (automatic checks are usually blocked) |
-| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Share, scan, manual | Instant Savings book pages you share (screenshots or a pasted list), plus page checks and tap to check |
+| Sam's Club | No official policy; club manager discretion (default 14 days, editable) | Sign in to samsclub.com in the app (in-club and online purchase history, new in 2.6.0), share, scan, manual | Instant Savings checked on samsclub.com for what you bought, Instant Savings book pages you share, tap to check |
 | Walmart | No price adjustments; return and rebuy within 90 days (30 for most electronics) | Share, scan, manual | One polite page check, tap to check if blocked |
 | Amazon | No price adjustments; return and rebuy within about 30 days of delivery | Share, manual | Tap to check |
 
@@ -64,17 +64,24 @@ Every store card has a **How to claim** sheet with the store's instructions and 
 3. **Barcode**: scan a UPC with the Google code scanner (no camera permission needed). With a Best Buy
    key, Best Buy products are looked up automatically.
 4. **Manual entry** for anything else.
-5. **Members**: add the people who shop with a short wizard (who shops with this card, the membership
-   number typed or scanned from the card, which store, and an optional Costco sign-in). Assign any
-   purchase to a member, so you know whose card to bring when you claim.
-6. **Costco sync**: sign in to costco.com inside the app (you type your own credentials and complete
-   any verification yourself; the password is never stored). Several member accounts are supported,
-   each with its own isolated sign-in.
+5. **Stores tab**: every store you added, with a status (Connected, Syncing, Needs sign-in, Needs you,
+   Card only, Site changed), receipts and last sync, and **Show card**, **Sync** and **Fix**. **Add a
+   store** is one flow everywhere: pick the store (or scan a card; the app guesses the store and asks
+   you to confirm), choose **Import receipts** or **Card only**, read what is read and that your
+   password stays on the phone, sign in on the store's website, review the trips found, done. People
+   are optional ("Whose card?"), so one person can have Costco and Sam's Club. **Fix** reopens the
+   same store sign-in and never adds a duplicate. Settings is the gear on Stores and Home.
+6. **Costco and Sam's Club sync**: sign in to costco.com or samsclub.com inside the app (you type your
+   own credentials and complete any verification yourself; the password is never stored). Each store
+   account has its own isolated sign-in. Sam's Club reads the in-club and online purchase history the
+   site shows you; if it asks you to prove you're human, the store shows **Needs you** until you
+   finish it. Sam's adjustments are up to the club, so suggestions say "May be eligible, ask Member
+   Services".
 7. **Full Costco history**: a member's first sync reads every receipt Costco keeps (in 92-day steps,
    about 3 years back at most), including gas station receipts and Costco.com orders. Later syncs only
    read from the last receipt minus 35 days. Long imports save as they go: tap **Stop, continue
-   later** or close the app, and the next sync picks up where it stopped. Settings, Members shows
-   "Receipts: 312 since Mar 2024" and **Re-import full history**.
+   later** or close the app, and the next sync picks up where it stopped. The Stores tab shows
+   "312 receipts" and the store menu has **Re-import full history**.
 
 Purchases are de-duplicated by store, order number and product id, so sharing the same email twice
 never creates duplicates.
@@ -138,7 +145,7 @@ refresh button and Ctrl+R do the same.
   delivered items.
 - **Show card**: a bright, full-screen Code 128 barcode of a member's membership number with the
   number in large text, for the register. Swipe between members. Open it from the card icon on Home,
-  Settings, Members, the launcher shortcut **Show my card**, or the Quick Settings tile. The screen goes
+  the Stores tab, the launcher shortcut **Show my card**, or the Quick Settings tile. The screen goes
   to full brightness while it's shown. If a register can't scan it, use the store's official app or
   your physical card. Numbers are shown masked (last 4 digits) everywhere else.
 - **Receipt barcode**: each receipt shows its own barcode on top (the Costco receipt barcode, or the
@@ -269,8 +276,11 @@ and fall back to the debug key when it is missing. Never commit keystores or pas
 - Store policies are summarized and can change; check the store's policy page before you go.
 - Most store sites block automated price checks; those stores rely on tap to check.
 - Email layouts vary. The review screen lets you fix anything the parser missed.
-- Sam's Club Instant Savings need you to bring in the pages (screenshots or a list); they are not
-  fetched automatically.
+- Sam's Club import and Instant Savings checks are new in 2.6.0 and learn the site's format on the
+  first real run; use **Copy diagnostics** on the Sam's Club screen if something is missing. Pull to
+  refresh does not sync Sam's Club yet; tap **Sync** on the Stores tab.
+- Sign-in import is Costco and Sam's Club only for now; other stores are cards only ("Coming soon").
+- **Show card** draws a Code 128 barcode, whatever format the card was scanned in.
 - Walmart electronics use the 30-day return window only if you pick that tier for the store.
 - Store detection from a membership number is a best guess (Costco and Sam's Club number shapes);
   pick the store if it's wrong. Some registers may not accept a phone barcode.

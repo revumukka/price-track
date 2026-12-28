@@ -18,8 +18,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,7 +64,6 @@ import com.revanthmukka.pricetrack.data.settings.AppSettings
 import com.revanthmukka.pricetrack.data.settings.SettingsRepository
 import com.revanthmukka.pricetrack.domain.Money
 import com.revanthmukka.pricetrack.domain.export.ExportCodec
-import com.revanthmukka.pricetrack.ui.AccountsViewModel
 import com.revanthmukka.pricetrack.ui.common.DocumentReader
 import com.revanthmukka.pricetrack.ui.theme.Spacing
 import com.revanthmukka.pricetrack.ui.update.UpdateEvent
@@ -152,12 +155,9 @@ class SettingsViewModel
 @Composable
 fun SettingsScreen(
   snackbar: SnackbarHostState,
-  onOpenWizard: (Long) -> Unit = {},
-  onShowCard: (Long) -> Unit = {},
-  onConnectCostco: (Long) -> Unit = {},
+  onBack: (() -> Unit)? = null,
   onOpenUpdate: () -> Unit = {},
   viewModel: SettingsViewModel = hiltViewModel(),
-  accountsViewModel: AccountsViewModel = hiltViewModel(),
   updateViewModel: UpdateViewModel = hiltViewModel(),
   refreshVm: com.revanthmukka.pricetrack.ui.sync.RefreshViewModel = hiltViewModel(),
 ) {
@@ -178,7 +178,6 @@ fun SettingsScreen(
       }
     }
   }
-  LaunchedEffect(accountsViewModel) { accountsViewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
   LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
   val exportLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -197,7 +196,18 @@ fun SettingsScreen(
     }
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
-    topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_settings)) }) },
+    topBar = {
+      TopAppBar(
+        title = { Text(stringResource(R.string.nav_settings)) },
+        navigationIcon = {
+          if (onBack != null) {
+            IconButton(onClick = onBack) {
+              Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back))
+            }
+          }
+        },
+      )
+    },
   ) { padding ->
     val current = s ?: return@Scaffold
     com.revanthmukka.pricetrack.ui.common.RefreshableBox(
@@ -213,11 +223,6 @@ fun SettingsScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Column(Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth()) {
-          Section(stringResource(R.string.settings_members))
-          MembersSection(accountsViewModel, snackbar, onOpenWizard = onOpenWizard, onShowCard = onShowCard, onConnectCostco = onConnectCostco)
-          Spacer(Modifier.height(Spacing.sm))
-          Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
           Section(stringResource(R.string.settings_stores))
           Text(stringResource(R.string.stores_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           setups.forEach { setup -> StoreRow(setup, onClick = { editingStore = setup.id }) }

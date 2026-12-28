@@ -34,6 +34,7 @@
   <string name="cd_store_actions">More for %1$s</string>
   <string name="store_disconnected">Disconnected %1$s</string>
   <string name="store_removed">Removed %1$s</string>
+  <string name="connect_sams">Connect Sam\'s Club for Instant Savings</string>
   <string name="stores_shared_session">This phone keeps one store sign-in at a time.</string>
 
   <!-- Add flow -->

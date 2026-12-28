@@ -15,7 +15,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Savings
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -58,7 +58,6 @@ import com.revanthmukka.pricetrack.ui.history.HistoryScreen
 import com.revanthmukka.pricetrack.ui.intake.PurchaseEditorScreen
 import com.revanthmukka.pricetrack.ui.intake.SavingsBookScreen
 import com.revanthmukka.pricetrack.ui.members.MemberWizardHost
-import com.revanthmukka.pricetrack.ui.members.wizardTargetForAdd
 import com.revanthmukka.pricetrack.ui.pricecheck.CheckQueueScreen
 import com.revanthmukka.pricetrack.ui.pricecheck.PriceCheckScreen
 import com.revanthmukka.pricetrack.ui.receipts.ReceiptsScreen
@@ -73,6 +72,7 @@ import kotlin.reflect.KClass
 object OpenTargets {
   const val CARD = "card"
   const val SYNC_PREFIX = "sync:"
+  const val ADD_STORE = "add_store"
 }
 
 @Serializable data object AdjustmentsRoute
@@ -84,6 +84,24 @@ object OpenTargets {
 @Serializable data object HistoryRoute
 
 @Serializable data object SettingsRoute
+
+/** Stores: every store account (sign-ins and cards). A top-level tab; Settings opens from its gear. */
+@Serializable data object StoresRoute
+
+/**
+ * The one "Add a store" flow. [store] set skips the picker ("Connect Sam's Club"); [accountId] > 0 is
+ * Fix (that account's website again, never a new account); [cardOnly] is "Just add a card".
+ */
+@Serializable data class AddStoreRoute(
+  val store: String = "",
+  val accountId: Long = -1,
+  val cardOnly: Boolean = false,
+)
+
+/** The visible samsclub.com sign-in and purchase history import for one store account. */
+@Serializable data class SamsSyncRoute(
+  val accountId: Long,
+)
 
 /** Savings: opened from History on compact windows, also a rail/drawer destination on wider ones. */
 @Serializable data object SavingsRoute
@@ -150,7 +168,7 @@ enum class TopLevel(
   RECEIPTS(ReceiptsRoute, ReceiptsRoute::class, R.string.nav_receipts, Icons.AutoMirrored.Outlined.ReceiptLong),
   DEALS(DealsRoute, DealsRoute::class, R.string.nav_deals, Icons.Outlined.LocalOffer),
   HISTORY(HistoryRoute, HistoryRoute::class, R.string.nav_history, Icons.Outlined.History),
-  SETTINGS(SettingsRoute, SettingsRoute::class, R.string.nav_settings, Icons.Outlined.Settings),
+  STORES(StoresRoute, StoresRoute::class, R.string.nav_stores, Icons.Outlined.Storefront),
 }
 
 /**
@@ -255,6 +273,7 @@ fun AppRoot(instanceId: String = "") {
       request == com.revanthmukka.pricetrack.notifications.Notifier.OPEN_CHECK_QUEUE -> navController.navigate(CheckQueueRoute)
       request == OpenTargets.CARD -> navController.navigate(MemberCardRoute()) { launchSingleTop = true }
       request == com.revanthmukka.pricetrack.notifications.Notifier.OPEN_UPDATE -> showUpdate = true
+      request == OpenTargets.ADD_STORE -> navController.navigate(AddStoreRoute()) { launchSingleTop = true }
       request.startsWith(OpenTargets.SYNC_PREFIX) ->
         request.removePrefix(OpenTargets.SYNC_PREFIX).toLongOrNull()?.let { navController.navigate(CostcoSyncRoute(accountId = it)) }
       else -> return@LaunchedEffect
@@ -321,8 +340,12 @@ fun AppRoot(instanceId: String = "") {
     target = wizard,
     viewModel = accountsViewModel,
     onTarget = { wizard = it },
-    onConnectCostco = { id -> navController.navigate(CostcoSyncRoute(accountId = id)) },
+    onConnectCostco = { id -> navController.navigate(AddStoreRoute(store = StoreIds.COSTCO, accountId = id)) },
   )
+  // A store account's website: Costco or Sam's Club (the only stores with a sign-in import).
+  val openStoreSite: (String, Long) -> Unit = { store, id ->
+    navController.navigate(if (store == StoreIds.SAMS_CLUB) SamsSyncRoute(id) else CostcoSyncRoute(accountId = id))
+  }
   // One Costco member: go straight to its sign-in. Several: ask which one (or sync them all).
   val openSync: () -> Unit = {
     if (costcoMembers.size > 1) pickingSyncAccount = true else navController.navigate(CostcoSyncRoute(costcoMembers.firstOrNull()?.id ?: -1))
@@ -355,8 +378,12 @@ fun AppRoot(instanceId: String = "") {
   }
 
   // Costco.com prices, looked up in a hidden page while the app is open (never on a visible Costco page).
-  val onCostcoPage = destination?.hasRoute(CostcoSyncRoute::class) == true || destination?.hasRoute(CostcoPricesRoute::class) == true
+  val onCostcoPage =
+    destination?.hasRoute(CostcoSyncRoute::class) == true ||
+      destination?.hasRoute(CostcoPricesRoute::class) == true ||
+      destination?.hasRoute(SamsSyncRoute::class) == true
   com.revanthmukka.pricetrack.ui.prices.AutoCostcoPricesHost(suppressed = onCostcoPage)
+  com.revanthmukka.pricetrack.ui.prices.SamsInstantSavingsHost(suppressed = onCostcoPage)
   com.revanthmukka.pricetrack.ui.sync.HiddenReceiptSyncHost(suppressed = onCostcoPage)
   RefreshSnackbars(snackbar, onSignIn = { navController.navigate(CostcoSyncRoute(accountId = it)) })
 
@@ -383,7 +410,8 @@ fun AppRoot(instanceId: String = "") {
           onOpenCheckQueue = { navController.navigate(CheckQueueRoute) },
           onAddPurchase = { navController.navigate(PurchaseEditorRoute()) },
           onShowCard = { navController.navigate(MemberCardRoute()) },
-          onAddMembers = { wizard = wizardTargetForAdd(accounts) },
+          onAddMembers = { navController.navigate(AddStoreRoute()) },
+          onOpenSettings = { navController.navigate(SettingsRoute) { launchSingleTop = true } },
           onSyncMember = { id -> navController.navigate(CostcoSyncRoute(accountId = id)) },
           onShowMemberCard = { navController.navigate(MemberCardRoute(accountId = it)) },
           onShowBarcode = { value, title, subtitle -> navController.navigate(BarcodeRoute(value, title, subtitle)) },
@@ -422,6 +450,8 @@ fun AppRoot(instanceId: String = "") {
           snackbar = snackbar,
           onAddSavingsBook = { navController.navigate(SavingsBookRoute()) },
           onContinueCostcoPrices = { navController.navigate(CostcoPricesRoute()) },
+          onConnectSams =
+            if (accounts.none { it.store == StoreIds.SAMS_CLUB }) ({ navController.navigate(AddStoreRoute(store = StoreIds.SAMS_CLUB)) }) else null,
         )
       }
       composable<CostcoPricesRoute> { com.revanthmukka.pricetrack.ui.prices.CostcoPricesScreen(onBack = { navController.popBackStack() }) }
@@ -434,16 +464,51 @@ fun AppRoot(instanceId: String = "") {
       composable<SettingsRoute> {
         SettingsScreen(
           snackbar = snackbar,
-          onOpenWizard = { wizard = it },
-          onShowCard = { navController.navigate(MemberCardRoute(accountId = it)) },
-          onConnectCostco = { navController.navigate(CostcoSyncRoute(accountId = it)) },
+          onBack = { navController.popBackStack() },
           onOpenUpdate = { showUpdate = true },
+        )
+      }
+      composable<StoresRoute> {
+        com.revanthmukka.pricetrack.ui.stores.StoresScreen(
+          snackbar = snackbar,
+          viewModel = accountsViewModel,
+          actions =
+            com.revanthmukka.pricetrack.ui.stores.StoresActions(
+              onAdd = { navController.navigate(AddStoreRoute()) },
+              onAddCard = { navController.navigate(AddStoreRoute(cardOnly = true)) },
+              onSettings = { navController.navigate(SettingsRoute) { launchSingleTop = true } },
+              onShowCard = { navController.navigate(MemberCardRoute(accountId = it)) },
+              onSync = { a -> openStoreSite(a.store, a.id) },
+              onFix = { a -> navController.navigate(AddStoreRoute(store = a.store, accountId = a.id)) },
+              onEdit = { wizard = it },
+              onMove = accountsViewModel::move,
+              onReimport = { a ->
+                accountsViewModel.reimportHistory(a.id)
+                openStoreSite(a.store, a.id)
+              },
+              onDisconnect = accountsViewModel::signOut,
+              onSaveSuggestion = accountsViewModel::acceptCardSuggestion,
+              onDismissSuggestion = accountsViewModel::dismissCardSuggestion,
+            ),
+        )
+      }
+      composable<AddStoreRoute> {
+        com.revanthmukka.pricetrack.ui.stores.AddStoreScreen(
+          onClose = { navController.popBackStack() },
+          onOpenSignIn = openStoreSite,
+        )
+      }
+      composable<SamsSyncRoute> { entry ->
+        com.revanthmukka.pricetrack.ui.sync.sams.SamsSyncScreen(
+          accountId = entry.toRoute<SamsSyncRoute>().accountId,
+          onBack = { navController.popBackStack() },
+          onDone = { navController.popBackStack() },
         )
       }
       composable<MemberCardRoute> {
         MemberCardScreen(
           onBack = { navController.popBackStack() },
-          onAddCardNumber = { wizard = accounts.firstOrNull()?.id ?: com.revanthmukka.pricetrack.ui.members.WIZARD_NEW },
+          onAddCardNumber = { navController.navigate(AddStoreRoute(cardOnly = true)) },
         )
       }
       composable<BarcodeRoute> { entry -> BarcodeScreen(entry.toRoute(), onBack = { navController.popBackStack() }) }
@@ -451,8 +516,9 @@ fun AppRoot(instanceId: String = "") {
         CostcoSyncScreen(
           onBack = { navController.popBackStack() },
           onDone = {
+            val fromFlow = navController.previousBackStackEntry?.destination?.hasRoute(AddStoreRoute::class) == true
             navController.popBackStack()
-            navController.navigateTopLevel(AdjustmentsRoute)
+            if (!fromFlow) navController.navigateTopLevel(AdjustmentsRoute)
           },
         )
       }

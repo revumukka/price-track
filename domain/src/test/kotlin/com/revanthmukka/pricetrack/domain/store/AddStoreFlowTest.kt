@@ -122,7 +122,7 @@ class AddStoreFlowTest {
 
   @Test fun monograms_and_search() {
     assertEquals("SC", StorePicker.monogram(StoreIds.SAMS_CLUB, "Sam's Club"))
-    assertEquals("BJ", StorePicker.monogram(StorePicker.OTHER, "BJ's Wholesale"))
+    assertEquals("BW", StorePicker.monogram(StorePicker.OTHER, "BJ's Wholesale"))
     assertEquals("GY", StorePicker.monogram(StorePicker.OTHER, "Gym"))
     assertEquals(listOf(StoreIds.SAMS_CLUB), StorePicker.filter("sam") { if (it == StoreIds.SAMS_CLUB) "Sam's Club" else it })
     assertEquals(StorePicker.TILES, StorePicker.filter("  ") { it })

@@ -52,7 +52,7 @@ object StorePicker {
       StoreIds.WALMART -> "WM"
       StoreIds.AMAZON -> "AZ"
       else -> {
-        val words = displayName.split(' ', '-', '\'').filter { it.isNotBlank() && it.first().isLetterOrDigit() }
+        val words = displayName.split(' ', '-').map { it.substringBefore('\'') }.filter { it.isNotBlank() && it.first().isLetterOrDigit() }
         when {
           words.size >= 2 -> "${words[0].first()}${words[1].first()}"
           words.size == 1 -> words[0].take(2)

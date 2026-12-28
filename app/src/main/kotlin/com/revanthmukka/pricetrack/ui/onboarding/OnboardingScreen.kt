@@ -30,7 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,7 +55,6 @@ import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.ui.AccountsViewModel
 import com.revanthmukka.pricetrack.ui.common.AccountChip
 import com.revanthmukka.pricetrack.ui.members.isUntouchedDefault
-import com.revanthmukka.pricetrack.ui.members.wizardTargetForAdd
 import com.revanthmukka.pricetrack.ui.theme.Spacing
 import kotlinx.coroutines.launch
 
@@ -75,13 +74,13 @@ private val pages =
 private const val CONNECT_PAGE = 1
 
 /**
- * Members block on the "Bring in your purchases" page: the people set up so far and one button that
- * opens the member wizard. Skippable; Settings, Members can do it later.
+ * Stores block on the "Bring in your purchases" page: the cards set up so far and one button that
+ * opens the "Add a store" flow. Skippable; the Stores tab can do it later.
  */
 @Composable
 fun OnboardingMembers(
   viewModel: AccountsViewModel,
-  onOpenWizard: (Long) -> Unit,
+  onAddStore: () -> Unit,
 ) {
   val accounts by viewModel.accounts.collectAsStateWithLifecycle()
   Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 480.dp)) {
@@ -92,10 +91,10 @@ fun OnboardingMembers(
       }
       Spacer(Modifier.height(Spacing.sm))
     }
-    OutlinedButton(onClick = { onOpenWizard(wizardTargetForAdd(accounts)) }, modifier = Modifier.heightIn(min = 48.dp)) {
-      Icon(Icons.Outlined.PersonAdd, contentDescription = null)
+    OutlinedButton(onClick = onAddStore, modifier = Modifier.heightIn(min = 48.dp)) {
+      Icon(Icons.Outlined.Storefront, contentDescription = null)
       Spacer(Modifier.width(Spacing.sm))
-      Text(stringResource(if (configured.isEmpty()) R.string.action_add_people else R.string.action_add_account))
+      Text(stringResource(R.string.action_add_store))
     }
     Text(
       stringResource(R.string.accounts_help),

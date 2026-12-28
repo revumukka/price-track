@@ -59,7 +59,7 @@ import com.revanthmukka.pricetrack.domain.store.Stores
 import com.revanthmukka.pricetrack.ui.BarcodeRoute
 import com.revanthmukka.pricetrack.ui.MemberCardRoute
 import com.revanthmukka.pricetrack.ui.common.EmptyState
-import com.revanthmukka.pricetrack.ui.settings.MIN_CARD_DIGITS
+import com.revanthmukka.pricetrack.ui.stores.MIN_CARD_DIGITS
 import com.revanthmukka.pricetrack.ui.theme.Spacing
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted

@@ -13,8 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -31,7 +29,6 @@ import com.revanthmukka.pricetrack.ui.OpenTargets
 import com.revanthmukka.pricetrack.ui.common.KeyboardShortcuts
 import com.revanthmukka.pricetrack.ui.common.LocalShortcuts
 import com.revanthmukka.pricetrack.ui.common.Shortcut
-import com.revanthmukka.pricetrack.ui.members.MemberWizardHost
 import com.revanthmukka.pricetrack.ui.onboarding.OnboardingMembers
 import com.revanthmukka.pricetrack.ui.onboarding.OnboardingScreen
 import com.revanthmukka.pricetrack.ui.theme.PriceTrackTheme
@@ -71,18 +68,11 @@ class MainActivity : ComponentActivity() {
                 onNotificationsChoice = appViewModel::setNotifications,
                 accountsContent = {
                   val members: AccountsViewModel = hiltViewModel()
-                  var wizard by rememberSaveable { mutableStateOf<Long?>(null) }
-                  OnboardingMembers(members, onOpenWizard = { wizard = it })
-                  MemberWizardHost(
-                    target = wizard,
-                    viewModel = members,
-                    onTarget = { wizard = it },
-                    // Finish onboarding and open that member's Costco sign-in in the app.
-                    onConnectCostco = { id ->
-                      inbox.requestOpen(OpenTargets.SYNC_PREFIX + id)
-                      appViewModel.finishOnboarding()
-                    },
-                  )
+                  // Finish onboarding and open the "Add a store" flow in the app.
+                  OnboardingMembers(members, onAddStore = {
+                    inbox.requestOpen(OpenTargets.ADD_STORE)
+                    appViewModel.finishOnboarding()
+                  })
                 },
               )
             }

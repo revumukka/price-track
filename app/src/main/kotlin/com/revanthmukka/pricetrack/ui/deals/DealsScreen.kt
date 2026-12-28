@@ -122,6 +122,7 @@ fun DealsScreen(
   snackbar: SnackbarHostState,
   onAddSavingsBook: () -> Unit = {},
   onContinueCostcoPrices: () -> Unit = {},
+  onConnectSams: (() -> Unit)? = null,
   viewModel: DealsViewModel = hiltViewModel(),
   refreshVm: RefreshViewModel = hiltViewModel(),
 ) {
@@ -220,6 +221,10 @@ fun DealsScreen(
             }
             SyncStatusLine(state)
             if (state.pricesPaused && state.hasCostcoPriceDeals) CostcoPricesPausedLine(onClick = onContinueCostcoPrices)
+            // "Connect Sam's Club" goes straight to that store's add flow (no picker).
+            if (onConnectSams != null && state.deals.any { it.store == com.revanthmukka.pricetrack.domain.store.StoreIds.SAMS_CLUB }) {
+              TextButton(onClick = onConnectSams, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.connect_sams)) }
+            }
           }
         }
         if (!state.loading && state.deals.isEmpty()) {

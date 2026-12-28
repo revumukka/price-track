@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
@@ -147,6 +148,7 @@ fun AdjustmentsScreen(
   onOpenCheckQueue: () -> Unit = {},
   onAddPurchase: () -> Unit = {},
   onShowCard: () -> Unit = {},
+  onOpenSettings: () -> Unit = {},
   onAddMembers: () -> Unit = {},
   topBanner: @Composable () -> Unit = {},
   onSyncMember: (Long) -> Unit = {},
@@ -224,6 +226,9 @@ fun AdjustmentsScreen(
             IconButton(onClick = refresh) {
               Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_sync_deals))
             }
+          }
+          IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.action_settings))
           }
         },
       )

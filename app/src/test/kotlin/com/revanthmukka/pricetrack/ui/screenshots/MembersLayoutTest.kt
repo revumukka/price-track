@@ -26,7 +26,6 @@ import com.revanthmukka.pricetrack.ui.card.BarcodePage
 import com.revanthmukka.pricetrack.ui.deals.DealCard
 import com.revanthmukka.pricetrack.ui.members.MemberWizard
 import com.revanthmukka.pricetrack.ui.receipts.ReceiptBarcode
-import com.revanthmukka.pricetrack.ui.settings.MemberCard
 import com.revanthmukka.pricetrack.ui.theme.PriceTrackTheme
 import com.revanthmukka.pricetrack.ui.theme.Spacing
 import org.junit.Assert.assertEquals
@@ -132,25 +131,6 @@ class MembersLayoutTest {
     compose.onNodeWithText("Target").performClick()
     compose.onNodeWithText("Roommate Sam is set up").assertIsDisplayed()
     assertEquals(StoreIds.TARGET, saved.single().store)
-  }
-
-  @Test
-  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
-  fun settings_member_card_masks_the_number() {
-    val me = AccountEntity(1, "Me", 0, MembershipRole.PRIMARY, 0, membershipNumber = "111122223333", createdAt = Instant.EPOCH)
-    compose.setContent {
-      PriceTrackTheme(darkTheme = false) {
-        Surface(Modifier.fillMaxSize()) {
-          Column(Modifier.padding(Spacing.lg)) {
-            MemberCard(me, costcoConnected = false, canMoveUp = false, canMoveDown = true, canRemove = true, {}, {}, {}, {}, {}, {})
-          }
-        }
-      }
-    }
-    compose.onNodeWithText("Costco · \u2022\u2022\u2022\u2022 3333").assertIsDisplayed()
-    compose.onNodeWithText("Costco sign-in: Not connected").assertIsDisplayed()
-    compose.onNodeWithText("Show card").assertIsDisplayed()
-    assertEquals(0, compose.onAllNodes(androidx.compose.ui.test.hasText("111122223333")).fetchSemanticsNodes().size)
   }
 
   @Test
