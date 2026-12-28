@@ -197,6 +197,8 @@ object ReceiptNameDecoder {
       // The number must start a digit run and the rest must be plain letters (or nothing).
       if (before.lastOrNull()?.isDigit() == true || after.firstOrNull()?.isDigit() == true) continue
       if (!before.all { it in 'A'..'Z' } || !after.all { it in 'A'..'Z' }) continue
+      // Letters after the size must be a word we know (24CT EGGS), not a unit tail (64GB).
+      if (after.isNotEmpty() && lookup(after) == null && fusedSplit(after) == null) continue
       return listOfNotNull(
         before.takeIf { it.isNotEmpty() }?.let { Token.Word(it) },
         Token.Size("${m.groupValues[1]} ${unitWords.getValue(m.groupValues[2])}"),

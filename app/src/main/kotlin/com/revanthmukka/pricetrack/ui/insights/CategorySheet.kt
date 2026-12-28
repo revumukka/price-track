@@ -173,6 +173,7 @@ fun CategoryContent(
         val toggle = { selected = if (k in chosen) chosen - k else chosen + k }
         CategoryItemRow(
           item = item,
+          review = detail.category == REVIEW_QUEUE,
           selecting = selecting,
           isSelected = k in chosen,
           isExpanded = k in expanded,
@@ -214,7 +215,8 @@ private fun sortLabel(sort: CategorySort): String =
 @Composable
 private fun CategoryHeader(detail: CategoryDetail) {
   Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-    Text(detail.category, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    val title = if (detail.category == REVIEW_QUEUE) stringResource(R.string.categories_review_title) else detail.category
+    Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
     Text(Money.format(detail.cents), style = MaterialTheme.typography.headlineSmall.merge(MoneyTextStyle))
     Text(
       stringResource(
@@ -265,6 +267,7 @@ private fun SelectionBar(
 @Composable
 private fun CategoryItemRow(
   item: CategoryItem,
+  review: Boolean,
   selecting: Boolean,
   isSelected: Boolean,
   isExpanded: Boolean,
@@ -295,6 +298,7 @@ private fun CategoryItemRow(
         Column(Modifier.weight(1f)) {
           Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = nameLines(), overflow = TextOverflow.Ellipsis)
           ReceiptText(item.name, item.description)
+          ShortOriginLine(item.origin, item.category.takeIf { review })
           Text(
             stringResource(
               R.string.categories_item_line,
@@ -319,7 +323,7 @@ private fun CategoryItemRow(
     item.suggestion?.let { s ->
       AssistChip(
         onClick = { onAcceptSuggestion(s) },
-        label = { Text(stringResource(R.string.categories_suggestion, s)) },
+        label = { Text(stringResource(if (s == item.category) R.string.categories_keep else R.string.categories_suggestion, s)) },
         leadingIcon = { Icon(Icons.Outlined.Check, contentDescription = null) },
         modifier = Modifier.heightIn(min = 48.dp),
       )

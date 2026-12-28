@@ -26,6 +26,12 @@ object Categories {
   const val GAS = "Gas"
   const val OTHER = "Other"
 
+  /**
+   * Nothing confident is known about the item yet (shown as its own bucket and in Review). Never a
+   * pick target: a user's explicit choice of Other stays Other.
+   */
+  const val NEEDS_REVIEW = "Needs review"
+
   /** Every category a user can pick, in menu order. */
   val ALL =
     listOf(
@@ -66,7 +72,7 @@ object Categories {
  * 4. the automatic category for the item number (item_info: Costco.com, learned or decoded in the background), unless it is Other;
  * 5. the bundled department map (departments.json);
  * 6. the decoded receipt text or readable name ([ReceiptNameDecoder] through [CategoryResolver]), then [KeywordRules];
- * 7. "Dept 17" when the line has a department number, otherwise Other.
+ * 7. otherwise Needs review ([Categories.NEEDS_REVIEW]), with or without a department number.
  */
 class Categorizer(
   private val overrides: Map<String, String> = emptyMap(),
@@ -75,6 +81,8 @@ class Categorizer(
   private val automatic: Map<String, String> = emptyMap(),
   /** Readable names by item number (the Costco.com name), decoded alongside the receipt text. */
   private val names: Map<String, String> = emptyMap(),
+  /** Item numbers whose automatic Other is real (Costco.com files them there: tires, gift cards). */
+  private val trustedOther: Set<String> = emptySet(),
 ) {
   private val cache = java.util.concurrent.ConcurrentHashMap<Triple<String, String, Int?>, String>()
 
@@ -87,11 +95,13 @@ class Categorizer(
     if (itemNumber.isNotBlank()) overrides[itemNumber]?.let { return it }
     if (department != null) overrides[Categories.departmentKey(department)]?.let { return it }
     if (gas) return Categories.GAS
-    if (itemNumber.isNotBlank()) automatic[itemNumber]?.takeIf { it.isNotBlank() && it != Categories.OTHER }?.let { return it }
+    if (itemNumber.isNotBlank()) {
+      automatic[itemNumber]?.takeIf { it.isNotBlank() && (it != Categories.OTHER || itemNumber in trustedOther) }?.let { return it }
+    }
     if (department != null) departments[department]?.let { return it }
     val name = names[itemNumber].orEmpty()
     return cache.getOrPut(Triple(description, name, department)) {
-      decoded(description, name) ?: KeywordRules.match(description) ?: department?.let(Categories::department) ?: Categories.OTHER
+      decoded(description, name) ?: KeywordRules.match(description) ?: Categories.NEEDS_REVIEW
     }
   }
 
