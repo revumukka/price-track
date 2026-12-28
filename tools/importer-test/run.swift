@@ -1,5 +1,5 @@
 // Runs the Costco receipts importer (and the document-start request capture) against mocked
-// costco.com pages in JavaScriptCore, one fresh context per scenario.
+// costco.com pages in JavaScriptCore, one fresh context per scenario; then the same for Sam's Club.
 // Usage (macOS): swift tools/importer-test/run.swift
 // IMPORTER_DEBUG=<scenario> also prints every non-receipt message that scenario posted to the app.
 import Foundation
@@ -101,6 +101,69 @@ for name in ["prices-api", "prices-page", "prices-challenge", "prices-notfound",
   ctx.evaluateScript(pricesTemplate.replacingOccurrences(of: "__ITEMS__", with: "[\"1896208\"]"))
   drain()
   let result = ctx.evaluateScript("results()")?.toString() ?? "no result"
+  print(result)
+  if failed || !result.hasPrefix("PASS") { allPassed = false }
+}
+// Sam's Club: the capture + purchase history importer on mocked samsclub.com pages.
+let samsHarness = try String(contentsOf: root.appendingPathComponent("sams_harness.js"), encoding: .utf8)
+let samsCapture = try String(contentsOf: assets.appendingPathComponent("sams_capture.js"), encoding: .utf8)
+let samsTemplate = try String(contentsOf: assets.appendingPathComponent("sams_receipts.js"), encoding: .utf8)
+for name in ["sams-passive", "sams-replay", "sams-dom", "sams-challenge", "sams-challenge-start", "sams-signedout"] {
+  let ctx = JSContext()!
+  var failed = false
+  ctx.exceptionHandler = { _, value in
+    print("JS exception in \(name): \(value?.toString() ?? "?")")
+    failed = true
+  }
+  func drain() { for _ in 0..<400 { ctx.evaluateScript("void 0") } }
+  ctx.evaluateScript("var SCENARIO = '\(name)';")
+  ctx.evaluateScript(samsHarness)
+  let mode = ctx.evaluateScript("IMPORT_MODE")?.toString() ?? "incremental"
+  let known = ctx.evaluateScript("JSON.stringify(IMPORT_KNOWN)")?.toString() ?? "[]"
+  func importer(_ attempt: Int) -> String {
+    samsTemplate
+      .replacingOccurrences(of: "__ATTEMPT__", with: String(attempt))
+      .replacingOccurrences(of: "__MODE__", with: mode)
+      .replacingOccurrences(of: "__SINCE__", with: "")
+      .replacingOccurrences(of: "__KNOWN__", with: known)
+  }
+  ctx.evaluateScript(samsCapture)
+  ctx.evaluateScript("preImport();")
+  ctx.evaluateScript(importer(1))
+  drain()
+  // Like the app: a navigate request loads that page, then the importer runs again.
+  var attempt = 1
+  while attempt < 3 && (ctx.evaluateScript("messages.filter(function (m) { return m.type === 'navigate'; }).length")?.toInt32() ?? 0) >= attempt {
+    attempt += 1
+    ctx.evaluateScript("onNavigate();")
+    drain()
+    ctx.evaluateScript(importer(attempt))
+    drain()
+  }
+  if ProcessInfo.processInfo.environment["IMPORTER_DEBUG"] == name {
+    print(ctx.evaluateScript("JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts'; }), null, 1)")?.toString() ?? "")
+  }
+  let result = ctx.evaluateScript("results()")?.toString() ?? "no result"
+  print(result)
+  if failed || !result.hasPrefix("PASS") { allPassed = false }
+}
+for name in ["sams-prices-badge", "sams-prices-challenge"] {
+  let ctx = JSContext()!
+  var failed = false
+  ctx.exceptionHandler = { _, value in
+    print("JS exception in \(name): \(value?.toString() ?? "?")")
+    failed = true
+  }
+  func drain() { for _ in 0..<200 { ctx.evaluateScript("void 0") } }
+  ctx.evaluateScript("var SCENARIO = '\(name)';")
+  ctx.evaluateScript(samsHarness)
+  ctx.evaluateScript(samsCapture)
+  ctx.evaluateScript("pricesPage();")
+  drain()
+  let prices = try String(contentsOf: assets.appendingPathComponent("sams_prices.js"), encoding: .utf8)
+  ctx.evaluateScript(prices.replacingOccurrences(of: "__ITEMS__", with: "[\"980500001\"]"))
+  drain()
+  let result = ctx.evaluateScript("pricesResults()")?.toString() ?? "no result"
   print(result)
   if failed || !result.hasPrefix("PASS") { allPassed = false }
 }

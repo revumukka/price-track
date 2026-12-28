@@ -1,0 +1,163 @@
+package com.revanthmukka.pricetrack.domain.receipt
+
+import com.revanthmukka.pricetrack.domain.returns.RefundKind
+import com.revanthmukka.pricetrack.domain.store.StoreIds
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Sam's Club purchase history JSON (all fixtures synthetic; the real shape is unknown). */
+class SamsPurchaseParserTest {
+  private val fallback = LocalDate.of(2026, 12, 21)
+  private val utc = ZoneId.of("UTC")
+
+  private val list =
+    """
+    {"data": {"purchaseHistory": {"orders": [
+      {"orderId": "S1000001", "orderDate": "2026-12-01T15:04:00Z", "orderType": "IN_CLUB",
+       "club": {"clubNumber": "4701", "name": "SAMPLE CLUB"}, "total": {"amount": 37.46}},
+      {"orderNumber": "OL-2000002", "orderPlacedDate": "12/03/2026", "channel": "ONLINE", "orderTotal": "${'$'}19.98", "status": "Delivered"}
+    ]}}}
+    """.trimIndent()
+  private val clubDetail =
+    """
+    {"order": {"orderId": "S1000001", "items": [
+      {"itemNumber": "980100001", "description": "SAMPLE ALMONDS", "quantity": 1, "unitPrice": 14.98},
+      {"itemNumber": "980100001", "description": "INSTANT SAVINGS", "amount": "3.00-"},
+      {"itemNumber": "980100002", "description": "SAMPLE TOWELS", "quantity": 2, "lineTotal": 25.96}
+    ]}}
+    """.trimIndent()
+  private val onlineDetail =
+    """
+    {"orderNumber": "OL-2000002", "lineItems": [
+      {"itemNbr": "980200003", "productName": "SAMPLE LAMP", "qty": 1, "price": {"amount": 19.98}, "discounts": [{"amount": 2.00}]}
+    ]}
+    """.trimIndent()
+
+  @Test
+  fun `list and detail responses merge into in-club and online purchases`() {
+    val result = SamsPurchaseParser.parse("[$list, $clubDetail, $onlineDetail]", fallback, utc)
+    assertEquals(2, result.receipts.size)
+    val club = result.receipts.first { it.barcode == "S1000001" }
+    assertEquals(StoreIds.SAMS_CLUB, club.store)
+    assertEquals("samsclub:bc:S1000001", club.dedupKey)
+    assertEquals(LocalDate.of(2026, 12, 1), club.purchaseDate)
+    assertEquals("warehouse", club.channel)
+    assertEquals("4701", club.warehouseNumber)
+    assertEquals("SAMPLE CLUB", club.warehouseName)
+    assertEquals(3746L, club.totalCents)
+    val almonds = club.items.first { it.itemNumber == "980100001" }
+    assertEquals(1498L, almonds.unitPriceCents)
+    assertEquals(300L, almonds.instantSavingsCents)
+    val towels = club.items.first { it.itemNumber == "980100002" }
+    assertEquals(2, towels.qty)
+    assertEquals(1298L, towels.unitPriceCents)
+    assertTrue(club.returns.isEmpty())
+    assertFalse(club.isRefund)
+
+    val online = result.receipts.first { it.barcode == "OL-2000002" }
+    assertEquals("online", online.channel)
+    assertEquals(SamsPurchaseParser.ONLINE_LABEL, online.warehouseName)
+    assertEquals("", online.warehouseNumber)
+    assertEquals(LocalDate.of(2026, 12, 3), online.purchaseDate)
+    assertEquals(1998L, online.totalCents)
+    val lamp = online.items.single()
+    assertEquals("980200003", lamp.itemNumber)
+    assertEquals(1998L, lamp.unitPriceCents)
+    assertEquals(200L, lamp.instantSavingsCents)
+  }
+
+  @Test
+  fun `returns, refunds and price adjustments follow the Costco conventions`() {
+    val raw =
+      """
+      {"orders": [
+        {"tripId": "T3000003", "transactionDate": "2026-12-10", "purchaseType": "Return", "clubNbr": "4701",
+         "items": [{"itemNumber": "980100002", "description": "SAMPLE TOWELS", "quantity": 1, "amount": 12.98}]},
+        {"tripId": "T3000004", "transactionDate": "2026-12-12", "purchaseType": "In-Club", "items": [
+          {"itemNumber": "980100005", "description": "SAMPLE CHIPS", "quantity": 1, "amount": 5.00},
+          {"itemNumber": "980100001", "description": "PRICE ADJ ALMONDS", "amount": -3.00},
+          {"itemNumber": "980100006", "description": "SAMPLE MUG", "quantity": -1, "amount": -8.00},
+          {"itemNumber": "980100009", "description": "INSTANT SAVINGS", "amount": -1.50}
+        ]},
+        {"orderNumber": "OL-5000005", "orderDate": "2026-12-02", "channel": "Delivery", "items": [
+          {"itemNumber": "980300001", "name": "SAMPLE CHAIR", "quantity": 1, "price": 49.99, "status": "Returned"},
+          {"itemNumber": "980300002", "name": "SAMPLE DESK", "quantity": 1, "price": 99.99, "status": "Cancelled"}
+        ]}
+      ]}
+      """.trimIndent()
+    val result = SamsPurchaseParser.parse(raw, fallback, utc)
+    val refund = result.receipts.first { it.barcode == "T3000003" }
+    assertTrue(refund.isRefund)
+    assertTrue(refund.items.isEmpty())
+    assertEquals(1298L, refund.returns.single().amountCents)
+    assertEquals("980100002", refund.returns.single().itemNumber)
+
+    val trip = result.receipts.first { it.barcode == "T3000004" }
+    assertEquals(listOf("980100005"), trip.items.map { it.itemNumber })
+    val adj = trip.returns.first { it.itemNumber == "980100001" }
+    assertEquals(300L, adj.amountCents)
+    assertEquals(RefundKind.PRICE_ADJUSTMENT, adj.hint)
+    val mug = trip.returns.first { it.itemNumber == "980100006" }
+    assertEquals(800L, mug.amountCents)
+    assertEquals(1, mug.qty)
+    assertNull(mug.hint)
+    // Instant Savings for an item not on this trip: money back on an earlier purchase.
+    val credit = trip.returns.first { it.itemNumber == "980100009" }
+    assertEquals(150L, credit.amountCents)
+    assertEquals(RefundKind.PRICE_ADJUSTMENT, credit.hint)
+
+    val online = result.receipts.first { it.barcode == "OL-5000005" }
+    assertEquals("online", online.channel)
+    assertEquals(listOf("980300001"), online.items.map { it.itemNumber })
+    val returned = online.returns.single()
+    assertEquals(RefundKind.RETURN, returned.hint)
+    assertEquals(4999L, returned.amountCents)
+  }
+
+  @Test
+  fun `unknown keys and wrappers are tolerated`() {
+    val raw =
+      """
+      {"payload": {"result": [
+        {"meta": {"x": 1}, "visitId": "V77777777", "visitDate": 1765000000000,
+         "storeDetails": {"id": "6600", "displayName": "TEST CLUB"},
+         "tripItems": [{"sku": "000980400001", "title": "SAMPLE SOAP", "units": "3", "extendedPrice": "${'$'}11.97", "foo": {"bar": [1, 2]}}],
+         "unknownArray": [{"a": 1}], "grandTotal": "11.97"}
+      ]}, "other": {"orders": [], "banner": {"title": "Hello"}}}
+      """.trimIndent()
+    val result = SamsPurchaseParser.parse(raw, fallback, utc)
+    val r = result.receipts.single()
+    assertEquals("V77777777", r.barcode)
+    assertEquals(LocalDate.of(2025, 12, 6), r.purchaseDate)
+    assertEquals("6600", r.warehouseNumber)
+    assertEquals("TEST CLUB", r.warehouseName)
+    assertEquals(1197L, r.totalCents)
+    val soap = r.items.single()
+    assertEquals("980400001", soap.itemNumber)
+    assertEquals(3, soap.qty)
+    assertEquals(399L, soap.unitPriceCents)
+  }
+
+  @Test
+  fun `the importer hint sets id, date and channel`() {
+    val raw = """{"_pt": {"id": "X1234567", "date": "2026-12-05", "channel": "online"}, "rows": [], "items": [{"itemNumber": "980600001", "name": "SAMPLE TENT", "price": "(1.00)"}]}"""
+    val r = SamsPurchaseParser.parse(raw, fallback, utc).receipts.single()
+    assertEquals("X1234567", r.barcode)
+    assertEquals("online", r.channel)
+    assertEquals(LocalDate.of(2026, 12, 5), r.purchaseDate)
+    // "(1.00)" is a negative amount: a return line.
+    assertEquals(100L, r.returns.single().amountCents)
+  }
+
+  @Test
+  fun `nothing order-like gives no receipts and a warning`() {
+    val result = SamsPurchaseParser.parse("""{"data": {"banners": [{"title": "Shop now", "id": "b1"}]}}""", fallback, utc)
+    assertTrue(result.receipts.isEmpty())
+    assertTrue(result.warnings.isNotEmpty())
+  }
+}

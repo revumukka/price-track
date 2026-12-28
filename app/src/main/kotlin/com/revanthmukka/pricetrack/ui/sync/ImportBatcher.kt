@@ -14,6 +14,10 @@ import kotlinx.serialization.json.JsonElement
 class ImportBatcher(
   private val receipts: ReceiptRepository,
   private val accountId: Long,
+  /** Saves one batch (the Costco receipt JSON by default; Sam's Club passes its own parser). */
+  private val save: suspend (List<JsonElement>) -> ImportSummary = { batch ->
+    receipts.importJson(BridgeProtocol.wrap(BridgeProtocol.preferDetailed(batch)), ReceiptSources.COSTCO_SYNC, accountId, partial = true)
+  },
   private val onFinished: () -> Unit = {},
 ) {
   private val mutex = Mutex()
@@ -36,9 +40,9 @@ class ImportBatcher(
   suspend fun flush() {
     mutex.withLock {
       if (pending.isEmpty()) return@withLock
-      val batch = BridgeProtocol.preferDetailed(pending.toList())
+      val batch = pending.toList()
       pending.clear()
-      val s = receipts.importJson(BridgeProtocol.wrap(batch), ReceiptSources.COSTCO_SYNC, accountId, partial = true)
+      val s = save(batch)
       summaries += s
       saved += s.imported + s.updated
     }

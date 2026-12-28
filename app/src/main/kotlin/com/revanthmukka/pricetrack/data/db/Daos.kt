@@ -35,6 +35,23 @@ interface ReceiptDao {
   @Query("SELECT MAX(purchaseDate) FROM receipts WHERE accountId = :accountId AND store = 'costco'")
   suspend fun latestCostcoDate(accountId: Long): java.time.LocalDate?
 
+  @Query("SELECT MAX(purchaseDate) FROM receipts WHERE accountId = :accountId AND store = :store")
+  suspend fun latestDate(
+    accountId: Long,
+    store: String,
+  ): java.time.LocalDate?
+
+  /** Item numbers of a store's purchases still inside their adjustment window (not fully returned), newest first. */
+  @Query(
+    "SELECT ri.itemNumber FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId " +
+      "WHERE r.store = :store AND ri.expiresOn >= :today AND ri.returnedQty < ri.qty AND ri.itemNumber != '' " +
+      "GROUP BY ri.itemNumber ORDER BY MAX(r.purchaseDate) DESC",
+  )
+  suspend fun openItemNumbers(
+    store: String,
+    today: java.time.LocalDate,
+  ): List<String>
+
   /** "Receipts: 312 since Mar 2024" per member. */
   @Query("SELECT accountId, COUNT(*) AS count, MIN(purchaseDate) AS since FROM receipts GROUP BY accountId")
   fun observeAccountCounts(): Flow<List<MemberReceiptCount>>

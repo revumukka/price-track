@@ -115,17 +115,23 @@ data class ParsedReceipt(
   val isRefund: Boolean = false,
   /** receiptType/documentType/documentSubType/transactionType as "a/b/c/d" (for diagnostics only). */
   val documentType: String = "",
+  /** Store id (StoreIds); Costco unless a store-specific parser says otherwise. */
+  val store: String = com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO,
 ) {
   val computedTotalCents: Long get() = items.sumOf { it.netUnitCents * it.qty }
 
   /** Stable identity used to avoid importing the same receipt twice. */
   val dedupKey: String
-    get() =
-      if (barcode.trim().length >= 6) {
-        "bc:${barcode.trim()}"
-      } else {
-        "dw:$purchaseDate|${warehouseNumber.trimStart('0')}|${totalCents ?: subtotalCents ?: computedTotalCents}"
-      }
+    get() {
+      val key =
+        if (barcode.trim().length >= 6) {
+          "bc:${barcode.trim()}"
+        } else {
+          "dw:$purchaseDate|${warehouseNumber.trimStart('0')}|${totalCents ?: subtotalCents ?: computedTotalCents}"
+        }
+      // Costco keys stay as they always were; other stores never collide with them.
+      return if (store == com.revanthmukka.pricetrack.domain.store.StoreIds.COSTCO) key else "$store:$key"
+    }
 }
 
 data class ReceiptParseResult(
