@@ -344,6 +344,19 @@ internal fun DealCard(
   }
   OutlinedCard(modifier = modifier.fillMaxWidth()) {
     Column(Modifier.padding(Spacing.lg)) {
+      val price =
+        DealPricing.describe(
+          deal.promoType,
+          deal.discountCents,
+          deal.promoPriceCents,
+          deal.regularPriceCents,
+          deal.finalPriceCents,
+          paidUnitCents,
+          deal.shelfPriceCents,
+          deal.onlinePriceCents,
+          deal.onlineFinalCents,
+          onlineIsWarehouse = deal.onlineStatus == OnlineStatus.WAREHOUSE,
+        )
       Row(verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
           Text(deal.itemName.ifBlank { "Item ${deal.itemNumber}" }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -353,19 +366,6 @@ internal fun DealCard(
             color = MaterialTheme.colorScheme.primary,
           )
         }
-        val price =
-          DealPricing.describe(
-            deal.promoType,
-            deal.discountCents,
-            deal.promoPriceCents,
-            deal.regularPriceCents,
-            deal.finalPriceCents,
-            paidUnitCents,
-            deal.shelfPriceCents,
-            deal.onlinePriceCents,
-            deal.onlineFinalCents,
-            onlineIsWarehouse = deal.onlineStatus == OnlineStatus.WAREHOUSE,
-          )
         // Tap the price to add or change the shelf price when the book doesn't print one.
         val editable = price !is DealPrice.Final && deal.promoType == PromoType.AMOUNT_OFF
         val addPrice = stringResource(R.string.add_price)
@@ -389,7 +389,7 @@ internal fun DealCard(
       )
       FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = Spacing.sm)) {
         Pill(Stores.displayName(deal.store), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-        if (com.revanthmukka.pricetrack.data.repo.DealNotes.checkAmount(deal.notes)) {
+        if (com.revanthmukka.pricetrack.data.repo.DealNotes.checkAmount(deal.notes) || (price is DealPrice.OffOnly && price.checkAmount)) {
           // The book's cents may be superscript ("$3³⁰"): look at the scan.
           CheckAmountChip(onClick = { showCoupon = true })
         }

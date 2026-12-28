@@ -197,3 +197,9 @@ data class ReviewReceiptRow(
   val totalCents: Long?,
   val channel: String,
 )
+
+/** Most paid per unit for an item number. */
+data class ItemPaidRow(
+  val itemNumber: String,
+  val cents: Long,
+)
