@@ -163,8 +163,13 @@ fun InsightsPane(
         onOpenCategory = viewModel::openCategory,
         onOpenReview = { viewModel.openCategory(REVIEW_QUEUE) },
         onCopyReport = { text ->
-          scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Categorization report", text))) }
+          scope.launch {
+            val full = viewModel.reportWithSelfTest(text)
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Categorization report", full)))
+          }
         },
+        onEnableAi = viewModel::enableAi,
+        onDismissAi = viewModel::dismissAi,
         onOpenSavings = onOpenSavings,
         onExport = { export.launch(viewModel.csvFileName()) },
       ),

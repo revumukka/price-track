@@ -131,6 +131,12 @@ class ItemInfoRepository
     /** "Not now": not asked again. */
     fun dismissNano() = nanoPrefs.edit { putBoolean(KEY_NANO_ASKED, true) }
 
+    suspend fun refreshNano() = nano.refreshStatus()
+
+    fun enableNanoInBackground() {
+      appScope.launch { runCatching { enableNano() } }
+    }
+
     /** "Turn on": download the model once, then read every item. */
     suspend fun enableNano() {
       nanoPrefs.edit { putBoolean(KEY_NANO_ASKED, true) }
@@ -341,7 +347,7 @@ class ItemInfoRepository
       private const val NOT_FOUND_RETRY_DAYS = 30L
       private const val MAX_UNMAPPED = 25
       const val NANO_SOURCE = "NANO"
-      const val NEEDS_REVIEW = "Needs review"
+      const val NEEDS_REVIEW = com.revanthmukka.pricetrack.domain.insights.Categories.NEEDS_REVIEW
       private const val NANO_PER_RUN = 60
       private const val NANO_BATCH = 5
       private const val NANO_TOKENS_PER_ITEM = 90

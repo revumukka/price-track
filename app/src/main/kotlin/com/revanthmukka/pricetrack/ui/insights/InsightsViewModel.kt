@@ -188,6 +188,19 @@ private fun effectiveFilter(
 
 /** Pure: the items in [category] for the filters (used by the ViewModel and tests). */
 
+/** Categorization report from item_info: where categories came from, how many need review, how sure, the 20 least sure (names cut to 12). */
+fun categorizationReport(rows: Collection<ItemInfoEntity>): com.revanthmukka.pricetrack.domain.insights.CategorizationReport? {
+  val known = rows.filter { it.category.isNotBlank() }
+  if (known.isEmpty()) return null
+  val unknown = known.count { it.category == com.revanthmukka.pricetrack.domain.insights.Categories.NEEDS_REVIEW || it.categorySource == "OTHER" }
+  return com.revanthmukka.pricetrack.domain.insights.CategorizationReport(
+    sourceMix = known.groupingBy { it.categorySource }.eachCount(),
+    unknownPct = unknown * 100.0 / known.size,
+    avgConfidence = known.sumOf { it.confidence } / known.size,
+    lowest = known.sortedBy { it.confidence }.take(20).map { it.readableName.take(12) to it.confidence },
+  )
+}
+
 /** The on-device AI's category per item number, offered on Review Other (never applied without a tap there). */
 fun aiSuggestions(info: Map<String, ItemInfoEntity>): Map<String, String> =
   info.values.filter { it.aiCategory.isNotBlank() }.associate { it.itemNumber to it.aiCategory }
@@ -325,7 +338,7 @@ class InsightsViewModel
   @Inject
   constructor(
     private val repo: InsightsRepository,
-    itemInfo: ItemInfoRepository,
+    private val itemInfo: ItemInfoRepository,
     adjustments: AdjustmentRepository,
     accountRepo: AccountRepository,
     private val documents: DocumentReader,
@@ -364,12 +377,43 @@ class InsightsViewModel
 
     private val sources = combine(lines, overrides, info, ::Triple)
 
+    private val aiAsked = kotlinx.coroutines.flow.MutableStateFlow(itemInfo.nanoAsked())
+
+    /** "Use on-device AI to sort items?": shown once when the phone can download the model, and while it downloads. */
+    private val aiConsent =
+      combine(itemInfo.nanoStatus, itemInfo.nanoDownload, aiAsked) { status, progress, asked ->
+        when {
+          progress != null -> AiConsent(progress)
+          status == com.revanthmukka.pricetrack.data.ai.NanoStatus.DOWNLOADABLE && !asked -> AiConsent(null)
+          else -> null
+        }
+      }
+
+    init {
+      viewModelScope.launch { runCatching { itemInfo.refreshNano() } }
+    }
+
+    fun enableAi() {
+      aiAsked.value = true
+      itemInfo.enableNanoInBackground()
+    }
+
+    fun dismissAi() {
+      aiAsked.value = true
+      itemInfo.dismissNano()
+    }
+
+    /** Report text plus the on-device self-test (a fixed synthetic sample; no network). */
+    suspend fun reportWithSelfTest(text: String): String = text + "\nOn-device AI self-test: " + runCatching { itemInfo.nanoSelfTest() }.getOrDefault("failed")
+
     val state: StateFlow<InsightsUiState> =
       combine(sources, claims, accounts, filter) { (l, o, i), c, a, f -> insightsState(l, o, c, a, f, LocalDate.now(clock), i) }
         .flowOn(Dispatchers.Default)
         // Progress ticks often, so it joins the finished state instead of recomputing it.
         .combine(itemInfo.progress) { s, p -> s.copy(progress = p) }
         .combine(itemInfo.coverage) { s, c -> s.copy(coverage = c) }
+        .combine(aiConsent) { s, c -> s.copy(aiConsent = c) }
+        .combine(info) { s, i -> s.copy(report = categorizationReport(i.values)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
 
     private val selectedCategory = savedState.getStateFlow(KEY_CATEGORY, "")

@@ -129,6 +129,19 @@ Receipt shorthand is decoded on the phone ("KS ULF MLK" reads Kirkland Signature
 the receipt text kept underneath. Tap a category (or its donut slice) to see every item and purchase in it, search and sort
 them, and long press to select items and move them to another category.
 
+## Categories with on-device AI
+
+On phones with Gemini Nano (Android AICore), Price Track asks the on-device model to read each
+receipt item into a plain name, a category and a short subcategory. It uses the receipt text, the
+store, the department, the Costco.com name and category when known, coupon titles and your own
+past choices. Answers are checked: the category must be one of the app's categories, and a name may
+only use words found in the inputs, so nothing is invented. Nothing leaves the phone. Order of trust:
+your choice, the store website's own category, the on-device AI when sure, departments learned from
+your items, then the built-in shorthand rules. Anything still unsure shows as **Needs review**, and
+**Review** offers one-tap fixes. If the model isn't on the phone yet, Insights asks once whether to
+download it. Copy the categorization report from Insights to see the source mix and a 30-item
+on-device self-test.
+
 ## Swipe down to refresh
 
 Pull down on Home, Purchases, Deals, History, Savings or a receipt. Home and Purchases also sync Costco
