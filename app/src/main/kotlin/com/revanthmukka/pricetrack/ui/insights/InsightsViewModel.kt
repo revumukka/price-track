@@ -1,0 +1,284 @@
+package com.revanthmukka.pricetrack.ui.insights
+
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.revanthmukka.pricetrack.data.db.AccountEntity
+import com.revanthmukka.pricetrack.data.db.DealEntity
+import com.revanthmukka.pricetrack.data.repo.AccountRepository
+import com.revanthmukka.pricetrack.data.repo.AdjustmentRepository
+import com.revanthmukka.pricetrack.data.repo.InsightsRepository
+import com.revanthmukka.pricetrack.domain.insights.Categorizer
+import com.revanthmukka.pricetrack.domain.insights.InsightsCsv
+import com.revanthmukka.pricetrack.domain.insights.InsightsFilter
+import com.revanthmukka.pricetrack.domain.insights.ItemKey
+import com.revanthmukka.pricetrack.domain.insights.Period
+import com.revanthmukka.pricetrack.domain.insights.PeriodKind
+import com.revanthmukka.pricetrack.domain.insights.PriceHistory
+import com.revanthmukka.pricetrack.domain.insights.PricePoint
+import com.revanthmukka.pricetrack.domain.insights.PurchaseLine
+import com.revanthmukka.pricetrack.domain.insights.RepeatPurchases
+import com.revanthmukka.pricetrack.domain.insights.Rhythm
+import com.revanthmukka.pricetrack.domain.insights.SpendingStats
+import com.revanthmukka.pricetrack.domain.savings.ClaimRecord
+import com.revanthmukka.pricetrack.domain.store.Stores
+import com.revanthmukka.pricetrack.ui.common.DocumentReader
+import com.revanthmukka.pricetrack.ui.savings.toClaimRecord
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Clock
+import java.time.LocalDate
+import javax.inject.Inject
+
+data class InsightsUiState(
+  /** null while loading. */
+  val stats: SpendingStats? = null,
+  val accounts: List<AccountEntity> = emptyList(),
+  val accountFilter: Long? = null,
+  /** Stores with purchases (the store chips show when there are two or more). */
+  val stores: List<String> = emptyList(),
+  val storeFilter: String? = null,
+  val period: Period = Period(),
+  val increases: List<PriceHistory> = emptyList(),
+  val bestPrices: List<PriceHistory> = emptyList(),
+  val rhythms: List<Rhythm> = emptyList(),
+  /** Any purchase at all, before filters. */
+  val hasPurchases: Boolean = false,
+) {
+  val loading: Boolean get() = stats == null
+  val accountsById: Map<Long, AccountEntity> get() = accounts.associateBy { it.id }
+  val multipleAccounts: Boolean get() = accounts.size > 1
+}
+
+/** One item in detail: every purchase (newest first), prices by day, deals and its category. */
+data class ItemDetail(
+  val key: ItemKey,
+  val itemNumber: String,
+  val description: String,
+  val category: String,
+  val overridden: Boolean,
+  val department: Int?,
+  val purchases: List<PurchaseLine>,
+  val prices: List<PricePoint>,
+  val deals: List<DealEntity>,
+)
+
+/** Pure: the Insights state for these inputs (runs on Dispatchers.Default in the ViewModel; used by tests). */
+fun insightsState(
+  lines: List<PurchaseLine>,
+  overrides: Map<String, String>,
+  claims: List<ClaimRecord>,
+  accounts: List<AccountEntity>,
+  requested: InsightsFilter,
+  today: LocalDate,
+): InsightsUiState {
+  val stores = lines.mapTo(LinkedHashSet()) { it.store }.sortedBy { Stores.displayName(it) }
+  val filter =
+    requested.copy(
+      accountId = requested.accountId?.takeIf { id -> accounts.size > 1 && accounts.any { it.id == id } },
+      store = requested.store?.takeIf { it in stores && stores.size > 1 },
+    )
+  val categorizer = Categorizer(overrides)
+  val scoped = filter.allTime(lines)
+  val histories = RepeatPurchases.priceHistories(scoped)
+  return InsightsUiState(
+    stats = SpendingStats.of(filter.apply(lines, today), scoped, categorizer::categorize, filter.claims(claims, today), today),
+    accounts = accounts,
+    accountFilter = filter.accountId,
+    stores = stores,
+    storeFilter = filter.store,
+    period = filter.period,
+    increases = RepeatPurchases.biggestIncreases(histories),
+    bestPrices = RepeatPurchases.bestPrices(histories),
+    rhythms = RepeatPurchases.rhythms(scoped),
+    hasPurchases = lines.isNotEmpty(),
+  )
+}
+
+fun itemDetail(
+  key: ItemKey,
+  lines: List<PurchaseLine>,
+  overrides: Map<String, String>,
+  deals: List<DealEntity>,
+): ItemDetail? {
+  val purchases = lines.filter { it.key == key }.sortedWith(compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId })
+  val latest = purchases.firstOrNull() ?: return null
+  val categorizer = Categorizer(overrides)
+  val prices =
+    purchases
+      .groupBy { it.date }
+      .map { (date, day) -> PricePoint(date, com.revanthmukka.pricetrack.domain.Money.divide(day.sumOf { it.totalCents }, day.sumOf { it.qty })) }
+      .sortedBy { it.date }
+  return ItemDetail(
+    key = key,
+    itemNumber = latest.itemNumber,
+    description = latest.description,
+    category = categorizer.categorize(latest),
+    overridden = categorizer.isOverridden(latest.itemNumber, latest.department),
+    department = latest.department,
+    purchases = purchases,
+    prices = prices,
+    deals = deals,
+  )
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class InsightsViewModel
+  @Inject
+  constructor(
+    private val repo: InsightsRepository,
+    adjustments: AdjustmentRepository,
+    accountRepo: AccountRepository,
+    private val documents: DocumentReader,
+    private val clock: Clock,
+    private val savedState: SavedStateHandle,
+  ) : ViewModel() {
+    private val lines = repo.observeLines().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    private val overrides = repo.observeOverrides().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    private val accounts = accountRepo.observeAccounts().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    private val claims =
+      adjustments
+        .observeHistory()
+        .map { rows -> rows.mapNotNull { it.toClaimRecord(clock.zone) } }
+        .distinctUntilChanged()
+
+    private val filter =
+      combine(
+        savedState.getStateFlow(KEY_ACCOUNT, ALL),
+        savedState.getStateFlow(KEY_STORE, ""),
+        savedState.getStateFlow(KEY_PERIOD, PeriodKind.THREE_MONTHS.name),
+        savedState.getStateFlow(KEY_FROM, NONE),
+        savedState.getStateFlow(KEY_TO, NONE),
+      ) { account, store, kind, from, to ->
+        InsightsFilter(
+          accountId = account.takeIf { it != ALL },
+          store = store.ifEmpty { null },
+          period =
+            Period(
+              runCatching { PeriodKind.valueOf(kind) }.getOrDefault(PeriodKind.THREE_MONTHS),
+              from.takeIf { it != NONE }?.let(LocalDate::ofEpochDay),
+              to.takeIf { it != NONE }?.let(LocalDate::ofEpochDay),
+            ),
+        )
+      }.distinctUntilChanged()
+
+    val state: StateFlow<InsightsUiState> =
+      combine(lines, overrides, claims, accounts, filter) { l, o, c, a, f -> insightsState(l, o, c, a, f, LocalDate.now(clock)) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
+
+    private val selected = savedState.getStateFlow(KEY_ITEM, "")
+
+    val detail: StateFlow<ItemDetail?> =
+      selected
+        .flatMapLatest { raw ->
+          val key = decodeKey(raw) ?: return@flatMapLatest flowOf(null)
+          val deals = if (key.id.all { it.isDigit() }) repo.observeDeals(key.id, key.store) else flowOf(emptyList())
+          combine(lines, overrides, deals) { l, o, d -> itemDetail(key, l, o, d) }.flowOn(Dispatchers.Default)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val messages = Channel<String>(Channel.BUFFERED)
+    val messageFlow = messages.receiveAsFlow()
+
+    fun setAccountFilter(id: Long?) {
+      savedState[KEY_ACCOUNT] = id ?: ALL
+    }
+
+    fun setStoreFilter(store: String?) {
+      savedState[KEY_STORE] = store.orEmpty()
+    }
+
+    fun setPeriod(period: Period) {
+      savedState[KEY_PERIOD] = period.kind.name
+      savedState[KEY_FROM] = period.from?.toEpochDay() ?: NONE
+      savedState[KEY_TO] = period.to?.toEpochDay() ?: NONE
+    }
+
+    fun openItem(key: ItemKey) {
+      savedState[KEY_ITEM] = encodeKey(key)
+    }
+
+    fun closeItem() {
+      savedState[KEY_ITEM] = ""
+    }
+
+    /** Sticks [category] to the item number, or to its whole department when [wholeDepartment]. */
+    fun setCategory(
+      item: ItemDetail,
+      category: String,
+      wholeDepartment: Boolean,
+    ) {
+      viewModelScope.launch {
+        repo.setCategory(item.itemNumber, category, item.department?.takeIf { wholeDepartment })
+        messages.send("${item.description.take(30)}: $category")
+      }
+    }
+
+    fun resetCategory(item: ItemDetail) {
+      viewModelScope.launch { repo.resetCategory(item.itemNumber) }
+    }
+
+    fun csvFileName(): String = "price-track-insights-${LocalDate.now(clock)}.csv"
+
+    /** Writes the filtered purchases (period, member, store) as CSV to [uri], picked with the system file picker. */
+    fun exportCsv(uri: Uri) {
+      viewModelScope.launch {
+        val result =
+          runCatching {
+            val all = lines.first()
+            val o = overrides.first()
+            val list = accounts.first()
+            val s = state.value
+            val f = InsightsFilter(s.accountFilter, s.storeFilter, s.period)
+            val today = LocalDate.now(clock)
+            val (csv, count) =
+              withContext(Dispatchers.Default) {
+                val chosen = f.apply(all, today)
+                val labels = list.associate { it.id to it.label }
+                InsightsCsv.build(chosen, Categorizer(o)::categorize, { labels[it].orEmpty() }, Stores::displayName) to chosen.size
+              }
+            documents.writeText(uri, csv)
+            count
+          }
+        messages.send(
+          result.fold(
+            onSuccess = { "Exported $it purchase lines." },
+            onFailure = { "Export failed: ${it.message ?: it.javaClass.simpleName}" },
+          ),
+        )
+      }
+    }
+
+    private companion object {
+      const val KEY_ACCOUNT = "insights_account"
+      const val KEY_STORE = "insights_store"
+      const val KEY_PERIOD = "insights_period"
+      const val KEY_FROM = "insights_from"
+      const val KEY_TO = "insights_to"
+      const val KEY_ITEM = "insights_item"
+      const val ALL = -1L
+      const val NONE = Long.MIN_VALUE
+
+      fun encodeKey(key: ItemKey) = "${key.store}\n${key.id}"
+
+      fun decodeKey(raw: String): ItemKey? = raw.split('\n', limit = 2).takeIf { it.size == 2 }?.let { ItemKey(it[0], it[1]) }
+    }
+  }

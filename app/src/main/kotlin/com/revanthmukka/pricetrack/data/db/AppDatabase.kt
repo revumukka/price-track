@@ -53,6 +53,8 @@ abstract class AppDatabase : RoomDatabase() {
 
   abstract fun categoryDao(): CategoryDao
 
+  abstract fun insightsDao(): InsightsDao
+
   companion object {
     const val NAME = "price-track.db"
 

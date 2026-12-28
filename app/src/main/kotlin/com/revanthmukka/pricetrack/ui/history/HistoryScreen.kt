@@ -1,11 +1,13 @@
 package com.revanthmukka.pricetrack.ui.history
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -17,6 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -25,10 +30,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -50,6 +59,7 @@ import com.revanthmukka.pricetrack.ui.common.Pill
 import com.revanthmukka.pricetrack.ui.common.RefreshableBox
 import com.revanthmukka.pricetrack.ui.common.compact
 import com.revanthmukka.pricetrack.ui.common.rememberHingeAwareGrid
+import com.revanthmukka.pricetrack.ui.insights.InsightsPane
 import com.revanthmukka.pricetrack.ui.sync.RefreshViewModel
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
 import com.revanthmukka.pricetrack.ui.theme.MoneyTextStyle
@@ -136,67 +146,108 @@ fun HistoryScreen(
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_history)) }) },
   ) { padding ->
-    RefreshableBox(refreshing = refreshing, onRefresh = { refreshVm.refresh(RefreshScope.HISTORY) }, modifier = Modifier.fillMaxSize().padding(padding)) {
-      val grid = rememberHingeAwareGrid()
-      LazyVerticalGrid(
-        columns = grid.cells,
-        modifier = Modifier.fillMaxSize().then(grid.modifier),
-        contentPadding = grid.contentPadding,
-        horizontalArrangement = grid.horizontalArrangement,
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-      ) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "total") {
-          // The lifetime total opens the Savings screen (chart, best claims, value per trip).
-          Surface(
-            onClick = onOpenSavings,
-            color = AppTheme.extended.savingsContainer,
-            contentColor = AppTheme.extended.onSavingsContainer,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(Modifier.padding(Spacing.xl)) {
-              Text(stringResource(R.string.lifetime_saved), style = MaterialTheme.typography.titleMedium)
-              AnimatedMoney(state.lifetimeCents, MaterialTheme.typography.displaySmall)
-              Row(Modifier.padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.savings_open), style = MaterialTheme.typography.labelLarge)
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
-              }
-            }
-          }
-        }
-        if (state.multipleAccounts) {
-          item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
-            AccountFilterRow(state.accounts, state.accountFilter, viewModel::setAccountFilter)
-          }
-        }
-        if (state.filteredOut) {
-          item(span = { GridItemSpan(maxLineSpan) }, key = "empty-account") {
-            EmptyState(
-              illustration = R.drawable.illus_tag,
-              title = stringResource(R.string.empty_history_account_title),
-              body = stringResource(R.string.empty_history_account_body),
-              actionLabel = stringResource(R.string.filter_all_accounts),
-              onAction = { viewModel.setAccountFilter(null) },
-            )
-          }
-        } else if (!state.loading && state.rows.isEmpty()) {
-          item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-            EmptyState(
-              illustration = R.drawable.illus_tag,
-              title = stringResource(R.string.empty_history_title),
-              body = stringResource(R.string.empty_history_body),
-            )
-          }
-        }
-        items(state.rows, key = { it.id }) { row ->
-          HistoryCard(
-            row,
-            account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
-            onReopen = { viewModel.reopen(row) },
-            modifier = Modifier.animateItem(),
-          )
+    var tab by rememberSaveable { mutableIntStateOf(TAB_HISTORY) }
+    Column(Modifier.fillMaxSize().padding(padding)) {
+      HistoryTabs(tab, onSelect = { tab = it })
+      RefreshableBox(refreshing = refreshing, onRefresh = { refreshVm.refresh(RefreshScope.HISTORY) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+        if (tab == TAB_INSIGHTS) {
+          InsightsPane(snackbar = snackbar, onOpenSavings = onOpenSavings)
+        } else {
+          HistoryList(state, viewModel, onOpenSavings)
         }
       }
+    }
+  }
+}
+
+const val TAB_HISTORY = 0
+const val TAB_INSIGHTS = 1
+
+/** History | Insights, centered and never wider than a phone so the segments stay readable. */
+@Composable
+fun HistoryTabs(
+  selected: Int,
+  onSelect: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val labels = listOf(stringResource(R.string.nav_history), stringResource(R.string.insights_tab_insights))
+  Box(modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs), contentAlignment = Alignment.Center) {
+    SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+      labels.forEachIndexed { i, label ->
+        SegmentedButton(
+          selected = selected == i,
+          onClick = { onSelect(i) },
+          shape = SegmentedButtonDefaults.itemShape(i, labels.size),
+        ) { Text(label, maxLines = 1) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HistoryList(
+  state: HistoryUiState,
+  viewModel: HistoryViewModel,
+  onOpenSavings: () -> Unit,
+) {
+  val grid = rememberHingeAwareGrid()
+  LazyVerticalGrid(
+    columns = grid.cells,
+    modifier = Modifier.fillMaxSize().then(grid.modifier),
+    contentPadding = grid.contentPadding,
+    horizontalArrangement = grid.horizontalArrangement,
+    verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+  ) {
+    item(span = { GridItemSpan(maxLineSpan) }, key = "total") {
+      // The lifetime total opens the Savings screen (chart, best claims, value per trip).
+      Surface(
+        onClick = onOpenSavings,
+        color = AppTheme.extended.savingsContainer,
+        contentColor = AppTheme.extended.onSavingsContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(Modifier.padding(Spacing.xl)) {
+          Text(stringResource(R.string.lifetime_saved), style = MaterialTheme.typography.titleMedium)
+          AnimatedMoney(state.lifetimeCents, MaterialTheme.typography.displaySmall)
+          Row(Modifier.padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.savings_open), style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+          }
+        }
+      }
+    }
+    if (state.multipleAccounts) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
+        AccountFilterRow(state.accounts, state.accountFilter, viewModel::setAccountFilter)
+      }
+    }
+    if (state.filteredOut) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "empty-account") {
+        EmptyState(
+          illustration = R.drawable.illus_tag,
+          title = stringResource(R.string.empty_history_account_title),
+          body = stringResource(R.string.empty_history_account_body),
+          actionLabel = stringResource(R.string.filter_all_accounts),
+          onAction = { viewModel.setAccountFilter(null) },
+        )
+      }
+    } else if (!state.loading && state.rows.isEmpty()) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+        EmptyState(
+          illustration = R.drawable.illus_tag,
+          title = stringResource(R.string.empty_history_title),
+          body = stringResource(R.string.empty_history_body),
+        )
+      }
+    }
+    items(state.rows, key = { it.id }) { row ->
+      HistoryCard(
+        row,
+        account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
+        onReopen = { viewModel.reopen(row) },
+        modifier = Modifier.animateItem(),
+      )
     }
   }
 }

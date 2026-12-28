@@ -1,0 +1,4 @@
+{
+  "note": "Costco department number (itemDepartmentNumber) to an Insights category name. Add a line like \"17\": \"Produce\" to name a department for everyone. Users can also name one in the app (stored as dept:17 in category_overrides). Only numbers we are sure about belong here; unknown departments show as Dept 17.",
+  "departments": {}
+}

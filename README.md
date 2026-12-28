@@ -107,6 +107,13 @@ without lines get them on the next sync; each refund line is applied only once.
 Tap the total in History (or Savings in the rail on wide screens) to see what you recovered all time and
 this year, a 12 month chart, best claims, value per trip and totals by store and member.
 
+## Insights
+
+History > Insights shows what you spend, worked out on the phone from your receipts (returns taken out): totals, trips and
+average basket; spend by member, warehouse, online vs warehouse and category; gas on its own (gallons, price per gallon);
+top and most frequent items, price changes, buying rhythm and a 12 month trend. Filter by member, store and period, tap an
+item for its history and deals, long press to change its category (it sticks to the item number), and export a CSV.
+
 ## Swipe down to refresh
 
 Pull down on Home, Purchases, Deals, History, Savings or a receipt. Home and Purchases also sync Costco
