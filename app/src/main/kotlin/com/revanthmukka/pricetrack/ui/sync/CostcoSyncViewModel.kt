@@ -81,6 +81,7 @@ class CostcoSyncViewModel
     private val sessions: AccountSessions,
     savedState: SavedStateHandle,
     private val itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository,
+    private val refreshCoordinator: RefreshCoordinator,
   ) : ViewModel() {
     private val _state = MutableStateFlow(CostcoSyncState(isolatedSessions = sessions.isolated))
     val state: StateFlow<CostcoSyncState> = _state
@@ -507,6 +508,7 @@ class CostcoSyncViewModel
             )
           }
           catalog?.let { put("catalog", it) }
+          put("refreshSteps", kotlinx.serialization.json.JsonArray(refreshCoordinator.steps.lines().map { JsonPrimitive(it) }))
           put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
         }.toString()
 

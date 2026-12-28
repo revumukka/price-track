@@ -110,10 +110,17 @@ class RefreshCoordinator
     private val busy = AtomicBoolean(false)
     private val _running = MutableStateFlow(false)
 
-    /** A refresh (any of its steps) is running, including a deal sync started elsewhere. */
-    val refreshing: StateFlow<Boolean> =
-      combine(_running, scheduler.observeSyncRunning()) { a, b -> a || b }
-        .stateIn(scope, SharingStarted.Eagerly, false)
+    /**
+     * The pull/toolbar indicator: only the fast steps (update check, starting the deal sync,
+     * recompute), at most [FAST_CAP_MS]. Receipt syncs, lookups and the AI run in the background
+     * with their own progress, so the spinner never waits on them.
+     */
+    val refreshing: StateFlow<Boolean> = _running
+
+    private val receiptsBusy = AtomicBoolean(false)
+
+    /** Start, end and result of recent refresh steps, for Copy diagnostics. */
+    val steps = RefreshSteps(clock)
 
     private val _events = MutableSharedFlow<RefreshEvent>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<RefreshEvent> = _events.asSharedFlow()
@@ -133,20 +140,34 @@ class RefreshCoordinator
       if (!busy.compareAndSet(false, true)) return
       _running.value = true
       scope.launch {
+        var plan: com.revanthmukka.pricetrack.domain.refresh.RefreshPlan? = null
         try {
-          val members =
-            accounts.all().filter { it.store == StoreIds.COSTCO }.map {
-              MemberRefreshInfo(it.id, accounts.isCostcoConnected(it), started[it.id], finished[it.id])
-            }
-          val plan = RefreshPolicy.plan(what, members, Instant.now(clock), running = false, source, memberId) ?: return@launch
-          if (plan.updateCheck) updates.checkIfDue(com.revanthmukka.pricetrack.domain.update.CheckTrigger.PULL_REFRESH)
-          if (plan.dealSync) scheduler.syncNow()
-          if (plan.recompute) matching.recompute()
-          if (plan.receiptMembers.isNotEmpty()) syncReceipts(plan.receiptMembers)
-          if (plan.priceLookup) lookups.request(PriceTrigger.MANUAL_REFRESH)
+          withTimeoutOrNull(FAST_CAP_MS) {
+            val members =
+              accounts.all().filter { it.store == StoreIds.COSTCO }.map {
+                MemberRefreshInfo(it.id, accounts.isCostcoConnected(it), started[it.id], finished[it.id])
+              }
+            val p = RefreshPolicy.plan(what, members, Instant.now(clock), running = false, source, memberId) ?: return@withTimeoutOrNull
+            plan = p
+            if (p.updateCheck) steps.step("update", STEP_MS) { updates.checkIfDue(com.revanthmukka.pricetrack.domain.update.CheckTrigger.PULL_REFRESH) }
+            if (p.dealSync) steps.step("deal sync start", STEP_MS) { scheduler.syncNow() }
+            if (p.recompute) steps.step("recompute", FAST_CAP_MS) { matching.recompute() }
+          }
         } finally {
+          // Always ends: a stuck step can't hold the indicator.
           _running.value = false
           busy.set(false)
+        }
+        val p = plan ?: return@launch
+        if (p.priceLookup) lookups.request(PriceTrigger.MANUAL_REFRESH)
+        if (p.receiptMembers.isNotEmpty() && receiptsBusy.compareAndSet(false, true)) {
+          scope.launch {
+            try {
+              steps.step("receipts", p.receiptMembers.size * MEMBER_TIMEOUT_MS + QUEUE_GRACE_MS) { syncReceipts(p.receiptMembers) }
+            } finally {
+              receiptsBusy.set(false)
+            }
+          }
         }
       }
     }
@@ -165,8 +186,12 @@ class RefreshCoordinator
 
     companion object {
       /** One member's hidden sync: page load, the site's own receipts calls, details, saving. */
-      const val MEMBER_TIMEOUT_MS = 900_000L
+      const val MEMBER_TIMEOUT_MS = 240_000L
       private const val QUEUE_GRACE_MS = 15_000L
+
+      /** The refresh indicator never spins longer than this. */
+      const val FAST_CAP_MS = 20_000L
+      private const val STEP_MS = 8_000L
     }
   }
 

@@ -97,10 +97,10 @@ class SyncScheduler
       workManager.enqueueUniqueWork(ONE_TIME, ExistingWorkPolicy.KEEP, request)
     }
 
-    /** True while a user-requested sync is queued or running. */
+    /** True while a user-requested sync is running (not while it waits for a network). */
     fun observeSyncRunning(): Flow<Boolean> =
       workManager.getWorkInfosForUniqueWorkFlow(ONE_TIME).map { infos ->
-        infos.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+        infos.any { it.state == WorkInfo.State.RUNNING }
       }
 
     companion object {

@@ -220,7 +220,7 @@ fun AdjustmentsScreen(
           IconButton(onClick = onShowCard) {
             Icon(Icons.Outlined.CreditCard, contentDescription = stringResource(R.string.action_show_card))
           }
-          if (refreshing || state.syncing) {
+          if (refreshing) {
             CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
           } else {
             IconButton(onClick = refresh) {
@@ -237,7 +237,7 @@ fun AdjustmentsScreen(
     Column(Modifier.fillMaxSize().padding(padding)) {
       topBanner()
       RefreshableBox(
-        refreshing = refreshing || state.syncing,
+        refreshing = refreshing,
         onRefresh = refresh,
         modifier = Modifier.weight(1f).fillMaxWidth(),
       ) {

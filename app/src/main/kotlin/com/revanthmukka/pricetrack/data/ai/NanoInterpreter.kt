@@ -38,7 +38,8 @@ class NanoInterpreter
     suspend fun refreshStatus(): NanoStatus {
       val s =
         try {
-          when (client().checkStatus()) {
+          // AICore can hang on some builds: never wait more than 5 s for the status.
+          when (kotlinx.coroutines.withTimeoutOrNull(STATUS_MS) { client().checkStatus() }) {
             FeatureStatus.AVAILABLE -> NanoStatus.AVAILABLE
             FeatureStatus.DOWNLOADABLE -> NanoStatus.DOWNLOADABLE
             FeatureStatus.DOWNLOADING -> NanoStatus.DOWNLOADING
@@ -90,13 +91,15 @@ class NanoInterpreter
       if (_status.value != NanoStatus.AVAILABLE && refreshStatus() != NanoStatus.AVAILABLE) return null
       return try {
         val response =
-          client().generateContent(
+          kotlinx.coroutines.withTimeoutOrNull(GENERATE_MS) {
+            client().generateContent(
             generateContentRequest(TextPart(prompt)) {
               temperature = 0.1f
               topK = 1
               this.maxOutputTokens = maxOutputTokens
             },
           )
+          } ?: return null
         response.candidates.firstOrNull()?.text
       } catch (e: CancellationException) {
         throw e
@@ -107,4 +110,9 @@ class NanoInterpreter
 
     /** Tag for cached answers; bump [com.revanthmukka.pricetrack.domain.insights.ItemUnderstanding.PROMPT_VERSION] to ask again. */
     val modelTag: String = "nano-prompt"
+
+    private companion object {
+      const val STATUS_MS = 5_000L
+      const val GENERATE_MS = 20_000L
+    }
   }

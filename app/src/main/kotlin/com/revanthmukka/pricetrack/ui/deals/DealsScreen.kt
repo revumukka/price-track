@@ -185,7 +185,7 @@ fun DealsScreen(
       }
     },
   ) { padding ->
-    RefreshableBox(refreshing = refreshing || state.syncing, onRefresh = refresh, modifier = Modifier.fillMaxSize().padding(padding)) {
+    RefreshableBox(refreshing = refreshing, onRefresh = refresh, modifier = Modifier.fillMaxSize().padding(padding)) {
       val grid = rememberHingeAwareGrid(bottomPadding = 96.dp)
       LazyVerticalGrid(
         columns = grid.cells,
