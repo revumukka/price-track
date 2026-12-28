@@ -64,6 +64,11 @@ sealed interface BridgeMessage {
   data class Diag(
     val data: JsonElement,
   ) : BridgeMessage
+
+  /** Live import progress (strategy, chunk, counts, recent scrubbed log lines), sent while it runs. */
+  data class Live(
+    val data: JsonElement,
+  ) : BridgeMessage
 }
 
 object BridgeProtocol {
@@ -112,6 +117,7 @@ object BridgeProtocol {
       "error" -> BridgeMessage.Error(str("message"))
       "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
       "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
+      "live" -> obj["data"]?.let { BridgeMessage.Live(it) }
       "history" ->
         BridgeMessage.History(
           str("oldest").takeIf { ISO_DATE.matches(it) }.orEmpty(),

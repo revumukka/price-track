@@ -126,6 +126,13 @@ class BridgeProtocolTest {
   }
 
   @Test
+  fun `live progress snapshots are kept for diagnostics`() {
+    val live = BridgeProtocol.parse("""{"type":"live","data":{"state":"running","mode":"full","listed":12,"posted":10}}""")
+    assertTrue(live is BridgeMessage.Live)
+    assertTrue((live as BridgeMessage.Live).data.toString().contains("\"listed\":12"))
+  }
+
+  @Test
   fun `history message carries the oldest date and completeness`() {
     assertEquals(BridgeMessage.History("2024-03-02", true), BridgeProtocol.parse("""{"type":"history","oldest":"2024-03-02","complete":true}"""))
     assertEquals(BridgeMessage.History("", false), BridgeProtocol.parse("""{"type":"history","oldest":"03/02/2024"}"""))

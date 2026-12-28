@@ -32,6 +32,7 @@ let scenarios: [(String, Int, Bool, Bool)] = [
   ("full-history", 1, true, false),
   ("full-history-reject", 1, true, false),
   ("online-orders", 1, true, false),
+  ("prune-full", 1, true, false),
 ]
 
 var importMode = "incremental"

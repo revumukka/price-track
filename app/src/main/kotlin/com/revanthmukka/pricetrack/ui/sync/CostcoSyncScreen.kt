@@ -227,6 +227,7 @@ fun CostcoSyncScreen(
         onImport = viewModel::startImport,
         onRetry = viewModel::reset,
         onStop = viewModel::stopImport,
+        onRetryImport = viewModel::retryImport,
         onDone = onDone,
         onCopyDiagnostics = copyDiagnostics,
         onSkip = viewModel::nextAccount,
@@ -289,6 +290,7 @@ private fun SyncPanel(
   onImport: () -> Unit,
   onRetry: () -> Unit,
   onStop: () -> Unit = {},
+  onRetryImport: () -> Unit = {},
   onDone: () -> Unit,
   onCopyDiagnostics: () -> Unit,
   onSkip: () -> Unit,
@@ -354,6 +356,19 @@ private fun SyncPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = Spacing.sm),
           )
+          if (state.stalledSeconds >= 60) {
+            // No progress for a minute: say so, with a way out (never a silent hang).
+            Text(
+              pluralStringResource(R.plurals.sync_stalled, state.stalledSeconds, state.stalledSeconds),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.padding(top = Spacing.sm),
+            )
+            Row {
+              TextButton(onClick = onRetryImport, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_retry)) }
+              TextButton(onClick = onCopyDiagnostics, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_copy_diagnostics)) }
+            }
+          }
           TextButton(onClick = onStop, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_stop_continue_later)) }
         }
         is SyncPhase.Done -> {

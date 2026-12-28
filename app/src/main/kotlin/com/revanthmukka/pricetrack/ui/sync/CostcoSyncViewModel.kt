@@ -63,6 +63,8 @@ data class CostcoSyncState(
   val isolatedSessions: Boolean = true,
   val sessionWasReset: Boolean = false,
   val results: List<String> = emptyList(),
+  /** Seconds without any progress from the page while importing (a warning shows from 60). */
+  val stalledSeconds: Int = 0,
 ) {
   val syncingAll: Boolean get() = queue.size > 1
   val hasNext: Boolean get() = queueIndex < queue.lastIndex
@@ -151,6 +153,8 @@ class CostcoSyncViewModel
     /** Saves the sync in batches as it arrives, so a long full-history import can resume. */
     private var batcher: ImportBatcher? = null
     private var lastHistory: kotlinx.serialization.json.JsonObject? = null
+    private var lastLive: JsonElement? = null
+    private var lastSaved = 0
     private var lastExport: String? = null
     private var lastMessageAt = 0L
     private var watchdog: Job? = null
@@ -205,7 +209,8 @@ class CostcoSyncViewModel
         retryAfterNavigation = false
         diagHistory.clear()
         lastStrategy = null
-        _state.update { it.copy(phase = SyncPhase.Importing("Starting…", null), received = 0, log = emptyList()) }
+        lastLive = null
+        _state.update { it.copy(phase = SyncPhase.Importing("Finding receipts…", null), received = 0, log = emptyList(), stalledSeconds = 0) }
         batcher = ImportBatcher(receipts, _state.value.account?.id ?: AccountEntity.DEFAULT_ID)
         lastMessageAt = 0L
         scripts.send(importerScript(attempt = 1))
@@ -230,6 +235,8 @@ class CostcoSyncViewModel
             delay(WATCHDOG_TICK_MS)
             val now = System.currentTimeMillis()
             val silentFor = now - (if (lastMessageAt == 0L) started else lastMessageAt)
+            val stalled = if (silentFor >= STALL_WARNING_MS) (silentFor / 1000).toInt() else 0
+            if (stalled != _state.value.stalledSeconds) _state.update { it.copy(stalledSeconds = stalled) }
             val limit = if (lastMessageAt == 0L) FIRST_MESSAGE_TIMEOUT_MS else INACTIVITY_TIMEOUT_MS
             if (_state.value.phase is SyncPhase.Importing && silentFor > limit && lastExport == null) {
               if (collected.isNotEmpty()) {
@@ -257,8 +264,20 @@ class CostcoSyncViewModel
       viewModelScope.launch { scripts.send("window.__cpwStop = true;") }
     }
 
+    /** "Retry" on the stalled warning: start the import again (what was saved stays and is skipped). */
+    fun retryImport() {
+      watchdog?.cancel()
+      viewModelScope.launch {
+        batcher?.finish()
+        batcher = null
+        _state.update { it.copy(phase = SyncPhase.Browsing, stalledSeconds = 0) }
+        startImport()
+      }
+    }
+
     fun onBridgeMessage(raw: String) {
       lastMessageAt = System.currentTimeMillis()
+      if (_state.value.stalledSeconds != 0) _state.update { it.copy(stalledSeconds = 0) }
       val parsed = BridgeProtocol.parse(raw)
       // After the import ended (stopped, done or failed), late page messages change nothing but diagnostics.
       if (_state.value.phase !is SyncPhase.Importing && parsed !is BridgeMessage.Diag) return
@@ -286,6 +305,7 @@ class CostcoSyncViewModel
           diagHistory.addLast(msg.data)
           while (diagHistory.size > MAX_DIAG_RUNS) diagHistory.removeFirst()
         }
+        is BridgeMessage.Live -> lastLive = msg.data
         is BridgeMessage.Account -> {
           val id = _state.value.account?.id
           if (id != null) viewModelScope.launch { accounts.learnMembershipNumber(id, msg.membershipNumber) }
@@ -330,6 +350,7 @@ class CostcoSyncViewModel
           val account = _state.value.account
           val accountId = account?.id ?: AccountEntity.DEFAULT_ID
           val summary = batcher?.finish() ?: receipts.importJson(payload, ReceiptSources.COSTCO_SYNC, accountId)
+          lastSaved = summary.imported + summary.updated
           batcher = null
           lastHistory = historyDiagnostics(accountId, detailFailures)
           lastRefunds = summary.refundDiagnostics
@@ -410,6 +431,9 @@ class CostcoSyncViewModel
           put("onCostcoHost", JsonPrimitive(_state.value.onCostcoHost))
           put("pageLooksSignedIn", JsonPrimitive(_state.value.signedIn))
           put("receiptsReceived", JsonPrimitive(_state.value.received))
+          put("receiptsSaved", JsonPrimitive(batcher?.saved ?: lastSaved))
+          put("importerState", JsonPrimitive(importerState()))
+          lastLive?.let { put("importerLive", it) }
           put("importer", diagHistory.lastOrNull() ?: JsonPrimitive("none yet (run Import receipts first)"))
           if (diagHistory.size > 1) put("importerEarlierRuns", kotlinx.serialization.json.JsonArray(diagHistory.toList().dropLast(1)))
           lastStrategy?.let { put("importStrategy", JsonPrimitive(it)) }
@@ -442,6 +466,18 @@ class CostcoSyncViewModel
           put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
         }.toString()
 
+    /** running, finished, failed, or "stalled (no progress for Ns)". */
+    private fun importerState(): String =
+      when (val p = _state.value.phase) {
+        is SyncPhase.Importing -> {
+          val silent = ((System.currentTimeMillis() - lastMessageAt) / 1000).coerceAtLeast(0)
+          if (lastMessageAt != 0L && silent * 1000 >= STALL_WARNING_MS) "stalled (no progress for ${silent}s)" else "running"
+        }
+        is SyncPhase.Done -> "finished"
+        is SyncPhase.Failed -> "failed: " + p.message.take(120)
+        SyncPhase.Browsing -> if (lastLive != null) "finished" else "not started"
+      }
+
     /** Full-history diagnostics, counts only: oldest date, receipts per year, with details, failed details. */
     private suspend fun historyDiagnostics(
       accountId: Long,
@@ -465,7 +501,8 @@ class CostcoSyncViewModel
       const val NEXT_ACCOUNT_DELAY_MS = 1_500L
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 20_000L
-      const val INACTIVITY_TIMEOUT_MS = 120_000L
+      const val INACTIVITY_TIMEOUT_MS = 180_000L
+      const val STALL_WARNING_MS = 60_000L
       const val MAX_DIAG_RUNS = 4
     }
 

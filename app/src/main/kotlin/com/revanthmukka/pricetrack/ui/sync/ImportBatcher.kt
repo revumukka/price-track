@@ -19,6 +19,10 @@ class ImportBatcher(
   private val pending = mutableListOf<JsonElement>()
   private val summaries = mutableListOf<ImportSummary>()
 
+  /** Receipts saved so far (new plus updated), for Copy diagnostics while the import runs. */
+  @Volatile var saved: Int = 0
+    private set
+
   suspend fun add(list: List<JsonElement>) {
     val ready =
       mutex.withLock {
@@ -33,7 +37,9 @@ class ImportBatcher(
       if (pending.isEmpty()) return@withLock
       val batch = BridgeProtocol.preferDetailed(pending.toList())
       pending.clear()
-      summaries += receipts.importJson(BridgeProtocol.wrap(batch), ReceiptSources.COSTCO_SYNC, accountId, partial = true)
+      val s = receipts.importJson(BridgeProtocol.wrap(batch), ReceiptSources.COSTCO_SYNC, accountId, partial = true)
+      summaries += s
+      saved += s.imported + s.updated
     }
   }
 

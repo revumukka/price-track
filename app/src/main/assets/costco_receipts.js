@@ -71,10 +71,10 @@
     'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber',
     'transactionNumber', 'transactionType', 'transactionBarcode', 'total', 'totalItemCount', 'subTotal',
     'taxes', 'instantSavings', 'membershipNumber'];
-  // Department and fuel fields feed Insights and gas; pruned like any field Costco doesn't have.
   var ITEM_FIELDS = ['itemNumber', 'itemDescription01', 'frenchItemDescription1', 'itemDescription02',
-    'frenchItemDescription2', 'itemIdentifier', 'unit', 'amount', 'taxFlag', 'itemDepartmentNumber', 'itemUnitPriceAmount',
-    'fuelUnitQuantity', 'fuelGradeDescription'];
+    'frenchItemDescription2', 'itemIdentifier', 'unit', 'amount', 'taxFlag'];
+  // Department and fuel fields (Insights, gas) are asked only in the detail query, never in list queries.
+  var DETAIL_ITEM_FIELDS = ITEM_FIELDS.concat(['itemDepartmentNumber', 'itemUnitPriceAmount', 'fuelUnitQuantity', 'fuelGradeDescription']);
   // The field set the costco.com Orders page itself is known to request.
   var SITE_RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'transactionDateTime', 'transactionDate',
     'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber', 'transactionNumber',
@@ -86,7 +86,7 @@
   var siteListFields = fieldSet(SITE_RECEIPT_FIELDS, SITE_ITEM_FIELDS);
   var legacyFields = fieldSet();
   // WarehouseReceiptType (the detail query) has no documentSubType (Costco rejects it with HTTP 400).
-  var detailFields = fieldSet(RECEIPT_FIELDS.filter(function (f) { return f !== 'documentSubType'; }));
+  var detailFields = fieldSet(RECEIPT_FIELDS.filter(function (f) { return f !== 'documentSubType'; }), DETAIL_ITEM_FIELDS);
   // Our own request variants, tried in order when Costco's gateway rejects the request shape.
   var HARD_VARIANTS = [
     { name: 'full fields, MM/DD/YYYY', format: 'MM/DD/YYYY', fields: listFields },
@@ -101,6 +101,14 @@
   var credentialsMode = null;
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  var MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /* "2026 Oct–Dec", or "Dec 2025–Feb 2026" across a year. */
+  function rangeLabel(start, end) {
+    var a = MONTH_ABBR[start.getMonth()];
+    var b = MONTH_ABBR[end.getMonth()];
+    if (start.getFullYear() !== end.getFullYear()) { return a + ' ' + start.getFullYear() + '\u2013' + b + ' ' + end.getFullYear(); }
+    return end.getFullYear() + ' ' + (a === b ? a : a + '\u2013' + b);
+  }
   function checkStop() {
     if (window.__cpwStop) { var e = new Error('STOPPED: Stopped by the user.'); e.code = 'STOPPED'; throw e; }
   }
@@ -121,9 +129,26 @@
       if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!history.oldest || d < history.oldest)) { history.oldest = d; }
     });
   }
+  /* Full history: each chunk's receipts are posted as soon as they are listed (lines follow with details). */
+  var barePosted = {};
+  function postListed(list) {
+    var batch = [];
+    (list || []).forEach(function (r) {
+      if (!r || typeof r !== 'object') { return; }
+      var key = receiptKey(r);
+      if (barePosted[key] || (r.transactionBarcode && knownSet[String(r.transactionBarcode)])) { return; }
+      barePosted[key] = true;
+      batch.push(r);
+      if (batch.length >= POST_EVERY) { post({ type: 'receipts', receipts: batch }); live.posted += batch.length; batch = []; }
+    });
+    if (batch.length) { post({ type: 'receipts', receipts: batch }); live.posted += batch.length; }
+    postLive(false);
+  }
   async function queueOrIngest(list) {
     noteOldest(list);
+    live.listed += (list || []).length;
     if (FULL) {
+      postListed(list);
       deferred = deferred.concat(list || []);
       return (list || []).length;
     }
@@ -158,7 +183,46 @@
       .replace(/[A-Za-z0-9_.@-]{24,}/g, '<id>')
       .slice(0, 120);
   }
-  function log(message) { post({ type: 'log', message: scrub(message).slice(0, 300) }); }
+  /* Live progress for Copy diagnostics, sent while the import runs (counts and scrubbed log lines only). */
+  var live = {
+    runId: String(Date.now()) + '-' + Math.floor(Math.random() * 1e6),
+    attempt: ATTEMPT,
+    mode: MODE,
+    state: 'running',
+    strategy: '',
+    chunk: '',
+    listed: 0,
+    posted: 0,
+    details: 0,
+    detailFailures: 0,
+    startedAt: Date.now(),
+    lastProgressAt: Date.now(),
+    lastLog: []
+  };
+  var lastLivePost = 0;
+  function postLive(force) {
+    var now = Date.now();
+    if (!force && now - lastLivePost < 3000) { return; }
+    lastLivePost = now;
+    var snap = {};
+    Object.keys(live).forEach(function (k) { snap[k] = live[k]; });
+    snap.elapsedMs = now - live.startedAt;
+    snap.sinceProgressMs = now - live.lastProgressAt;
+    post({ type: 'live', data: snap });
+  }
+  function progress(msg) {
+    msg.type = 'progress';
+    live.lastProgressAt = Date.now();
+    post(msg);
+    postLive(false);
+  }
+  function log(message) {
+    var m = scrub(message).slice(0, 300);
+    live.lastLog.push({ t: new Date().toISOString().slice(11, 19), m: m.slice(0, 160) });
+    if (live.lastLog.length > 5) { live.lastLog.shift(); }
+    post({ type: 'log', message: m });
+    postLive(false);
+  }
 
   /* ---------- diagnostics (names and metadata only, never token or cookie values) ---------- */
   var diag = {
@@ -513,11 +577,23 @@
       descr: scrub(descr || text || '').slice(0, 500)
     };
   }
+  var REQUEST_TIMEOUT_MS = 30000;
+  /* Every network wait ends: a request that hangs becomes a visible TIMEOUT error, never a silent stall. */
+  function withTimeout(promise, ms, what) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (!done) { done = true; reject(errorWith('TIMEOUT', what + ' took longer than ' + Math.round(ms / 1000) + ' s')); }
+      }, ms);
+      promise.then(function (v) { if (!done) { done = true; clearTimeout(timer); resolve(v); } },
+        function (e) { if (!done) { done = true; clearTimeout(timer); reject(e); } });
+    });
+  }
   async function send(url, init, via) {
-    var resp = await rawFetch.call(window, url, init);
+    var resp = await withTimeout(rawFetch.call(window, url, init), REQUEST_TIMEOUT_MS, (via || 'request'));
     if (diag.http.length < 60) { diag.http.push(resp.status); }
     if (via !== 'refund-variant') { mainStatuses.push(resp.status); }
-    var text = await resp.text();
+    var text = await withTimeout(resp.text(), REQUEST_TIMEOUT_MS, (via || 'request') + ' body');
     var json = null;
     try { json = JSON.parse(text); } catch (e) { json = null; }
     if (resp.status < 200 || resp.status >= 300) {
@@ -782,7 +858,8 @@
       var start = addDays(end, -(CHUNK_DAYS - 1));
       if (start.getTime() < limit.getTime()) { start = limit; }
       checkStop();
-      post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: i + 1, steps: steps });
+      live.chunk = rangeLabel(start, end);
+      progress({ message: 'Finding receipts\u2026 ' + live.chunk, step: i + 1, steps: steps });
       var list;
       try {
         list = await hardRange(state, start, end);
@@ -878,20 +955,25 @@
       seen[key] = true;
       // Saved before with priced lines: nothing to add (this is what lets a long import resume).
       if (r.transactionBarcode && knownSet[String(r.transactionBarcode)]) { knownSkipped++; continue; }
+      var changed = false;
       if (needsDetail(r) && r.transactionBarcode) {
         var year = dateOf(r).slice(0, 4);
-        post({ type: 'progress', message: 'Importing ' + (year ? year + '… ' : '') + (batch.length + posted + 1) + '/' + todo.length + ' receipts', step: batch.length + posted + 1, steps: todo.length });
+        progress({ message: 'Importing ' + (year ? year + '… ' : '') + (batch.length + posted + 1) + '/' + todo.length + ' receipts', step: batch.length + posted + 1, steps: todo.length });
         try {
           var detail = await fetchDetail(r);
-          if (detail) { r = mergeDetail(r, detail); detailsFetched++; }
+          if (detail) { r = mergeDetail(r, detail); detailsFetched++; live.details++; changed = true; }
           await sleep(1000 + Math.floor(Math.random() * 500));
         } catch (de) {
           detailFailures++;
+          live.detailFailures++;
           failedDetail.push(r);
           log('Detail failed for ' + r.transactionBarcode + ': ' + String(de.message || de).slice(0, 160));
         }
       }
+      // Already posted when it was listed and nothing new arrived: don't send it twice.
+      if (barePosted[key] && !changed) { continue; }
       batch.push(r);
+      live.posted++;
       // Posted in small batches so the app saves progress as it goes.
       if (batch.length >= POST_EVERY) {
         post({ type: 'receipts', receipts: batch });
@@ -1039,11 +1121,11 @@
     for (var i = 0; i < todo.length; i++) {
       if (challenged()) {
         ui.stopped = 'challenge';
-        post({ type: 'progress', message: 'Costco needs you to continue.' });
+        progress({ message: 'Costco needs you to continue.' });
         break;
       }
       var r = todo[i];
-      post({ type: 'progress', message: 'Opening receipt ' + (i + 1) + ' of ' + todo.length + '…', step: i + 1, steps: todo.length });
+      progress({ message: 'Opening receipt ' + (i + 1) + ' of ' + todo.length + '…', step: i + 1, steps: todo.length });
       var found = findReceiptButton(r);
       if (!found.button) {
         if (found.reason === 'ambiguous') { ui.ambiguous++; } else { ui.notListed++; }
@@ -1178,7 +1260,7 @@
     });
     if (!lists.length) { throw errorWith('SKIP', resps.length ? resps.length + ' captured response(s) without receipts' : 'no captured site response'); }
     diag.siteReceiptsSeen = true;
-    post({ type: 'progress', message: 'Reading the receipts Costco already loaded…' });
+    progress({ message: 'Reading the receipts Costco already loaded…' });
     var count = await queueOrIngest([].concat.apply([], lists));
     return { ok: true, count: count, coveredFrom: earliest };
   }
@@ -1231,7 +1313,8 @@
       var start = addDays(end, -(chunk - 1));
       if (start.getTime() < lookbackStart.getTime()) { start = lookbackStart; }
       checkStop();
-      post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: page + 1, steps: steps });
+      live.chunk = rangeLabel(start, end);
+      progress({ message: 'Finding receipts\u2026 ' + live.chunk, step: page + 1, steps: steps });
       var vars = build(start, end, pads);
       var json = null;
       try {
@@ -1285,6 +1368,8 @@
   }
 
   async function tryStrategy(name, fn) {
+    live.strategy = name;
+    postLive(true);
     var before = total;
     try {
       var result = await fn();
@@ -1338,7 +1423,7 @@
         if (clickWarehouseTab()) { clicks++; trail('warehouse-tab', 'clicked'); }
       }
       if (listSeenAt < 0 && waited >= 10000 && capturedSession()) { trail('wait-capture', 'site token seen', waited + ' ms'); return; }
-      if (waited % 5000 === 0) { post({ type: 'progress', message: 'Waiting for Costco to load your orders…' }); }
+      if (waited % 5000 === 0) { progress({ message: 'Waiting for Costco to load your orders…' }); }
       await sleep(1000);
     }
     trail('wait-capture', 'timeout', WAIT_MS + ' ms');
@@ -1432,7 +1517,8 @@
 
   (async function main() {
     try {
-      post({ type: 'progress', message: 'Checking your Costco session…' });
+      postLive(true);
+      progress({ message: 'Checking your Costco session…' });
       var storage = storageSession();
       storageCached = storage;
       trail('storage', storage ? 'found' : 'none', storage ? storage.tokenKey : '');
@@ -1488,6 +1574,8 @@
       if (uiTodo) { await uiDetails(); }
       diag.history = { mode: MODE, oldest: history.oldest, complete: history.complete, chunks: history.chunks, known: knownSkipped, details: detailsFetched, detailFailures: detailFailures };
       if (FULL) { post({ type: 'history', oldest: history.oldest || '', complete: history.complete }); }
+      live.state = 'finished';
+      postLive(true);
       sendDiag();
       post({ type: 'done', count: total, mode: used, strategy: used, detailFailures: detailFailures });
     } catch (e) {
@@ -1499,6 +1587,9 @@
         return;
       }
       var message = scrub(String((e && e.message) || e));
+      live.state = 'failed';
+      log('Import failed: ' + message.slice(0, 140));
+      postLive(true);
       sendDiag();
       post({ type: 'error', message: message, partialCount: total });
     } finally {

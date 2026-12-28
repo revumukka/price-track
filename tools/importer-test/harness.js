@@ -78,7 +78,9 @@ var NEW = {
   /* 2.5.0: Costco rejects dates older than about 13 months: the import stops there without an error. */
   'full-history-reject': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'history', rejectOlderThan: 400 },
   /* 2.5.0: Costco.com orders from the site's own getOnlineOrders, read passively and then paged by replay. */
-  'online-orders': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'detail400', siteOrders: true }
+  'online-orders': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'detail400', siteOrders: true },
+  /* 2.5.1 field report: full history where Costco rejects a list field and a detail field; receipts must flow right away. */
+  'prune-full': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'history', listRejects: 'itemIdentifier', detailRejects: 'fuelGradeDescription' }
 };
 var CFG = NEW[SCENARIO] || null;
 var IMPORT_MODE = CFG && CFG.data === 'history' ? 'full' : 'incremental';
@@ -244,11 +246,14 @@ window.URL = window.URL || function (u) {
   this.pathname = m ? (m[2] || '/') : '/';
   this.href = m ? String(u) : 'https://www.costco.com/' + String(u);
 };
-window.setTimeout = function (fn) { Promise.resolve().then(fn); return 0; };
+// Short waits run at once; long ones (the importer's 30 s request timeouts) never fire in the harness.
+window.setTimeout = function (fn, ms) { if ((ms || 0) < 25000) { Promise.resolve().then(fn); } return 0; };
+window.clearTimeout = function () {};
 window.PriceTrackBridge = {
   postMessage: function (s) {
     var m = JSON.parse(s);
     messages.push(m);
+    if (m.type === 'receipts') { seq.push({ k: 'receipts', n: m.receipts.length }); }
     // attempt2: the Orders page makes its own API call only after the importer starts waiting.
     if (SCENARIO === 'attempt2' && m.type === 'progress' && /Waiting/.test(m.message || '')) {
       window.__cpwCaptured = { headers: { 'costco-x-authorization': 'Bearer ' + CAPTURED_TOKEN, 'costco-x-wcs-clientid': 'late-cid' }, url: 'ecom-api.costco.com', at: Date.now() };
@@ -276,6 +281,9 @@ var G1 = { transactionBarcode: '31000300000002612110003', receiptType: 'Gas Stat
 var G1_DETAIL = { transactionBarcode: G1.transactionBarcode, itemArray: [{ itemNumber: '300', itemDescription01: 'PREMIUM', unit: 1, amount: 52.4, fuelUnitQuantity: 13.1 }] };
 var listCalls = 0;
 var listRanges = [];
+var seq = [];
+var listRejections = 0;
+var detailRejections = 0;
 var siteCalling = false;
 
 /* The original 8 scenarios: a counter-based mock (refund sub type probes are rejected like the real gateway may). */
@@ -320,12 +328,21 @@ function strictServer(body, headers) {
     if (CFG.detailRejectsSubType && /documentSubType/.test(body.query)) { subtypeRejections++; return response(400, SUBTYPE_FAULT); }
     // The same escaped gateway format for another unknown field: pruning must read it and retry once.
     if (CFG.detailRejectsSubType && /itemIdentifier/.test(body.query)) { itemIdRejections++; return response(400, ITEMID_FAULT); }
+    if (CFG.detailRejects && body.query.indexOf(CFG.detailRejects) >= 0) {
+      detailRejections++;
+      return response(400, SUBTYPE_FAULT.replace('documentSubType', CFG.detailRejects).replace('WarehouseReceiptType', 'WarehouseReceiptItemType'));
+    }
     // The site's own detail call carries tokens its page script just made; ours never do.
     if (CFG.detailNeedsSite && !hget(headers, 'x-kpsdk-ct')) { return response(400, FAULT_TEXT); }
     var d = DETAILS[v.barcode];
     return response(200, { data: { receiptsWithCounts: { receipts: d ? [d] : [] } } });
   }
   var pool = DATA;
+  if (CFG.listRejects && body.query.indexOf(CFG.listRejects) >= 0) {
+    listRejections++;
+    return response(400, SUBTYPE_FAULT.replace('documentSubType', CFG.listRejects).replace('WarehouseReceiptType', 'ReceiptItemType'));
+  }
+  seq.push({ k: 'list', fuel: /fuel|Department/.test(body.query) });
   if (v.documentSubType !== undefined && v.documentSubType !== 'all') {
     if (CFG.refundVariant === 'accept' && v.documentSubType === 'refund') { pool = REFUND_ONLY; } else { return response(400, FAULT_TEXT); }
   }
@@ -555,6 +572,24 @@ function newScenarioChecks(check, r) {
     }
     check(messages.some(function (m) { return m.type === 'progress' && /^Importing \d{4}… \d+\/\d+ receipts$/.test(m.message || ''); }), 'no "Importing 2025… n/N receipts" progress');
     check(r.diag.history && r.diag.history.mode === 'full' && r.diag.history.known === 1, 'history diagnostics: ' + JSON.stringify(r.diag.history));
+    return;
+  }
+  if (SCENARIO === 'prune-full') {
+    check(listRejections === 1 && detailRejections === 1, 'each rejected field should be pruned once (list ' + listRejections + ', detail ' + detailRejections + ')');
+    check(seq.filter(function (e) { return e.k === 'list'; }).every(function (e) { return !e.fuel; }), 'a list query asked for fuel or department fields');
+    var firstReceipts = seq.map(function (e) { return e.k; }).indexOf('receipts');
+    var secondList = seq.map(function (e, i) { return e.k === 'list' ? i : -1; }).filter(function (i) { return i >= 0; })[1];
+    check(firstReceipts >= 0 && secondList !== undefined && firstReceipts < secondList, 'receipts should be posted within the first chunk: ' + JSON.stringify(seq.slice(0, 6)));
+    [HIST[0], HIST[2], HIST[3], HIST[4]].forEach(function (src) {
+      var got = receipt(src);
+      check(got && got.itemArray && got.itemArray.length === 1, 'missing lines after details: ' + src.transactionBarcode.slice(-4));
+    });
+    var lives = messages.filter(function (m) { return m.type === 'live'; }).map(function (m) { return m.data; });
+    var lastLive = lives[lives.length - 1];
+    check(lives.length >= 2 && lastLive.state === 'finished' && lastLive.mode === 'full' && lastLive.listed >= 4 && lastLive.details >= 4,
+      'live snapshot wrong: ' + JSON.stringify(lastLive));
+    check(lives.some(function (l) { return l.lastLog.some(function (x) { return /dropped a field/.test(x.m); }); }), 'live snapshot should carry the recent log lines');
+    check(messages.some(function (m) { return m.type === 'progress' && /^Finding receipts\u2026 /.test(m.message || ''); }), 'no "Finding receipts… 2026 Oct–Dec" progress');
     return;
   }
   if (SCENARIO === 'online-orders') {

@@ -661,4 +661,8 @@
         <item quantity="other">Receipts: %1$d since %2$s</item>
     </plurals>
     <string name="action_stop_continue_later">Stop, continue later</string>
+    <plurals name="sync_stalled">
+        <item quantity="one">No progress for %d second.</item>
+        <item quantity="other">No progress for %d seconds.</item>
+    </plurals>
 </resources>
