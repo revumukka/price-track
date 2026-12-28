@@ -151,12 +151,19 @@ class ReceiptRepository
       return importParsed(parsed, source, accountId, partial)
     }
 
-    /** How the next Costco sync of [accountId] pages back, and which receipts it can skip. */
-    suspend fun syncPlan(accountId: Long): SyncPlan {
+    /** How the next sync of [accountId] at [store] pages back, and which receipts it can skip. */
+    suspend fun syncPlan(
+      accountId: Long,
+      store: String = StoreIds.COSTCO,
+    ): SyncPlan {
       val account = db.accountDao().get(accountId)
-      val plan = HistoryPlanner.plan(account?.historyComplete == true, dao.latestCostcoDate(accountId), LocalDate.now(clock))
+      val latest = if (store == StoreIds.COSTCO) dao.latestCostcoDate(accountId) else dao.latestDate(accountId, store)
+      val plan = HistoryPlanner.plan(account?.historyComplete == true, latest, LocalDate.now(clock))
       return SyncPlan(plan, dao.pricedBarcodes(accountId))
     }
+
+    /** Item numbers of [store] purchases still inside their adjustment window, newest first. */
+    suspend fun openItemNumbers(store: String): List<String> = dao.openItemNumbers(store, LocalDate.now(clock))
 
     fun observeCostcoCounts() = dao.observeCostcoCounts()
 
@@ -298,11 +305,11 @@ class ReceiptRepository
       isNew: Boolean,
     ): PendingRefunds? {
       if (receipt.returns.isEmpty()) return null
-      val origin = "costco:${receipt.barcode.ifBlank { receipt.dedupKey }}"
+      val origin = "${receipt.store}:${receipt.barcode.ifBlank { receipt.dedupKey }}"
       val requests =
         receipt.returns.map { r ->
           RefundRequest(
-            store = StoreIds.COSTCO,
+            store = receipt.store,
             date = receipt.purchaseDate,
             itemNumber = r.itemNumber,
             name = r.description,
@@ -355,7 +362,7 @@ class ReceiptRepository
             changed = true
           }
         } else if (incomplete && existing.none { it.itemNumber == item.itemNumber }) {
-          added += item.toEntity(receiptId, expires)
+          added += item.toEntity(receiptId, expires, receipt.store)
         }
       }
       if (added.isNotEmpty()) {
@@ -383,7 +390,7 @@ class ReceiptRepository
 
     /** Gas has no price adjustments: its window closes on the purchase day (no suggestions or reminders). */
     private suspend fun expiresFor(receipt: ParsedReceipt): LocalDate =
-      if (receipt.channel == "gas") receipt.purchaseDate else stores.deadline(StoreIds.COSTCO, receipt.purchaseDate)
+      if (receipt.channel == "gas") receipt.purchaseDate else stores.deadline(receipt.store, receipt.purchaseDate)
 
     private suspend fun insert(
       receipt: ParsedReceipt,
@@ -394,6 +401,7 @@ class ReceiptRepository
       val id =
         dao.insertReceipt(
           ReceiptEntity(
+            store = receipt.store,
             barcode = receipt.barcode,
             purchaseDate = receipt.purchaseDate,
             warehouseName = receipt.warehouseName,
@@ -408,7 +416,7 @@ class ReceiptRepository
             membershipNumber = receipt.membershipNumber.take(20),
           ),
         )
-      dao.insertItems(receipt.items.map { it.toEntity(id, expiresFor(receipt)) })
+      dao.insertItems(receipt.items.map { it.toEntity(id, expiresFor(receipt), receipt.store) })
       return id
     }
 
@@ -518,6 +526,7 @@ class ReceiptRepository
     private fun ParsedReceiptItem.toEntity(
       receiptId: Long,
       expires: LocalDate,
+      store: String = StoreIds.COSTCO,
     ) = ReceiptItemEntity(
       receiptId = receiptId,
       itemNumber = itemNumber,
@@ -530,6 +539,7 @@ class ReceiptRepository
       department = department,
       fuelQuantity = fuelQuantity,
       fuelPriceMilli = fuelPriceMilli,
+      idType = Stores[store]?.primaryIdType ?: IdTypes.COSTCO_ITEM,
     )
   }
 

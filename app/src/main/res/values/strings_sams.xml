@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sam's Club purchase import and Instant Savings (2.6.0). Kept in its own file so it merges cleanly. -->
+<resources>
+    <string name="sams_title">Sam\'s Club</string>
+    <string name="sams_secure">Secure connection</string>
+    <string name="sams_back">Back</string>
+    <string name="sams_reload">Reload</string>
+    <string name="sams_more">More</string>
+    <string name="sams_sign_in_hint">Sign in to Sam\'s Club above with your email and password.</string>
+    <string name="sams_signed_in">You\'re signed in to Sam\'s Club.</string>
+    <string name="sams_import">Import purchases</string>
+    <string name="sams_privacy">Your password stays with Sam\'s Club. Price Track only reads your purchases.</string>
+    <string name="sams_use_email">Use email and password for this store.</string>
+    <plurals name="sams_reading_n_of">
+        <item quantity="one">Reading purchase history… %1$d of %2$d trip</item>
+        <item quantity="other">Reading purchase history… %1$d of %2$d trips</item>
+    </plurals>
+    <plurals name="sams_received">
+        <item quantity="one">%d trip received</item>
+        <item quantity="other">%d trips received</item>
+    </plurals>
+    <plurals name="sams_stalled">
+        <item quantity="one">No progress for %d second.</item>
+        <item quantity="other">No progress for %d seconds.</item>
+    </plurals>
+    <string name="sams_cancel">Cancel</string>
+    <string name="sams_stopping">Stopping…</string>
+    <string name="sams_saving">Saving your purchases…</string>
+    <string name="sams_needs_you">Complete the site\'s check to continue.</string>
+    <string name="sams_continue">Continue</string>
+    <plurals name="sams_done_imported">
+        <item quantity="one">Imported %d purchase.</item>
+        <item quantity="other">Imported %d purchases.</item>
+    </plurals>
+    <string name="sams_done_none">No new purchases.</string>
+    <string name="sams_done_stopped">Stopped. The rest continues next time.</string>
+    <plurals name="sams_detail_failures">
+        <item quantity="one">%d trip has no item details yet.</item>
+        <item quantity="other">%d trips have no item details yet.</item>
+    </plurals>
+    <string name="sams_done">Done</string>
+    <string name="sams_sync_again">Sync again</string>
+    <string name="sams_failed_signed_out">Sign in to Sam\'s Club, then try again.</string>
+    <string name="sams_failed_site_changed">Sam\'s Club changed its pages. Tap Copy diagnostics and send it.</string>
+    <string name="sams_failed_no_response">Sam\'s Club didn\'t respond. Try again.</string>
+    <string name="sams_failed_other">Import failed: %1$s</string>
+    <string name="sams_failed_save">Couldn\'t save your purchases: %1$s</string>
+    <string name="sams_try_again">Try again</string>
+    <string name="sams_copy_diagnostics">Copy diagnostics</string>
+    <string name="sams_sign_out">Sign out of Sam\'s Club</string>
+</resources>

@@ -442,6 +442,7 @@ private fun probeSession(
 /** Fallback bridge for WebView builds without WebMessageListener; verifies the page origin itself. */
 private class LegacyBridge(
   private val currentUrl: () -> String?,
+  private val allowedHost: String,
   private val onMessage: (String) -> Unit,
 ) {
   private val main = Handler(Looper.getMainLooper())
@@ -450,7 +451,7 @@ private class LegacyBridge(
   fun postMessage(data: String) {
     main.post {
       val host = currentUrl()?.toUri()?.host
-      if (host == BridgeProtocol.ALLOWED_HOST) onMessage(data)
+      if (host == allowedHost) onMessage(data)
     }
   }
 }
@@ -465,6 +466,10 @@ internal fun createCostcoWebView(
   onNavigated: (WebView) -> Unit,
   onExternal: (Uri) -> Unit,
   onRendererGone: () -> Unit,
+  /** The only origin that gets the document-start script and the bridge (Sam's Club passes its own). */
+  allowedOrigin: String = BridgeProtocol.ALLOWED_ORIGIN,
+  /** Return true to keep a navigation from loading (e.g. [ThirdPartySignIn] pages). */
+  interceptNavigation: (Uri) -> Boolean = { false },
 ): WebView {
   val view = WebView(context)
   onCreated(view) // attach the account's profile before anything else touches this WebView
@@ -489,18 +494,18 @@ internal fun createCostcoWebView(
 
   // Records the API headers costco.com itself sends, so the importer can reuse the same session.
   if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-    WebViewCompat.addDocumentStartJavaScript(view, captureScript, setOf(BridgeProtocol.ALLOWED_ORIGIN))
+    WebViewCompat.addDocumentStartJavaScript(view, captureScript, setOf(allowedOrigin))
   }
   if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
     WebViewCompat.addWebMessageListener(
       view,
       BridgeProtocol.BRIDGE_NAME,
-      setOf(BridgeProtocol.ALLOWED_ORIGIN),
+      setOf(allowedOrigin),
     ) { _, message, _, isMainFrame, _ ->
       if (isMainFrame) message.data?.let(onMessage)
     }
   } else {
-    view.addJavascriptInterface(LegacyBridge({ view.url }, onMessage), BridgeProtocol.BRIDGE_NAME)
+    view.addJavascriptInterface(LegacyBridge({ view.url }, allowedOrigin.toUri().host.orEmpty(), onMessage), BridgeProtocol.BRIDGE_NAME)
   }
 
   view.webViewClient =
@@ -510,6 +515,7 @@ internal fun createCostcoWebView(
         request: WebResourceRequest,
       ): Boolean {
         val uri = request.url
+        if (interceptNavigation(uri)) return true
         return when (uri.scheme) {
           "https" -> false
           else -> {
