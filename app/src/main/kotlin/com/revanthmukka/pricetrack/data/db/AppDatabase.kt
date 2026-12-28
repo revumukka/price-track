@@ -39,7 +39,7 @@ class Converters {
     PersonEntity::class,
     SkippedReceiptEntity::class,
   ],
-  version = 8,
+  version = 9,
   exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -66,7 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
     const val NAME = "price-track.db"
 
     /** Explicit migrations only (no destructive fallback). */
-    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+    val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
 
     /** Inserts the default "Primary" Costco account (id 1). */
     fun insertDefaultAccount(db: SupportSQLiteDatabase) {
@@ -219,5 +219,14 @@ val MIGRATION_7_8 =
         "UPDATE store_accounts SET ownerPersonId = (SELECT p.id FROM people p WHERE lower(p.name) = lower(trim(store_accounts.label)) ORDER BY p.id LIMIT 1)",
       )
       db.execSQL("CREATE TABLE IF NOT EXISTS `skipped_receipts` (`dedupKey` TEXT NOT NULL, `skippedAt` INTEGER NOT NULL, PRIMARY KEY(`dedupKey`))")
+    }
+  }
+
+/** Price Track 2.6.2: on-device AI category per item (item_info). Columns added in place. */
+val MIGRATION_8_9 =
+  object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiCategory` TEXT NOT NULL DEFAULT ''")
+      db.execSQL("ALTER TABLE `item_info` ADD COLUMN `aiConfidence` REAL NOT NULL DEFAULT 0")
     }
   }

@@ -278,6 +278,8 @@ class AutoCostcoPricesViewModel
             val paused = settings.costcoPricesPausedUntil.first()?.isAfter(Instant.now(clock)) == true
             val names =
               if (paused || lookups.isBusyFor(this@AutoCostcoPricesViewModel)) emptyList() else itemInfo.nameLookupCandidates(NAMES_PER_SESSION - namesThisSession)
+            // Items the rules left unsure: the phone's on-device AI, when it has one (foreground only, nothing leaves the phone).
+            runCatching { itemInfo.classifyWithAi() }
             if ((!plan.runs && names.isEmpty()) || !lookups.claim(this@AutoCostcoPricesViewModel)) return@launch
             if (trigger == PriceTrigger.MANUAL_REFRESH) lookedUpThisSession = 0
             val stoppedByChallenge = plan.runs && !run(plan.items)
@@ -422,7 +424,7 @@ class AutoCostcoPricesViewModel
       const val PAGE_SETTLE_MS = 1_200L
       const val NOT_FOUND_GRACE_MS = 1_500L
       const val ITEM_TIMEOUT_MS = 25_000L
-      const val NAMES_PER_SESSION = 20
+      const val NAMES_PER_SESSION = 40
       const val NO_DEAL = -1L
     }
   }

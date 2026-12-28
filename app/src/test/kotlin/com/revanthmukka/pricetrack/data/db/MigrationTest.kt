@@ -289,4 +289,19 @@ class MigrationTest {
     }
     db.execSQL("INSERT INTO skipped_receipts (dedupKey, skippedAt) VALUES ('bc:9', 0)")
   }
+
+  @Test
+  fun v8_item_info_gets_ai_columns_and_keeps_rows() {
+    helper.createDatabase(name, 8).use { db ->
+      db.execSQL("INSERT INTO item_info (itemNumber, readableName, category, categorySource, updatedAt) VALUES ('782796', 'Sample water', 'Other', 'OTHER', 0)")
+    }
+    val db = helper.runMigrationsAndValidate(name, 9, true, MIGRATION_8_9)
+    db.query("SELECT readableName, category, aiCategory, aiConfidence FROM item_info WHERE itemNumber = '782796'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("Sample water", c.getString(0))
+      assertEquals("Other", c.getString(1))
+      assertEquals("", c.getString(2))
+      assertEquals(0.0, c.getDouble(3), 0.0)
+    }
+  }
 }

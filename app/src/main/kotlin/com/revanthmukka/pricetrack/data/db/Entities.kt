@@ -328,4 +328,7 @@ data class ItemInfoEntity(
   @ColumnInfo(defaultValue = "") val lookupStatus: String = "",
   val lookedUpAt: Instant? = null,
   val updatedAt: Instant,
+  /** Category from the phone's on-device AI (Gemini Nano), for items the rules left unsure; empty = not asked. */
+  @ColumnInfo(defaultValue = "") val aiCategory: String = "",
+  @ColumnInfo(defaultValue = "0") val aiConfidence: Double = 0.0,
 )

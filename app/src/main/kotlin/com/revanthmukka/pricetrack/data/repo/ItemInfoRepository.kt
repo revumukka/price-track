@@ -30,6 +30,16 @@ import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** "Identifying items… 120/310": purchased Costco items looked up on Costco.com (found or not found) out of all. */
+data class CatalogCoverage(
+  val total: Int,
+  val found: Int,
+  val notFound: Int,
+) {
+  val resolved: Int get() = found + notFound
+  val pending: Int get() = (total - resolved).coerceAtLeast(0)
+}
+
 /** "Improving categories… 120/450". */
 data class RecategorizeProgress(
   val done: Int,
@@ -52,7 +62,71 @@ class ItemInfoRepository
     @param:ApplicationContext private val context: Context,
     @param:ApplicationScope private val appScope: CoroutineScope,
     private val clock: Clock,
+    private val ai: com.revanthmukka.pricetrack.data.ai.OnDeviceCategorizer,
   ) {
+    private val _coverage = MutableStateFlow<CatalogCoverage?>(null)
+
+    /** How many purchased items Costco.com has identified so far (Insights shows it while some are pending). */
+    val coverage: StateFlow<CatalogCoverage?> = _coverage.asStateFlow()
+
+    private fun lookable(item: ItemSummaryRow): Boolean = !item.gas && item.itemNumber.length in ITEM_DIGITS && item.itemNumber.all(Char::isDigit)
+
+    suspend fun refreshCoverage(): CatalogCoverage {
+      val items = dao.costcoItems().filter(::lookable).map { it.itemNumber }.toSet()
+      val info = dao.all().filter { it.itemNumber in items }
+      return CatalogCoverage(items.size, info.count { it.lookupStatus == FOUND }, info.count { it.lookupStatus == NOT_FOUND }).also { _coverage.value = it }
+    }
+
+    /** Privacy-safe catalog facts for Copy diagnostics: coverage, where categories came from, unmapped Costco.com paths. */
+    suspend fun diagnostics(): Map<String, Any> {
+      val c = refreshCoverage()
+      val info = dao.all()
+      val unmapped =
+        info
+          .mapNotNull { it.costcoBreadcrumb.takeIf { b -> b.isNotBlank() } }
+          .filter { CostcoBreadcrumbs.categoryFor(it.split(CRUMB_SEPARATOR)) == null }
+          .groupingBy { it }
+          .eachCount()
+          .entries
+          .sortedByDescending { it.value }
+          .take(MAX_UNMAPPED)
+          .map { it.key }
+      return mapOf(
+        "items" to c.total,
+        "found" to c.found,
+        "notFound" to c.notFound,
+        "pending" to c.pending,
+        "sources" to info.groupingBy { it.categorySource.ifBlank { "none" } }.eachCount(),
+        "unmappedBreadcrumbs" to unmapped,
+        "onDeviceAi" to ai.available(),
+      )
+    }
+
+    /**
+     * Asks the phone's on-device AI about items the rules left unsure (weak decoder guess or Other),
+     * biggest spend first, [limit] per run. Foreground only (AICore blocks background use). Nothing
+     * leaves the phone; on phones without the model it does nothing.
+     */
+    suspend fun classifyWithAi(limit: Int = AI_PER_RUN) {
+      if (!ai.available()) return
+      val spend = dao.costcoItems().associateBy { it.itemNumber }
+      val unsure =
+        dao
+          .all()
+          .filter { it.aiCategory.isBlank() && it.categorySource in AI_SOURCES && spend[it.itemNumber]?.gas == false }
+          .sortedByDescending { spend[it.itemNumber]?.spentCents ?: 0 }
+          .take(limit)
+      if (unsure.isEmpty()) return
+      var changed = false
+      for (row in unsure) {
+        val text = listOf(row.readableName, spend[row.itemNumber]?.description.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(" / ")
+        val answer = ai.categorize(text) ?: continue
+        dao.get(row.itemNumber)?.let { dao.upsertAll(listOf(it.copy(aiCategory = answer.category, aiConfidence = answer.probability, updatedAt = Instant.now(clock)))) }
+        changed = true
+      }
+      if (changed) recategorize()
+    }
+
     private val _progress = MutableStateFlow<RecategorizeProgress?>(null)
     private val mutex = Mutex()
     private val dao get() = db.itemInfoDao()
@@ -79,10 +153,17 @@ class ItemInfoRepository
     /** Most-bought and highest-spend items not looked up on Costco.com yet (gas and odd numbers skipped). */
     suspend fun nameLookupCandidates(limit: Int): List<String> {
       if (limit <= 0) return emptyList()
-      val looked = dao.all().filter { it.lookupStatus.isNotEmpty() }.map { it.itemNumber }.toSet()
+      // Found items are kept for good; not found ones are tried again after 30 days.
+      val retryBefore = Instant.now(clock).minus(java.time.Duration.ofDays(NOT_FOUND_RETRY_DAYS))
+      val looked =
+        dao
+          .all()
+          .filter { it.lookupStatus == FOUND || (it.lookupStatus == NOT_FOUND && it.lookedUpAt?.isAfter(retryBefore) == true) }
+          .map { it.itemNumber }
+          .toSet()
       return dao
         .costcoItems()
-        .filter { !it.gas && it.itemNumber.length in ITEM_DIGITS && it.itemNumber.all(Char::isDigit) && it.itemNumber !in looked }
+        .filter { lookable(it) && it.itemNumber !in looked }
         .sortedWith(compareByDescending<ItemSummaryRow> { it.spentCents }.thenByDescending { it.trips })
         .take(limit)
         .map { it.itemNumber }
@@ -117,7 +198,7 @@ class ItemInfoRepository
         val titles = db.dealDao().itemTitles().groupBy({ it.itemNumber }, { it.itemName }).mapValues { (_, v) -> v.maxByOrNull { it.length }.orEmpty() }
         _progress.value = RecategorizeProgress(0, items.size)
         try {
-          val plan = plan(items, known, titles)
+          val plan = plan(items, known, titles).map(::withAi)
           val now = Instant.now(clock)
           plan.chunked(CHUNK).forEachIndexed { index, chunk ->
             dao.upsertAll(chunk.map { it.copy(updatedAt = now) })
@@ -126,6 +207,7 @@ class ItemInfoRepository
         } finally {
           _progress.value = null
         }
+        runCatching { refreshCoverage() }
       }
 
     companion object {
@@ -135,11 +217,31 @@ class ItemInfoRepository
       private const val KEY_VERSION = "pipeline_version"
 
       /** Bump when the decoder or the resolver changes, so everyone's items are categorized again. */
-      private const val PIPELINE_VERSION = 1
+      private const val PIPELINE_VERSION = 2
       private const val CRUMB_SEPARATOR = " > "
       private const val CHUNK = 50
       private const val MAX_NAME = 200
       private val ITEM_DIGITS = 4..8
+      private const val NOT_FOUND_RETRY_DAYS = 30L
+      private const val MAX_UNMAPPED = 25
+      private const val AI_PER_RUN = 40
+      const val AI_SOURCE = "AI"
+
+      /** Results the on-device AI may replace: a weak decoder guess or nothing. */
+      private val AI_SOURCES = setOf(CategorySource.DECODER_LOW.name, CategorySource.OTHER.name, AI_SOURCE)
+
+      /**
+       * The on-device AI's answer, used only where the rules were unsure (below Costco.com, learned
+       * departments, confident decoder results and coupon titles; the user's own choice still wins on read).
+       */
+      fun withAi(row: ItemInfoEntity): ItemInfoEntity =
+        if (row.aiCategory.isNotBlank() && row.categorySource in setOf(CategorySource.DECODER_LOW.name, CategorySource.OTHER.name)) {
+          row.copy(category = row.aiCategory, categorySource = AI_SOURCE, confidence = AI_CONFIDENCE)
+        } else {
+          row
+        }
+
+      private const val AI_CONFIDENCE = 0.6
 
       /**
        * Pure: the item_info rows for [items], from what Costco.com showed ([known]), coupon titles

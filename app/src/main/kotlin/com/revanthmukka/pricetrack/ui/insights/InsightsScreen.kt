@@ -226,6 +226,14 @@ fun InsightsContent(
             modifier = Modifier.padding(top = Spacing.xs),
           )
         }
+        state.coverage?.takeIf { it.pending > 0 && state.hasPurchases }?.let { c ->
+          Text(
+            stringResource(R.string.items_identifying, c.resolved, c.total),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Spacing.xs),
+          )
+        }
       }
       when {
         stats == null -> Unit

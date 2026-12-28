@@ -87,6 +87,23 @@ class CostcoSyncViewModel
     private val route = savedState.toRoute<CostcoSyncRoute>()
     private val autoAttempted = HashSet<Long>()
 
+    /** Item catalog facts (coverage, category sources, unmapped Costco.com paths) for Copy diagnostics. */
+    @Volatile private var catalog: kotlinx.serialization.json.JsonElement? = null
+
+    private fun refreshCatalog() {
+      viewModelScope.launch { catalog = runCatching { toJson(itemInfo.diagnostics()) }.getOrNull() }
+    }
+
+    private fun toJson(value: Any?): kotlinx.serialization.json.JsonElement =
+      when (value) {
+        null -> kotlinx.serialization.json.JsonNull
+        is Number -> JsonPrimitive(value)
+        is Boolean -> JsonPrimitive(value)
+        is Map<*, *> -> kotlinx.serialization.json.JsonObject(value.entries.associate { it.key.toString() to toJson(it.value) })
+        is Collection<*> -> kotlinx.serialization.json.JsonArray(value.map(::toJson))
+        else -> JsonPrimitive(value.toString())
+      }
+
     /** Store account shown as "Syncing" on the Stores tab while this screen imports. */
     private var syncingId: Long? = null
 
@@ -95,6 +112,7 @@ class CostcoSyncViewModel
     }
 
     init {
+      refreshCatalog()
       viewModelScope.launch {
         _state.collect { st ->
           val now = st.account?.id?.takeIf { st.phase is SyncPhase.Importing }
@@ -488,6 +506,7 @@ class CostcoSyncViewModel
               },
             )
           }
+          catalog?.let { put("catalog", it) }
           put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
         }.toString()
 

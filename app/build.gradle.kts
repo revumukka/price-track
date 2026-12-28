@@ -43,8 +43,8 @@ android {
     applicationId = "com.revanthmukka.pricetrack"
     minSdk = 29
     targetSdk = 37
-    versionCode = versionCodeOverride ?: 19
-    versionName = versionNameOverride ?: "2.6.1"
+    versionCode = versionCodeOverride ?: 20
+    versionName = versionNameOverride ?: "2.6.2"
     buildConfigField("String", "UPDATE_LATEST_URL", "\"$updateUrl\"")
     manifestPlaceholders["networkSecurityConfig"] =
       if (e2eLocalCleartext) "@xml/network_security_config_e2e" else "@xml/network_security_config"
@@ -189,6 +189,8 @@ dependencies {
   implementation(libs.androidx.hilt.navigation.compose)
 
   implementation(libs.mlkit.text.recognition)
+  // On-device Gemini Nano (AICore) to sort items the other rules can't; used only when the phone has it.
+  implementation(libs.mlkit.genai.decision)
   implementation(libs.play.services.code.scanner)
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)

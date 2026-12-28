@@ -69,6 +69,8 @@ data class InsightsUiState(
   val names: Map<ItemKey, String> = emptyMap(),
   /** Non-null while categories are being improved in the background. */
   val progress: RecategorizeProgress? = null,
+  /** Costco.com lookups of purchased items; shown while some are still pending. */
+  val coverage: com.revanthmukka.pricetrack.data.repo.CatalogCoverage? = null,
 ) {
   fun nameOf(
     key: ItemKey,
@@ -289,6 +291,7 @@ class InsightsViewModel
         .flowOn(Dispatchers.Default)
         // Progress ticks often, so it joins the finished state instead of recomputing it.
         .combine(itemInfo.progress) { s, p -> s.copy(progress = p) }
+        .combine(itemInfo.coverage) { s, c -> s.copy(coverage = c) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InsightsUiState())
 
     private val selectedCategory = savedState.getStateFlow(KEY_CATEGORY, "")
