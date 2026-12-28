@@ -165,7 +165,7 @@ class RefreshCoordinator
 
     companion object {
       /** One member's hidden sync: page load, the site's own receipts calls, details, saving. */
-      const val MEMBER_TIMEOUT_MS = 240_000L
+      const val MEMBER_TIMEOUT_MS = 900_000L
       private const val QUEUE_GRACE_MS = 15_000L
     }
   }
@@ -271,6 +271,7 @@ class HiddenReceiptSyncViewModel
     private var memberId: Long? = null
     private var page: CompletableDeferred<PageResult>? = null
     private val collected = mutableListOf<JsonElement>()
+    private var batcher: ImportBatcher? = null
     private var injectJob: Job? = null
     private var injected = false
     private var lastMessageAt = 0L
@@ -314,6 +315,7 @@ class HiddenReceiptSyncViewModel
     private suspend fun syncMember(id: Long): MemberOutcome {
       memberId = id
       collected.clear()
+      batcher = ImportBatcher(receipts, id)
       injected = false
       val result = CompletableDeferred<PageResult>()
       page = result
@@ -348,7 +350,9 @@ class HiddenReceiptSyncViewModel
       id: Long,
       list: List<JsonElement>,
     ): MemberOutcome {
-      val summary = receipts.importJson(BridgeProtocol.wrap(BridgeProtocol.preferDetailed(list)), ReceiptSources.COSTCO_SYNC, id)
+      val summary =
+        batcher?.finish() ?: receipts.importJson(BridgeProtocol.wrap(BridgeProtocol.preferDetailed(list)), ReceiptSources.COSTCO_SYNC, id)
+      batcher = null
       accounts.recordSync(id, true, summary.message)
       return MemberOutcome.Synced(id, summary.imported, summary.updated, summary.claimed)
     }
@@ -386,8 +390,9 @@ class HiddenReceiptSyncViewModel
             lastMessageAt = System.currentTimeMillis()
             viewModelScope.launch {
               val template = documents.asset("costco_receipts.js")
+              val plan = receipts.syncPlan(memberId ?: return@launch)
               // Already on Orders & Purchases: the importer waits for the site's own receipts call.
-              scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths, attempt = 2))
+              scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths, 2, plan.plan.mode, plan.plan.since, plan.known))
             }
           }
       }
@@ -397,7 +402,14 @@ class HiddenReceiptSyncViewModel
       val result = page ?: return
       lastMessageAt = System.currentTimeMillis()
       when (val msg = BridgeProtocol.parse(raw)) {
-        is BridgeMessage.Receipts -> collected += msg.receipts
+        is BridgeMessage.Receipts -> {
+          collected += msg.receipts
+          batcher?.let { b -> viewModelScope.launch { b.add(msg.receipts) } }
+        }
+        is BridgeMessage.History -> {
+          val id = memberId
+          if (id != null) viewModelScope.launch { accounts.recordHistory(id, msg.oldest.takeIf { it.isNotEmpty() }?.let(java.time.LocalDate::parse), msg.complete) }
+        }
         is BridgeMessage.Done -> result.complete(PageResult.Receipts(collected.toList()))
         is BridgeMessage.Error ->
           result.complete(

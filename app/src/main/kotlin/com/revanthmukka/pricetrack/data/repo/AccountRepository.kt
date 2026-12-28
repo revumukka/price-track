@@ -144,6 +144,23 @@ class AccountRepository
       }
     }
 
+    /** Where a full-history import got to (oldest receipt date, and whether Costco had nothing older). */
+    suspend fun recordHistory(
+      id: Long,
+      oldest: java.time.LocalDate?,
+      complete: Boolean,
+    ) {
+      val account = dao.get(id) ?: return
+      val from = listOfNotNull(oldest, account.historyFrom).minOrNull()
+      dao.update(account.copy(historyFrom = from, historyComplete = account.historyComplete || complete))
+    }
+
+    /** "Re-import full history": the next sync of this member reads the whole account again. */
+    suspend fun resetHistory(id: Long) {
+      val account = dao.get(id) ?: return
+      dao.update(account.copy(historyFrom = null, historyComplete = false))
+    }
+
     suspend fun recordSync(
       id: Long,
       ok: Boolean,

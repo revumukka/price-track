@@ -60,13 +60,9 @@ object ReceiptJsonParser {
     val objects = collectReceiptObjects(root)
     val warnings = mutableListOf<String>()
     val receipts = mutableListOf<ParsedReceipt>()
-    var skipped = 0
     val unread = mutableListOf<UnreadRefund>()
     for (obj in objects) {
-      if (isNonMerchandise(obj)) {
-        skipped++
-        continue
-      }
+      // Gas station and car wash receipts are kept (channel "gas") for spending insights.
       val parsed = parseOne(obj, fallbackDate)
       // Refund receipts have no purchases but their returned lines still matter.
       if (parsed.items.isEmpty() && parsed.returns.isEmpty()) {
@@ -80,8 +76,7 @@ object ReceiptJsonParser {
       receipts += parsed
     }
     if (objects.isEmpty()) warnings += "No receipts were found in this JSON."
-    if (skipped > 0) warnings += "Skipped $skipped gas station / car wash receipt(s)."
-    return ReceiptParseResult(receipts, warnings, skipped, unread.size, unread)
+    return ReceiptParseResult(receipts, warnings, 0, unread.size, unread)
   }
 
   /** Finds receipt objects inside any of the supported wrappers. */
@@ -134,6 +129,7 @@ object ReceiptJsonParser {
         .trim()
 
     val rawItems = (data["items"] as? JsonArray) ?: (data["itemArray"] as? JsonArray) ?: JsonArray(emptyList())
+    val gas = isNonMerchandise(data)
     // On a refund document every item line is money back, even when Costco prints it positive.
     val refundDocument = typeKeys.any { refundTypeRegex.containsMatchIn(data.str(it)) }
     val items = mutableListOf<MutableItem>()
@@ -156,6 +152,20 @@ object ReceiptJsonParser {
       }
 
       val itemNum = normalizeItemNumber(entry.str("item_number").ifEmpty { entry.str("itemNumber") })
+      val department = (entry.dec("itemDepartmentNumber") ?: entry.dec("departmentNumber"))?.toInt()
+      if (gas) {
+        // Fuel: one line per grade, with the quantity pumped and the price per unit.
+        val amount = entry.dec("amount") ?: BigDecimal.ZERO
+        val fuelDesc = desc01.ifEmpty { entry.str("fuelGradeDescription").trim() }.ifEmpty { "Fuel" }
+        if (amount.signum() < 0 || refundDocument) {
+          returns += MutableReturn(itemNum, fuelDesc, 1, Money.toCents(amount.abs()))
+        } else if (amount.signum() > 0) {
+          val fuelQty = entry.dec("fuelUnitQuantity")?.toDouble()
+          val pricePer = entry.dec("itemUnitPriceAmount")?.multiply(BigDecimal(MILLI))?.setScale(0, RoundingMode.HALF_UP)?.toLong()
+          items += MutableItem(itemNum.ifEmpty { "FUEL" }, fuelDesc, 1, Money.toCents(amount), 0, department, fuelQty, pricePer)
+        }
+        continue
+      }
       if (itemNum.length < 4) {
         // A credit line without an item number (for example a counter price adjustment) is kept as a
         // return line with no number; the app matches it by amount, or asks the user.
@@ -183,7 +193,7 @@ object ReceiptJsonParser {
       val priceCents = Money.toCents(price)
       val unitPrice = if (qty > 1 && !hasUnitPrice) Money.divide(priceCents, qty) else priceCents
       val disc = (entry.dec("instant_savings_applied") ?: entry.dec("discount") ?: BigDecimal.ZERO).abs()
-      items += MutableItem(itemNum, desc, qty, unitPrice, Money.toCents(disc))
+      items += MutableItem(itemNum, desc, qty, unitPrice, Money.toCents(disc), department)
     }
 
     for ((ref, total) in pendingModifiers) {
@@ -201,11 +211,11 @@ object ReceiptJsonParser {
       target.amountCents = (target.amountCents - total).coerceAtLeast(0)
     }
 
-    val channel = data.str("channel").takeIf { it == "warehouse" || it == "online" } ?: "warehouse"
+    val channel = if (gas) "gas" else data.str("channel").takeIf { it == "warehouse" || it == "online" } ?: "warehouse"
     val subtotal = data.dec("subtotal") ?: data.dec("subTotal")
     val total = data.dec("total") ?: data.dec("totalAmount")
     val parsedItems =
-      items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.instantSavings) }
+      items.map { ParsedReceiptItem(it.itemNumber, it.description, it.qty, it.unitPrice, it.instantSavings, it.department, it.fuelQuantity, it.fuelPriceMilli) }
     val parsedReturns = returns.map { ParsedReturnLine(it.itemNumber, it.description, it.qty, it.amountCents, it.hint ?: RefundClassifier.hintFrom(it.description)) }
     if (parsedItems.isEmpty() && parsedReturns.isEmpty()) warnings += "No valid items found in JSON payload."
     val totalCents = total?.let(Money::toCents)
@@ -258,7 +268,12 @@ object ReceiptJsonParser {
     val qty: Int,
     val unitPrice: Long,
     var instantSavings: Long,
+    val department: Int? = null,
+    val fuelQuantity: Double? = null,
+    val fuelPriceMilli: Long? = null,
   )
+
+  private const val MILLI = 1000
 
   private class MutableReturn(
     val itemNumber: String,

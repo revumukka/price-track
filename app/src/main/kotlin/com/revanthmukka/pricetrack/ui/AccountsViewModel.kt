@@ -12,6 +12,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -40,7 +41,20 @@ class AccountsViewModel
     private val repo: AccountRepository,
     private val sessions: AccountSessions,
     settings: SettingsRepository,
+    receipts: com.revanthmukka.pricetrack.data.repo.ReceiptRepository,
   ) : ViewModel() {
+    /** Costco receipts per member and the oldest date ("Receipts: 312 since Mar 2024"). */
+    val receiptCounts: StateFlow<Map<Long, com.revanthmukka.pricetrack.data.db.MemberReceiptCount>> =
+      receipts
+        .observeCostcoCounts()
+        .map { list -> list.associateBy { it.accountId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** "Re-import full history": the next sync of this member reads the whole account again. */
+    fun reimportHistory(id: Long) {
+      viewModelScope.launch { repo.resetHistory(id) }
+    }
+
     val accounts: StateFlow<List<AccountEntity>> =
       repo.observeAccounts().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 

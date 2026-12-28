@@ -61,8 +61,10 @@ class ReceiptJsonParserTest {
       ]}}}
       """.trimIndent()
     val result = ReceiptJsonParser.parse(raw, fallback)
-    assertEquals(2, result.receipts.size)
-    assertEquals(1, result.skippedNonMerchandise)
+    // Gas receipts are kept now (channel "gas") for spending insights.
+    assertEquals(3, result.receipts.size)
+    assertEquals(0, result.skippedNonMerchandise)
+    assertEquals("gas", result.receipts[2].channel)
 
     val first = result.receipts[0]
     assertEquals(LocalDate.of(2026, 12, 5), first.purchaseDate)
@@ -225,5 +227,41 @@ class ReceiptJsonParserTest {
     val saleResult = ReceiptJsonParser.parse(sale, fallback)
     assertTrue(saleResult.receipts.isEmpty())
     assertTrue(saleResult.warnings.any { it.contains("no purchasable items") })
+  }
+
+  @Test
+  fun `gas receipts keep fuel quantity and price, lines keep their department`() {
+    val raw =
+      """
+      [{"receiptType": "Gas Station", "transactionDate": "2026-12-11", "transactionBarcode": "31000300000002612110009", "warehouseNumber": "1001",
+        "itemArray": [{"itemNumber": "300", "itemDescription01": "REGULAR", "unit": 1, "amount": 41.25, "fuelUnitQuantity": 12.5, "itemUnitPriceAmount": 3.299}]},
+       {"transactionDate": "2026-12-12", "transactionBarcode": "21000100000002612120010", "warehouseNumber": "1001",
+        "itemArray": [{"itemNumber": "1234567", "itemDescription01": "KS PAPER TWL", "unit": 1, "amount": 22.99, "itemDepartmentNumber": 14}]}]
+      """.trimIndent()
+    val result = ReceiptJsonParser.parse(raw, fallback)
+    val gas = result.receipts.single { it.channel == "gas" }
+    val fuel = gas.items.single()
+    assertEquals("300", fuel.itemNumber)
+    assertEquals(4125L, fuel.unitPriceCents)
+    assertEquals(1, fuel.qty)
+    assertEquals(12.5, fuel.fuelQuantity!!, 0.0001)
+    assertEquals(3299L, fuel.fuelPriceMilli)
+    val towels = result.receipts.single { it.channel == "warehouse" }.items.single()
+    assertEquals(14, towels.department)
+    assertEquals(null, towels.fuelQuantity)
+  }
+
+  @Test
+  fun `costco dot com orders from getOnlineOrders are online receipts`() {
+    val raw =
+      """
+      [{"transactionBarcode": "online-7001001", "transactionDate": "2026-12-20", "channel": "online", "warehouseName": "Costco.com (Online)",
+        "total": 59.98, "itemArray": [{"itemNumber": "1500001", "itemDescription01": "SAMPLE BLENDER", "unit": 2, "amount": 59.98}]}]
+      """.trimIndent()
+    val r = ReceiptJsonParser.parse(raw, fallback).receipts.single()
+    assertEquals("online", r.channel)
+    assertEquals("Costco.com (Online)", r.warehouseName)
+    assertEquals(2, r.items.single().qty)
+    assertEquals(2999L, r.items.single().unitPriceCents)
   }
 }

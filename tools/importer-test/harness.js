@@ -72,9 +72,16 @@ var NEW = {
   /* 2.3.3 field report: list without itemArray, detail 400 for documentSubType (escaped error), Refund with a +$4.00 line. */
   'detail400-refund': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailRejectsSubType: true, data: 'detail400' },
   /* 2.3.5: every detail request of ours is rejected; the Orders page opens each receipt itself (UI fallback). */
-  'ui-detail': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailNeedsSite: true, ui: true, data: 'detail400' }
+  'ui-detail': { azure: false, format: 'us-pad', acceptsHardcoded: true, detailNeedsSite: true, ui: true, data: 'detail400' },
+  /* 2.5.0: the whole account history in 92-day chunks, stopping after 2 empty chunks; one receipt already saved. */
+  'full-history': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'history' },
+  /* 2.5.0: Costco rejects dates older than about 13 months: the import stops there without an error. */
+  'full-history-reject': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'history', rejectOlderThan: 400 },
+  /* 2.5.0: Costco.com orders from the site's own getOnlineOrders, read passively and then paged by replay. */
+  'online-orders': { azure: false, format: 'us-pad', acceptsHardcoded: true, data: 'detail400', siteOrders: true }
 };
 var CFG = NEW[SCENARIO] || null;
+var IMPORT_MODE = CFG && CFG.data === 'history' ? 'full' : 'incremental';
 
 /* --- receipts (synthetic) --- */
 var S1 = { transactionBarcode: '21000100000002612050101', transactionDate: iso(daysAgo(5)), _d: daysAgo(5), warehouseNumber: 1001, warehouseName: 'MAIN', receiptType: 'In-Warehouse', transactionType: 'Sales', total: 49.99, totalItemCount: 1,
@@ -135,7 +142,32 @@ var UI_DECOY = uiButton('View Receipt', 'decoy');
 var UI_J1 = uiButton('View Receipt', J1.transactionBarcode);
 var UI_CLOSE = { innerText: 'Close', getClientRects: function () { return [1]; }, getAttribute: function (n) { return n === 'aria-label' ? 'Close' : null; },
   click: function () { closeClicks++; } };
-var DATA = CFG && CFG.data === 'refunds' ? [RF1, PA1, AMB1, PA2, RF2, RF3] : CFG && CFG.data === 'detail400' ? [J1, JR] : [S1, S2, RF1, OLD1];
+/* --- full history (synthetic): receipts spread over about 2 years, a gas receipt among them --- */
+function hist(n, days, extra) {
+  var r = { transactionBarcode: '2100010000000' + String(9000000000 + n), transactionDate: iso(daysAgo(days)), _d: daysAgo(days), warehouseNumber: 1001,
+    warehouseName: 'MAIN', receiptType: 'In-Warehouse', documentType: 'WarehouseReceiptDetail', transactionType: 'Sales', total: 10 + n, totalItemCount: 1 };
+  Object.keys(extra || {}).forEach(function (k) { r[k] = extra[k]; });
+  DETAILS[r.transactionBarcode] = { transactionBarcode: r.transactionBarcode,
+    itemArray: [{ itemNumber: String(1100000 + n), itemDescription01: 'SAMPLE ITEM ' + n, unit: 1, amount: 10 + n, itemDepartmentNumber: 13 }] };
+  return r;
+}
+var HIST = [hist(1, 10), hist(2, 100), hist(3, 200, { receiptType: 'Gas Station' }), hist(4, 400), hist(5, 550)];
+DETAILS[HIST[2].transactionBarcode] = { transactionBarcode: HIST[2].transactionBarcode,
+  itemArray: [{ itemNumber: '300', itemDescription01: 'REGULAR', unit: 1, amount: 41.25, fuelUnitQuantity: 12.5, itemUnitPriceAmount: 3.3 }] };
+var IMPORT_KNOWN = CFG && CFG.data === 'history' ? [HIST[1].transactionBarcode] : [];
+/* --- Costco.com orders (synthetic) --- */
+var ORDERS = [
+  { orderNumber: '7001001', orderPlacedDate: iso(daysAgo(3)), orderTotal: 59.98, status: 'Delivered',
+    orderLineItems: [{ itemNumber: '1500001', itemDescription: 'SAMPLE BLENDER', orderedTotalQuantity: 2, merchandiseTotalAmount: 59.98 }] },
+  { orderNumber: '7001002', orderPlacedDate: iso(daysAgo(20)), orderTotal: 19.99, status: 'Delivered',
+    orderLineItems: [{ itemNumber: '1500002', itemDescription: 'SAMPLE TOWELS', orderedTotalQuantity: 1, merchandiseTotalAmount: 19.99 },
+      { itemNumber: '1500003', itemDescription: 'SAMPLE LAMP', orderedTotalQuantity: 1, merchandiseTotalAmount: 30.00, status: 'Cancelled' }] },
+  { orderNumber: '7001003', orderPlacedDate: iso(daysAgo(60)), orderTotal: 120.00, status: 'Delivered',
+    orderLineItems: [{ itemNumber: '1500004', itemDescription: 'SAMPLE CHAIR', orderedTotalQuantity: 1, merchandiseTotalAmount: 120.00 }] }
+];
+var ORDERS_QUERY = 'query getOnlineOrders($startDate: String!, $endDate: String!, $pageNumber: Int, $pageSize: Int, $warehouseNumber: String!) { getOnlineOrders(startDate: $startDate, endDate: $endDate, pageNumber: $pageNumber, pageSize: $pageSize, warehouseNumber: $warehouseNumber) { pageNumber pageSize totalNumberOfRecords bcOrders { orderHeaderId orderPlacedDate orderNumber orderTotal status orderLineItems { itemNumber itemDescription orderedTotalQuantity merchandiseTotalAmount status } } } }';
+var ordersCalls = [];
+var DATA = CFG && CFG.data === 'history' ? HIST : CFG && CFG.data === 'refunds' ? [RF1, PA1, AMB1, PA2, RF2, RF3] : CFG && CFG.data === 'detail400' ? [J1, JR] : [S1, S2, RF1, OLD1];
 var REFUND_ONLY = [RF4];
 uiRow('Refund ' + wordDate(JR._d) + ' INDIANAPOLIS -$4.00 View Receipt', UI_JR, UI_LIST);
 uiRow('Purchase ' + wordDate(JR._d) + ' INDIANAPOLIS $25.00 View Receipt', UI_DECOY, UI_LIST);
@@ -241,14 +273,19 @@ var R1 = { transactionBarcode: '21000100000002612050001', transactionDate: '2026
 var R2 = { transactionBarcode: '21000100000002612100002', transactionDate: '2026-12-10', warehouseNumber: 1001, warehouseName: 'MAIN', total: 3.99, totalItemCount: 1 };
 var R2_DETAIL = { transactionBarcode: R2.transactionBarcode, itemArray: [{ itemNumber: '782796', itemDescription01: 'KS WATER', unit: 1, amount: 3.99 }] };
 var G1 = { transactionBarcode: '31000300000002612110003', receiptType: 'Gas Station', transactionDate: '2026-12-11', totalItemCount: 1 };
+var G1_DETAIL = { transactionBarcode: G1.transactionBarcode, itemArray: [{ itemNumber: '300', itemDescription01: 'PREMIUM', unit: 1, amount: 52.4, fuelUnitQuantity: 13.1 }] };
 var listCalls = 0;
+var listRanges = [];
 var siteCalling = false;
 
 /* The original 8 scenarios: a counter-based mock (refund sub type probes are rejected like the real gateway may). */
 function classicServer(body, headers) {
   if (!hget(headers, 'costco-x-authorization')) { return response(401, '{"message":"unauthorized"}'); }
   if (body.variables && body.variables.documentSubType && body.variables.documentSubType !== 'all') { return response(400, FAULT_TEXT); }
-  if (body.query.indexOf('$barcode') >= 0) { return response(200, { data: { receiptsWithCounts: { receipts: [R2_DETAIL] } } }); }
+  if (body.query.indexOf('$barcode') >= 0) {
+    if (body.variables.barcode === G1.transactionBarcode) { return response(200, { data: { receiptsWithCounts: { receipts: [G1_DETAIL] } } }); }
+    return response(200, { data: { receiptsWithCounts: { receipts: [R2_DETAIL] } } });
+  }
   if (body.query.indexOf('instantSavings') >= 0) {
     return response(200, { errors: [{ message: 'Cannot query field "instantSavings" on type "Receipt".' }], data: null });
   }
@@ -269,6 +306,14 @@ function rangeOf(v) {
 }
 function strictServer(body, headers) {
   if (!hget(headers, 'costco-x-authorization')) { return response(401, '{"message":"unauthorized"}'); }
+  if (/getOnlineOrders/.test(body.query || '')) {
+    var ov = body.variables || {};
+    ordersCalls.push({ vars: ov, site: siteCalling, kasada: hget(headers, 'x-kpsdk-ct') });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ov.startDate)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(ov.endDate))) { return response(400, FAULT_TEXT); }
+    var size = ov.pageSize || 2;
+    var pageOrders = ORDERS.slice((ov.pageNumber - 1) * size, ov.pageNumber * size);
+    return response(200, { data: { getOnlineOrders: [{ pageNumber: ov.pageNumber, pageSize: size, totalNumberOfRecords: ORDERS.length, bcOrders: pageOrders }] } });
+  }
   if (!CFG.acceptsHardcoded && hget(headers, 'client-identifier') !== SITE_IDENT) { return response(400, FAULT_TEXT); }
   var v = body.variables || {};
   if (v.barcode !== undefined) {
@@ -287,6 +332,8 @@ function strictServer(body, headers) {
   if (siteCalling && CFG.siteResponse === 'null') { return response(200, { data: { receiptsWithCounts: { inWarehouse: 0, receipts: null } } }); }
   var range = rangeOf(v);
   if (!range) { return response(400, FAULT_TEXT); }
+  if (CFG.rejectOlderThan && range[0].getTime() < daysAgo(CFG.rejectOlderThan).getTime()) { return response(400, FAULT_TEXT); }
+  if (CFG.data === 'history') { listRanges.push(range); }
   var list = pool.filter(function (r) { return r._d.getTime() >= range[0].getTime() && r._d.getTime() <= range[1].getTime(); }).map(strip);
   return response(200, { data: { receiptsWithCounts: { inWarehouse: list.length, gasStation: 0, receipts: list } } });
 }
@@ -363,6 +410,17 @@ function onNavigate() {
 
 /* Runs after costco_capture.js is installed: the site's own API call that the capture should record. */
 function preImport() {
+  if (CFG && CFG.siteOrders) {
+    // The Orders page loads its first page of Costco.com orders itself (with its own page-made header).
+    siteCalling = true;
+    var h = {};
+    Object.keys(SITE_HEADERS).forEach(function (k) { h[k] = SITE_HEADERS[k]; });
+    h['x-kpsdk-ct'] = 'site-made-token';
+    window.fetch(ENDPOINT, { method: 'POST', headers: h,
+      body: JSON.stringify({ operationName: 'getOnlineOrders', query: ORDERS_QUERY,
+        variables: { startDate: iso(daysAgo(90)), endDate: iso(TODAY), pageNumber: 1, pageSize: 2, warehouseNumber: '847' } }) });
+    siteCalling = false;
+  }
   if (SCENARIO === 'captured') {
     window.fetch('https://ecom-api.costco.com/ebusiness/order/v1/orders/receipts', {
       headers: { 'Costco-X-Authorization': 'Bearer ' + CAPTURED_TOKEN, 'costco-x-wcs-clientid': 'cap-cid', 'client-identifier': 'site-ident', 'costco.env': 'ecom' }
@@ -396,7 +454,10 @@ function results() {
     check(gql.length > 0 && gql.every(function (c) { return c.url === 'https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql'; }), 'wrong endpoint');
     check(gql.every(function (c) { return c.headers['Costco-X-Authorization'] === auth; }), 'wrong bearer: ' + (gql[0] && gql[0].headers['Costco-X-Authorization'] || '').slice(0, 20));
     check(gql.every(function (c) { return c.headers['Costco-X-Wcs-Clientid'] === clientId; }), 'wrong client id: ' + (gql[0] && gql[0].headers['Costco-X-Wcs-Clientid']));
-    check(gql.filter(function (c) { return c.query.indexOf('$barcode') >= 0; }).length === 1, 'expected exactly one detail query (gas skipped)');
+    // R2 (item numbers only) and the gas receipt (fuel lines) need details; R1 came with priced lines.
+    check(gql.filter(function (c) { return c.query.indexOf('$barcode') >= 0; }).length === 2, 'expected two detail queries (R2 and gas)');
+    var gas = receipts.filter(function (r) { return r.transactionBarcode === G1.transactionBarcode; })[0];
+    check(gas && gas.itemArray && gas.itemArray[0].fuelUnitQuantity === 13.1, 'gas receipt detail (fuel quantity) missing');
     check(gql.slice(1).filter(function (c) { return c.query.indexOf('$barcode') < 0; }).every(function (c) { return c.query.indexOf('instantSavings') < 0; }), 'pruned field queried again');
     check(gql[0].variables.documentType === 'all' && gql[0].variables.documentSubType === 'all', 'documentType/subType not "all"');
     check(/^\d{2}\/\d{2}\/\d{4}$/.test(gql[0].variables.startDate), 'dates should be MM/DD/YYYY');
@@ -467,6 +528,49 @@ function newScenarioChecks(check, r) {
     return (c.query === SITE_LIST_QUERY || c.query === SITE_RANGE_QUERY) && !(c.variables && c.variables.documentSubType === 'refund');
   });
 
+  if (SCENARIO === 'full-history' || SCENARIO === 'full-history-reject') {
+    var hmsg = messages.filter(function (m) { return m.type === 'history'; }).pop();
+    var rejected = SCENARIO === 'full-history-reject';
+    check(!!hmsg && hmsg.complete === true, 'history message missing or not complete: ' + JSON.stringify(hmsg));
+    var expectOldest = rejected ? iso(daysAgo(200)) : iso(daysAgo(550));
+    check(hmsg && hmsg.oldest === expectOldest, 'oldest date should be ' + expectOldest + ', got ' + (hmsg && hmsg.oldest));
+    // The saved receipt (100 days) is neither fetched nor posted again; the rest arrive with details.
+    var expect = rejected ? [HIST[0], HIST[2]] : [HIST[0], HIST[2], HIST[3], HIST[4]];
+    expect.forEach(function (src) {
+      var got = receipt(src);
+      check(got && got.itemArray && got.itemArray.length === 1, 'missing or without lines: ' + src.transactionBarcode.slice(-4));
+    });
+    check(!receipt(HIST[1]), 'a receipt already saved with priced lines was posted again');
+    check(!calls.some(function (c) { return c.variables && c.variables.barcode === HIST[1].transactionBarcode; }), 'detail fetched for a saved receipt');
+    var gasR = receipt(HIST[2]);
+    check(gasR && gasR.receiptType === 'Gas Station' && gasR.itemArray[0].fuelUnitQuantity === 12.5 && gasR.itemArray[0].itemUnitPriceAmount === 3.3, 'gas detail missing');
+    // 92-day chunks, the site's MM/DD/YYYY, never older than about 3 years.
+    var spans = listRanges.map(function (r) { return dayDiff(r[0], r[1]); });
+    check(spans.length >= 3 && spans.slice(0, -1).every(function (d) { return d === 91; }), 'chunks should be 92 days: ' + spans.join(','));
+    check(listRanges.every(function (r) { return r[0].getTime() >= daysAgo(3 * 366 + 1).getTime(); }), 'went back more than about 3 years');
+    if (!rejected) {
+      // Stops after 2 empty chunks past the oldest receipt (550 days ago).
+      var last = listRanges[listRanges.length - 1];
+      check(dayDiff(last[0], daysAgo(550)) < 3 * 92 && listRanges.length <= 11, 'did not stop after 2 empty chunks: ' + listRanges.length + ' chunks');
+    }
+    check(messages.some(function (m) { return m.type === 'progress' && /^Importing \d{4}… \d+\/\d+ receipts$/.test(m.message || ''); }), 'no "Importing 2025… n/N receipts" progress');
+    check(r.diag.history && r.diag.history.mode === 'full' && r.diag.history.known === 1, 'history diagnostics: ' + JSON.stringify(r.diag.history));
+    return;
+  }
+  if (SCENARIO === 'online-orders') {
+    var online = r.receipts.filter(function (x) { return x.channel === 'online'; });
+    check(online.length === 3, 'expected 3 Costco.com orders, got ' + online.length);
+    var o2 = online.filter(function (x) { return x.transactionBarcode === 'online-7001002'; })[0];
+    check(o2 && o2.itemArray.length === 1 && o2.itemArray[0].amount === 19.99 && o2.warehouseName === 'Costco.com (Online)', 'order lines wrong (cancelled line must be dropped)');
+    var o1 = online.filter(function (x) { return x.transactionBarcode === 'online-7001001'; })[0];
+    check(o1 && o1.itemArray[0].unit === 2 && o1.itemArray[0].amount === 59.98 && o1.transactionDate === iso(daysAgo(3)), 'order mapping wrong');
+    var replays = ordersCalls.filter(function (c) { return !c.site; });
+    check(replays.length >= 1 && replays.every(function (c) { return c.vars.pageSize === 2 && c.vars.warehouseNumber === '847' && /^\d{4}-\d{2}-\d{2}$/.test(c.vars.startDate); }),
+      'order replay should keep the site variables and YYYY-MM-DD dates: ' + JSON.stringify(replays.map(function (c) { return c.vars; })));
+    check(replays.some(function (c) { return c.vars.pageNumber === 2; }), 'order page 2 not replayed');
+    check(r.diag.online && r.diag.online.passive === 2 && r.diag.online.orders === 3, 'online diagnostics: ' + JSON.stringify(r.diag.online));
+    return;
+  }
   if (SCENARIO === 'ui-detail') {
     var ujr = receipt(JR);
     var uj1 = receipt(J1);

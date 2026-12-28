@@ -30,7 +30,7 @@
  * Results are posted back to the app with PriceTrackBridge.postMessage(JSON). Privacy-safe
  * diagnostics (key and header names, variable names, date formats; never token, cookie, email, name
  * or membership values) are posted with every result.
- * Placeholders replaced by the app: __LOOKBACK_MONTHS__, __ATTEMPT__
+ * Placeholders replaced by the app: __LOOKBACK_MONTHS__, __ATTEMPT__, __MODE__, __SINCE__, __KNOWN__
  */
 (function () {
   'use strict';
@@ -41,9 +41,22 @@
   if (!BRIDGE) { return; }
   if (window.__cpwImportRunning) { post({ type: 'error', message: 'BUSY: An import is already running.' }); return; }
   window.__cpwImportRunning = true;
+  // "Stop, continue later": the app sets this; what was saved stays, the next sync continues.
+  window.__cpwStop = false;
 
   var LOOKBACK_MONTHS = __LOOKBACK_MONTHS__;
   var ATTEMPT = __ATTEMPT__;
+  // 'full': page back through the whole account history; 'incremental': since SINCE (the last receipt minus 35 days).
+  var MODE = '__MODE__';
+  var FULL = MODE === 'full';
+  var SINCE = '__SINCE__';
+  // Receipts already saved with priced lines: not fetched or posted again (makes a long import resumable).
+  var KNOWN = __KNOWN__;
+  var knownSet = {};
+  (KNOWN || []).forEach(function (b) { knownSet[String(b)] = true; });
+  var MAX_YEARS = 3;
+  var CHUNK_DAYS = 92;
+  var EMPTY_CHUNKS_TO_STOP = 2;
   var DEFAULT_ORDERS_URL = 'https://www.costco.com/myaccount/#/app/4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf/ordersandpurchases';
   var ENDPOINT = 'https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql';
   var CLIENT_IDENTIFIER = '481b1aec-aa3b-454b-b81b-48187e28f205';
@@ -58,8 +71,10 @@
     'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber',
     'transactionNumber', 'transactionType', 'transactionBarcode', 'total', 'totalItemCount', 'subTotal',
     'taxes', 'instantSavings', 'membershipNumber'];
+  // Department and fuel fields feed Insights and gas; pruned like any field Costco doesn't have.
   var ITEM_FIELDS = ['itemNumber', 'itemDescription01', 'frenchItemDescription1', 'itemDescription02',
-    'frenchItemDescription2', 'itemIdentifier', 'unit', 'amount', 'taxFlag'];
+    'frenchItemDescription2', 'itemIdentifier', 'unit', 'amount', 'taxFlag', 'itemDepartmentNumber', 'itemUnitPriceAmount',
+    'fuelUnitQuantity', 'fuelGradeDescription'];
   // The field set the costco.com Orders page itself is known to request.
   var SITE_RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'transactionDateTime', 'transactionDate',
     'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber', 'transactionNumber',
@@ -86,6 +101,34 @@
   var credentialsMode = null;
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function checkStop() {
+    if (window.__cpwStop) { var e = new Error('STOPPED: Stopped by the user.'); e.code = 'STOPPED'; throw e; }
+  }
+  /* How far back this run goes: about 3 years for a full import, else SINCE, else the lookback setting. */
+  function historyStart() {
+    var now = new Date();
+    if (FULL) { return new Date(now.getFullYear() - MAX_YEARS, now.getMonth(), now.getDate()); }
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(SINCE);
+    if (m) { return new Date(+m[1], +m[2] - 1, +m[3]); }
+    return new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+  }
+  /* Full history: lists are gathered first, so details show one progress count for the whole import. */
+  var deferred = [];
+  var history = { oldest: null, complete: false, chunks: 0 };
+  function noteOldest(list) {
+    (list || []).forEach(function (r) {
+      var d = String((r && (r.transactionDate || r.transactionDateTime)) || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!history.oldest || d < history.oldest)) { history.oldest = d; }
+    });
+  }
+  async function queueOrIngest(list) {
+    noteOldest(list);
+    if (FULL) {
+      deferred = deferred.concat(list || []);
+      return (list || []).length;
+    }
+    return ingest(list);
+  }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
   function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -724,22 +767,38 @@
     state.ok = true;
     return legacy.data.receipts;
   }
-  /* Our own query, month by month from fromEnd back to the start of the lookback period. */
+  /*
+   * Our own query in 92-day chunks (the site's own size) from fromEnd back to the start. A full import
+   * stops after 2 empty chunks in a row, when Costco rejects older dates, or about 3 years back.
+   */
   async function hardcodedAll(fromEnd) {
     var state = makeHardState();
-    var base = dayStart(fromEnd || new Date());
-    var now = new Date();
-    var lookbackStart = new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+    var limit = historyStart();
+    var end = dayStart(fromEnd || new Date());
     var count = 0;
-    for (var i = 0; i <= LOOKBACK_MONTHS; i++) {
-      var end = new Date(base.getFullYear(), base.getMonth() - i, base.getDate());
-      if (end.getTime() <= lookbackStart.getTime()) { break; }
-      var start = new Date(base.getFullYear(), base.getMonth() - i - 1, base.getDate() + 1);
-      if (start.getTime() < lookbackStart.getTime()) { start = lookbackStart; }
-      post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: i + 1, steps: LOOKBACK_MONTHS });
-      count += await ingest(await hardRange(state, start, end));
+    var empty = 0;
+    var steps = Math.max(1, Math.ceil((daysBetween(limit, end) + 1) / CHUNK_DAYS));
+    for (var i = 0; end.getTime() >= limit.getTime() && i < MAX_REPLAY_PAGES; i++) {
+      var start = addDays(end, -(CHUNK_DAYS - 1));
+      if (start.getTime() < limit.getTime()) { start = limit; }
+      checkStop();
+      post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: i + 1, steps: steps });
+      var list;
+      try {
+        list = await hardRange(state, start, end);
+      } catch (e) {
+        // Older dates rejected after earlier chunks worked: that is the end of the history Costco keeps.
+        if (FULL && state.ok && e.status !== 401 && e.status !== 403) { history.complete = true; log('Older receipts not available: ' + String(e.message || e).slice(0, 120)); break; }
+        throw e;
+      }
+      history.chunks++;
+      count += await queueOrIngest(list);
+      empty = list.length ? 0 : empty + 1;
+      if (FULL && empty >= EMPTY_CHUNKS_TO_STOP) { history.complete = true; break; }
+      end = addDays(start, -1);
       await sleep(300);
     }
+    if (FULL && end.getTime() < limit.getTime()) { history.complete = true; }
     return { ok: true, count: count };
   }
 
@@ -766,7 +825,8 @@
     return receipts.filter(function (x) { return x && x.transactionBarcode === barcode; })[0] || receipts[0] || null;
   }
   function needsDetail(r) {
-    if (NON_MERCH.test([r.receiptType, r.documentType].join(' '))) { return false; }
+    // Costco.com orders carry their lines already; gas receipts need details for the fuel lines too.
+    if (r.channel === 'online') { return false; }
     if (!Array.isArray(r.itemArray)) { return true; }
     if (r.itemArray.length === 0) { return (Number(r.totalItemCount) || 0) !== 0; }
     // The site's list query may ask for item numbers only.
@@ -797,21 +857,34 @@
   function isRefundDoc(r) {
     return /refund|return/i.test([r && r.transactionType, r && r.documentType, r && r.documentSubType, r && r.receiptType].join(' '));
   }
+  var knownSkipped = 0;
+  var detailsFetched = 0;
+  var POST_EVERY = 10;
+  function dateOf(r) { return String((r && (r.transactionDate || r.transactionDateTime)) || ''); }
   async function ingest(list) {
     var batch = [];
-    // Refund receipts first: their details are what shows claimed adjustments.
-    list = (list || []).slice().sort(function (a, b) { return (isRefundDoc(b) ? 1 : 0) - (isRefundDoc(a) ? 1 : 0); });
-    for (var k = 0; k < (list || []).length; k++) {
+    var posted = 0;
+    // Refund receipts first (their details show claimed adjustments), then the newest first.
+    list = (list || []).slice().sort(function (a, b) {
+      return ((isRefundDoc(b) ? 1 : 0) - (isRefundDoc(a) ? 1 : 0)) || (dateOf(b) < dateOf(a) ? -1 : dateOf(b) > dateOf(a) ? 1 : 0);
+    });
+    var todo = list.filter(function (r) { return r && typeof r === 'object' && !seen[receiptKey(r)] && !knownSet[String(r.transactionBarcode)]; });
+    for (var k = 0; k < list.length; k++) {
       var r = list[k];
       if (!r || typeof r !== 'object') { continue; }
+      checkStop();
       var key = receiptKey(r);
       if (seen[key]) { continue; }
       seen[key] = true;
+      // Saved before with priced lines: nothing to add (this is what lets a long import resume).
+      if (r.transactionBarcode && knownSet[String(r.transactionBarcode)]) { knownSkipped++; continue; }
       if (needsDetail(r) && r.transactionBarcode) {
+        var year = dateOf(r).slice(0, 4);
+        post({ type: 'progress', message: 'Importing ' + (year ? year + '… ' : '') + (batch.length + posted + 1) + '/' + todo.length + ' receipts', step: batch.length + posted + 1, steps: todo.length });
         try {
           var detail = await fetchDetail(r);
-          if (detail) { r = mergeDetail(r, detail); }
-          await sleep(250);
+          if (detail) { r = mergeDetail(r, detail); detailsFetched++; }
+          await sleep(1000 + Math.floor(Math.random() * 500));
         } catch (de) {
           detailFailures++;
           failedDetail.push(r);
@@ -819,10 +892,16 @@
         }
       }
       batch.push(r);
+      // Posted in small batches so the app saves progress as it goes.
+      if (batch.length >= POST_EVERY) {
+        post({ type: 'receipts', receipts: batch });
+        posted += batch.length;
+        batch = [];
+      }
     }
-    total += batch.length;
     if (batch.length) { post({ type: 'receipts', receipts: batch }); }
-    return batch.length;
+    total += posted + batch.length;
+    return posted + batch.length;
   }
 
   /* ---------- visible-page detail fallback ----------
@@ -992,6 +1071,98 @@
     detailFailures = Math.max(0, detailFailures - filled.length);
   }
 
+  /* ---------- Costco.com online orders (the site's own getOnlineOrders) ----------
+   * Read from what the Orders page loaded, then by replaying the site's own captured request page by
+   * page with only the dates and page number changed (its headers as captured; nothing forged). */
+  var MAX_ORDER_PAGES = 20;
+  function orderLike(o) {
+    return !!(o && typeof o === 'object' && (o.orderNumber || o.sourceOrderNumber || o.orderHeaderId) && Array.isArray(o.orderLineItems));
+  }
+  function findOrders(json) {
+    var out = [];
+    (function visit(v, depth) {
+      if (!v || typeof v !== 'object' || depth > 7) { return; }
+      if (Array.isArray(v)) {
+        if (v.some(orderLike)) { out = out.concat(v.filter(orderLike)); return; }
+        v.forEach(function (x) { visit(x, depth + 1); });
+        return;
+      }
+      Object.keys(v).forEach(function (k) { visit(v[k], depth + 1); });
+    })(json && json.data !== undefined ? json.data : json, 0);
+    return out;
+  }
+  function num(v) {
+    if (v === null || v === undefined || v === '') { return undefined; }
+    var n = Number(String(v).replace(/[$,]/g, ''));
+    return isFinite(n) ? n : undefined;
+  }
+  function orderToReceipt(o) {
+    var id = String(o.orderNumber || o.sourceOrderNumber || o.orderHeaderId);
+    var placed = String(o.orderPlacedDate || o.orderedDate || o.orderDate || o.createdDate || '').trim();
+    var lines = (o.orderLineItems || []).filter(function (l) { return l && !/cancel/i.test(String(l.status || l.orderStatus || '')); });
+    return {
+      transactionBarcode: 'online-' + id,
+      transactionDate: placed,
+      channel: 'online',
+      warehouseName: 'Costco.com (Online)',
+      warehouseNumber: '',
+      total: num(o.orderTotal),
+      itemArray: lines.map(function (l) {
+        return {
+          itemNumber: String(l.itemNumber || l.itemId || ''),
+          itemDescription01: String(l.itemDescription || l.description || l.itemName || ''),
+          unit: num(l.orderedTotalQuantity) || num(l.quantity) || 1,
+          amount: num(l.merchandiseTotalAmount) !== undefined ? num(l.merchandiseTotalAmount) : (num(l.lineTotal) !== undefined ? num(l.lineTotal) : num(l.price))
+        };
+      })
+    };
+  }
+  function capturedOrdersRequest() {
+    var reqs = capRequests().filter(function (r) {
+      return r.gql && /onlineorders/i.test(String(r.gql.operationName || '') + ' ' + String(r.gql.query || '').slice(0, 200)) && r.gql.variables;
+    });
+    return reqs.length ? reqs[reqs.length - 1] : null;
+  }
+  async function onlineOrders() {
+    var orders = [];
+    capResponses().forEach(function (resp) { orders = orders.concat(findOrders(resp.json)); });
+    var passiveCount = orders.length;
+    var pages = 0;
+    var req = capturedOrdersRequest();
+    if (req) {
+      var base = clone(req.gql.variables) || {};
+      var slots = dateSlots(base);
+      if (slots) {
+        // The site's own date format (YYYY-MM-DD for getOnlineOrders), from the start of this run to today.
+        setPath(base, slots.start.path, fmtDate(historyStart(), 'YYYY-MM-DD', slots.start.info.suffix));
+        setPath(base, slots.end.path, fmtDate(new Date(), 'YYYY-MM-DD', slots.end.info.suffix));
+      }
+      var size = Number(base.pageSize) || 0;
+      for (var page = 1; page <= MAX_ORDER_PAGES; page++) {
+        var vars = clone(base);
+        if (Object.prototype.hasOwnProperty.call(vars, 'pageNumber')) { vars.pageNumber = page; } else if (page > 1) { break; }
+        var got;
+        try {
+          got = findOrders(await sendCaptured(req, vars, 'orders-replay'));
+        } catch (e) {
+          log('Online orders page ' + page + ' failed: ' + String(e.message || e).slice(0, 120));
+          break;
+        }
+        pages++;
+        orders = orders.concat(got);
+        if (!got.length || (size && got.length < size)) { break; }
+        await sleep(800);
+      }
+    }
+    var byId = {};
+    orders.forEach(function (o) { byId[String(o.orderNumber || o.sourceOrderNumber || o.orderHeaderId)] = o; });
+    var receipts = Object.keys(byId).map(function (k) { return orderToReceipt(byId[k]); });
+    diag.online = { passive: passiveCount, replayPages: pages, orders: receipts.length, requestSeen: !!req };
+    if (!receipts.length) { trail('online-orders', req ? 'none' : 'skip', req ? '0 orders' : 'no site request'); return; }
+    var n = await ingest(receipts);
+    trail('online-orders', 'ok', n + ' order(s)');
+  }
+
   /* ---------- strategies ---------- */
   async function passive() {
     var resps = capResponses();
@@ -1008,7 +1179,7 @@
     if (!lists.length) { throw errorWith('SKIP', resps.length ? resps.length + ' captured response(s) without receipts' : 'no captured site response'); }
     diag.siteReceiptsSeen = true;
     post({ type: 'progress', message: 'Reading the receipts Costco already loaded…' });
-    var count = await ingest([].concat.apply([], lists));
+    var count = await queueOrIngest([].concat.apply([], lists));
     return { ok: true, count: count, coveredFrom: earliest };
   }
 
@@ -1019,7 +1190,7 @@
     var slots = found.slots;
     var f = slots.format;
     var now = new Date();
-    var lookbackStart = new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+    var lookbackStart = historyStart();
     var end = dayStart(fromEnd || now);
     var chunk = slots.spanDays;
     var totalDays = Math.max(1, daysBetween(lookbackStart, end) + 1);
@@ -1054,10 +1225,12 @@
       return v;
     }
     var count = 0;
+    var empty = 0;
     var steps = Math.max(1, Math.ceil(totalDays / chunk));
     for (var page = 0; end.getTime() >= lookbackStart.getTime() && page < MAX_REPLAY_PAGES; page++) {
       var start = addDays(end, -(chunk - 1));
       if (start.getTime() < lookbackStart.getTime()) { start = lookbackStart; }
+      checkStop();
       post({ type: 'progress', message: 'Fetching receipts ' + fmtDate(start, 'MM/DD/YYYY') + ' to ' + fmtDate(end, 'MM/DD/YYYY') + '…', step: page + 1, steps: steps });
       var vars = build(start, end, pads);
       var json = null;
@@ -1082,7 +1255,11 @@
             log('Replay switched to ' + usLabel() + ' dates after: ' + String(e.message || e).slice(0, 120));
           } catch (e2) { /* try the next candidate */ }
         }
-        if (!json) { throw e; }
+        if (!json) {
+          // Older dates rejected after earlier pages worked: the end of the history Costco keeps.
+          if (FULL && page > 0) { history.complete = true; log('Older receipts not available: ' + String(e.message || e).slice(0, 120)); break; }
+          throw e;
+        }
       }
       // An accepted page with a 1-digit month or day confirms the padding.
       if (pads) {
@@ -1095,11 +1272,15 @@
       var extras = await refundExtras(vars, async function (v) {
         return findReceipts(await sendCaptured(req, v, 'refund-variant')) || [];
       });
-      count += await ingest(list.concat(extras));
+      count += await queueOrIngest(list.concat(extras));
+      history.chunks++;
       diag.replay.pages = page + 1;
+      empty = list.length ? 0 : empty + 1;
+      if (FULL && empty >= EMPTY_CHUNKS_TO_STOP) { history.complete = true; break; }
       end = addDays(start, -1);
       await sleep(300);
     }
+    if (FULL && end.getTime() < lookbackStart.getTime()) { history.complete = true; }
     return { ok: true, count: count };
   }
 
@@ -1121,8 +1302,7 @@
   async function runStrategies(storage) {
     var p = await tryStrategy('passive', passive);
     var olderFrom = p.ok && p.result.coveredFrom ? addDays(p.result.coveredFrom, -1) : null;
-    var now = new Date();
-    var lookbackStart = new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate());
+    var lookbackStart = historyStart();
     if (p.ok && (!p.result.coveredFrom || olderFrom.getTime() < lookbackStart.getTime())) { return 'passive'; }
     var r = await tryStrategy('replay', function () { return replay(olderFrom); });
     if (r.ok) { return p.ok ? 'passive+replay' : 'replay'; }
@@ -1268,6 +1448,11 @@
       }
       if (ATTEMPT >= 2) { await waitForSite(); }
       var used = await runStrategies(storage);
+      if (deferred.length) {
+        var all = deferred;
+        deferred = [];
+        await ingest(all);
+      }
       if (!used && ATTEMPT < 2 && total === 0) {
         diag.signedOutCues = signedOutCues();
         if (diag.signedOutCues.length) {
@@ -1299,10 +1484,20 @@
         return;
       }
       await extraLists();
+      try { await onlineOrders(); } catch (oe) { trail('online-orders', 'fail', String(oe && oe.message || oe).slice(0, 160)); }
       if (uiTodo) { await uiDetails(); }
+      diag.history = { mode: MODE, oldest: history.oldest, complete: history.complete, chunks: history.chunks, known: knownSkipped, details: detailsFetched, detailFailures: detailFailures };
+      if (FULL) { post({ type: 'history', oldest: history.oldest || '', complete: history.complete }); }
       sendDiag();
       post({ type: 'done', count: total, mode: used, strategy: used, detailFailures: detailFailures });
     } catch (e) {
+      if (e && e.code === 'STOPPED') {
+        // Everything posted so far is saved; the next sync skips it and continues.
+        if (deferred.length) { log('Stopped before reading ' + deferred.length + ' listed receipt(s).'); }
+        sendDiag();
+        post({ type: 'done', count: total, mode: 'stopped', strategy: 'stopped', detailFailures: detailFailures });
+        return;
+      }
       var message = scrub(String((e && e.message) || e));
       sendDiag();
       post({ type: 'error', message: message, partialCount: total });

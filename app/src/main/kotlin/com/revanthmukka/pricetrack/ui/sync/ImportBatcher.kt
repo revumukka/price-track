@@ -1,0 +1,51 @@
+package com.revanthmukka.pricetrack.ui.sync
+
+import com.revanthmukka.pricetrack.data.db.ReceiptSources
+import com.revanthmukka.pricetrack.data.repo.ImportSummary
+import com.revanthmukka.pricetrack.data.repo.ReceiptRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
+
+/**
+ * Saves a Costco sync as it arrives, every [FLUSH_AT] receipts, so a long full-history import that is
+ * cancelled or killed keeps what it read (the next sync skips receipts already saved with prices).
+ */
+class ImportBatcher(
+  private val receipts: ReceiptRepository,
+  private val accountId: Long,
+) {
+  private val mutex = Mutex()
+  private val pending = mutableListOf<JsonElement>()
+  private val summaries = mutableListOf<ImportSummary>()
+
+  suspend fun add(list: List<JsonElement>) {
+    val ready =
+      mutex.withLock {
+        pending += list
+        pending.size >= FLUSH_AT
+      }
+    if (ready) flush()
+  }
+
+  suspend fun flush() {
+    mutex.withLock {
+      if (pending.isEmpty()) return@withLock
+      val batch = BridgeProtocol.preferDetailed(pending.toList())
+      pending.clear()
+      summaries += receipts.importJson(BridgeProtocol.wrap(batch), ReceiptSources.COSTCO_SYNC, accountId, partial = true)
+    }
+  }
+
+  /** Saves the rest and returns one summary for the whole sync. */
+  suspend fun finish(): ImportSummary {
+    flush()
+    val combined = mutex.withLock { ImportSummary.combine(summaries.toList()) }
+    receipts.rememberUnread(accountId, combined.unreadRefundList)
+    return combined
+  }
+
+  companion object {
+    const val FLUSH_AT = 20
+  }
+}

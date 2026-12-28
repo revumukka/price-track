@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -225,6 +226,7 @@ fun CostcoSyncScreen(
         state = state,
         onImport = viewModel::startImport,
         onRetry = viewModel::reset,
+        onStop = viewModel::stopImport,
         onDone = onDone,
         onCopyDiagnostics = copyDiagnostics,
         onSkip = viewModel::nextAccount,
@@ -286,6 +288,7 @@ private fun SyncPanel(
   state: CostcoSyncState,
   onImport: () -> Unit,
   onRetry: () -> Unit,
+  onStop: () -> Unit = {},
   onDone: () -> Unit,
   onCopyDiagnostics: () -> Unit,
   onSkip: () -> Unit,
@@ -351,6 +354,7 @@ private fun SyncPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = Spacing.sm),
           )
+          TextButton(onClick = onStop, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_stop_continue_later)) }
         }
         is SyncPhase.Done -> {
           if (state.syncingAll && state.results.size > 1) {

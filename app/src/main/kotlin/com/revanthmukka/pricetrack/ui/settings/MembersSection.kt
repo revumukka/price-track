@@ -64,6 +64,7 @@ fun MembersSection(
 ) {
   val accounts by viewModel.accounts.collectAsStateWithLifecycle()
   val suggestions by viewModel.cardSuggestions.collectAsStateWithLifecycle()
+  val counts by viewModel.receiptCounts.collectAsStateWithLifecycle()
   var removingId by rememberSaveable { mutableStateOf<Long?>(null) }
   val resources = LocalResources.current
   LaunchedEffect(viewModel, resources) {
@@ -114,6 +115,11 @@ fun MembersSection(
         onMove = { viewModel.move(a.id, it) },
         onSignOut = { viewModel.signOut(a) },
         onRemove = { removingId = a.id },
+        receipts = counts[a.id],
+        onReimport = {
+          viewModel.reimportHistory(a.id)
+          onConnectCostco(a.id)
+        },
       )
     }
     OutlinedButton(onClick = { onOpenWizard(WIZARD_NEW) }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -156,6 +162,8 @@ internal fun MemberCard(
   onMove: (Int) -> Unit,
   onSignOut: () -> Unit,
   onRemove: () -> Unit,
+  receipts: com.revanthmukka.pricetrack.data.db.MemberReceiptCount? = null,
+  onReimport: () -> Unit = {},
 ) {
   var menu by rememberSaveable { mutableStateOf(false) }
   val hasNumber = MembershipCards.normalize(member.membershipNumber).length >= MIN_CARD_DIGITS
@@ -175,7 +183,7 @@ internal fun MemberCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        if (canMoveUp || canMoveDown || (member.store == StoreIds.COSTCO && costcoConnected)) {
+        if (canMoveUp || canMoveDown || member.store == StoreIds.COSTCO) {
           IconButton(onClick = { menu = true }) {
             Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.cd_account_actions, member.label))
           }
@@ -191,6 +199,12 @@ internal fun MemberCard(
             DropdownMenuItem(text = { Text(stringResource(R.string.action_move_down)) }, onClick = {
               menu = false
               onMove(1)
+            })
+          }
+          if (member.store == StoreIds.COSTCO) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_reimport_history)) }, onClick = {
+              menu = false
+              onReimport()
             })
           }
           if (member.store == StoreIds.COSTCO && costcoConnected) {
@@ -210,6 +224,18 @@ internal fun MemberCard(
             modifier = Modifier.weight(1f),
           )
           if (!costcoConnected) TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_connect)) }
+        }
+        if (receipts != null && receipts.count > 0) {
+          val since = receipts.since?.format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.US)).orEmpty()
+          Text(
+            if (since.isEmpty()) {
+              pluralStringResource(R.plurals.member_receipts, receipts.count, receipts.count)
+            } else {
+              pluralStringResource(R.plurals.member_receipts_since, receipts.count, receipts.count, since)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
       Spacer(Modifier.height(Spacing.sm))

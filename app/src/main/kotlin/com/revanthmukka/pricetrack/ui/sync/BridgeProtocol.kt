@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -41,6 +42,12 @@ sealed interface BridgeMessage {
   /** The page looks signed in but no session was readable: open Orders & Purchases and retry. */
   data class Navigate(
     val url: String,
+  ) : BridgeMessage
+
+  /** A full-history import ended: the oldest receipt date reached, and whether Costco had nothing older. */
+  data class History(
+    val oldest: String,
+    val complete: Boolean,
   ) : BridgeMessage
 
   /** Membership card number found on the signed-in page (used to own shared household receipts). */
@@ -89,6 +96,7 @@ object BridgeProtocol {
   fun probeIsConfident(result: String?): Boolean = result?.trim('"') == "yes"
 
   private val json = Json { ignoreUnknownKeys = true }
+  private val ISO_DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
 
   fun parse(raw: String): BridgeMessage? {
     val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
@@ -104,6 +112,11 @@ object BridgeProtocol {
       "error" -> BridgeMessage.Error(str("message"))
       "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
       "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
+      "history" ->
+        BridgeMessage.History(
+          str("oldest").takeIf { ISO_DATE.matches(it) }.orEmpty(),
+          obj["complete"]?.jsonPrimitive?.booleanOrNull == true,
+        )
       "account" -> str("membershipNumber").filter(Char::isDigit).takeIf { it.length >= 6 }?.let { BridgeMessage.Account(it) }
       else -> null
     }
@@ -171,12 +184,22 @@ object BridgeProtocol {
   const val NO_SESSION_MESSAGE =
     "You're signed in, but Price Track couldn't read your Costco sign-in. Tap Copy diagnostics and send it to the developer."
 
+  /**
+   * Fills the importer's placeholders. [mode] "full" pages back through the whole history, else
+   * "incremental" from [since] (ISO date). [known] receipts already saved with priced lines are skipped.
+   */
   fun script(
     template: String,
     lookbackMonths: Int,
     attempt: Int = 1,
+    mode: String = "incremental",
+    since: String = "",
+    known: List<String> = emptyList(),
   ): String =
     template
       .replace("__LOOKBACK_MONTHS__", lookbackMonths.coerceIn(1, 24).toString())
       .replace("__ATTEMPT__", attempt.coerceIn(1, 2).toString())
+      .replace("__MODE__", if (mode == "full") "full" else "incremental")
+      .replace("__SINCE__", since.takeIf { ISO_DATE.matches(it) }.orEmpty())
+      .replace("__KNOWN__", JsonArray(known.filter { b -> b.all { it.isLetterOrDigit() || it == '-' } }.map { JsonPrimitive(it) }).toString())
 }

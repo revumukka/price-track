@@ -29,12 +29,20 @@ let scenarios: [(String, Int, Bool, Bool)] = [
   ("refunds", 1, true, false),
   ("detail400-refund", 1, true, false),
   ("ui-detail", 1, true, true),
+  ("full-history", 1, true, false),
+  ("full-history-reject", 1, true, false),
+  ("online-orders", 1, true, false),
 ]
 
+var importMode = "incremental"
+var importKnown = "[]"
 func importer(_ attempt: Int) -> String {
   importerTemplate
     .replacingOccurrences(of: "__LOOKBACK_MONTHS__", with: "6")
     .replacingOccurrences(of: "__ATTEMPT__", with: String(attempt))
+    .replacingOccurrences(of: "__MODE__", with: importMode)
+    .replacingOccurrences(of: "__SINCE__", with: "")
+    .replacingOccurrences(of: "__KNOWN__", with: importKnown)
 }
 
 var allPassed = true
@@ -48,6 +56,9 @@ for (name, attempt, installCapture, follow) in scenarios {
   func drain() { for _ in 0..<200 { ctx.evaluateScript("void 0") } }
   ctx.evaluateScript("var SCENARIO = '\(name)';")
   ctx.evaluateScript(harness)
+  // A scenario may ask for a full-history import or pass receipts already saved.
+  importMode = ctx.evaluateScript("typeof IMPORT_MODE === 'string' ? IMPORT_MODE : 'incremental'")?.toString() ?? "incremental"
+  importKnown = ctx.evaluateScript("typeof IMPORT_KNOWN !== 'undefined' ? JSON.stringify(IMPORT_KNOWN) : '[]'")?.toString() ?? "[]"
   if installCapture { ctx.evaluateScript(capture) }
   ctx.evaluateScript("preImport();")
   ctx.evaluateScript(importer(attempt))

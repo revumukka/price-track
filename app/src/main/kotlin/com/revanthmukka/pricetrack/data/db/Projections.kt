@@ -157,3 +157,15 @@ data class PaidRow(
   val itemNumber: String,
   val netUnitCents: Long,
 )
+
+data class MemberReceiptCount(
+  val accountId: Long,
+  val count: Int,
+  val since: LocalDate?,
+)
+
+data class YearReceiptStats(
+  val year: String,
+  val count: Int,
+  val withDetails: Int,
+)

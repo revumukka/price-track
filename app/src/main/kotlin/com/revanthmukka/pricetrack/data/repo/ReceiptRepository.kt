@@ -19,6 +19,8 @@ import com.revanthmukka.pricetrack.domain.account.ReceiptOwnership
 import com.revanthmukka.pricetrack.domain.account.StoredReceiptOwner
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseDraft
 import com.revanthmukka.pricetrack.domain.purchase.PurchaseKeys
+import com.revanthmukka.pricetrack.domain.receipt.HistoryPlan
+import com.revanthmukka.pricetrack.domain.receipt.HistoryPlanner
 import com.revanthmukka.pricetrack.domain.receipt.ReceiptJsonParser
 import com.revanthmukka.pricetrack.domain.returns.RefundClassifier
 import com.revanthmukka.pricetrack.domain.store.IdTypes
@@ -56,7 +58,37 @@ data class ImportSummary(
   val unreadRefunds: Int = 0,
   /** Receipts saved earlier that got lines they were missing. */
   val updated: Int = 0,
+  /** Which refund receipts couldn't be read (kept for "Possibly claimed?" when batches are combined). */
+  val unreadRefundList: List<com.revanthmukka.pricetrack.domain.UnreadRefund> = emptyList(),
 ) {
+  companion object {
+    /** One summary for an import saved in several batches. */
+    fun combine(parts: List<ImportSummary>): ImportSummary =
+      ImportSummary(
+        imported = parts.sumOf { it.imported },
+        duplicates = parts.sumOf { it.duplicates },
+        items = parts.sumOf { it.items },
+        warnings = parts.flatMap { it.warnings }.distinct().take(MAX_WARNINGS),
+        shared = parts.sumOf { it.shared },
+        reassigned = parts.sumOf { it.reassigned },
+        returned = parts.sumOf { it.returned },
+        claimed = parts.sumOf { it.claimed },
+        review = parts.sumOf { it.review },
+        refundReceipts = parts.sumOf { it.refundReceipts },
+        refundDiagnostics =
+          RefundDiagnostics(
+            documentTypes = parts.flatMap { it.refundDiagnostics.documentTypes.entries }.groupBy({ it.key }, { it.value }).mapValues { e -> e.value.sum() },
+            negativeLines = parts.sumOf { it.refundDiagnostics.negativeLines },
+            lines = parts.flatMap { it.refundDiagnostics.lines }.take(MAX_DIAG_LINES),
+          ),
+        unreadRefunds = parts.flatMap { it.unreadRefundList }.distinctBy { it.barcode }.size,
+        updated = parts.sumOf { it.updated },
+        unreadRefundList = parts.flatMap { it.unreadRefundList }.distinctBy { it.barcode },
+      )
+
+    private const val MAX_WARNINGS = 20
+  }
+
   val message: String
     get() =
       buildString {
@@ -113,10 +145,28 @@ class ReceiptRepository
       raw: String,
       source: String,
       accountId: Long = AccountEntity.DEFAULT_ID,
+      partial: Boolean = false,
     ): ImportSummary {
       val parsed = withContext(Dispatchers.Default) { ReceiptJsonParser.parse(raw, LocalDate.now(clock)) }
-      return importParsed(parsed, source, accountId)
+      return importParsed(parsed, source, accountId, partial)
     }
+
+    /** How the next Costco sync of [accountId] pages back, and which receipts it can skip. */
+    suspend fun syncPlan(accountId: Long): SyncPlan {
+      val account = db.accountDao().get(accountId)
+      val plan = HistoryPlanner.plan(account?.historyComplete == true, dao.latestCostcoDate(accountId), LocalDate.now(clock))
+      return SyncPlan(plan, dao.pricedBarcodes(accountId))
+    }
+
+    fun observeCostcoCounts() = dao.observeCostcoCounts()
+
+    suspend fun yearStats(accountId: Long) = dao.yearStats(accountId)
+
+    /** After a batched sync: the refund receipts it couldn't read, for "Possibly claimed?". */
+    suspend fun rememberUnread(
+      accountId: Long,
+      list: List<com.revanthmukka.pricetrack.domain.UnreadRefund>,
+    ) = rememberUnreadRefunds(ReceiptParseResult(emptyList(), emptyList(), unreadRefundList = list), accountId, Instant.now(clock))
 
     /**
      * Imports receipts for [accountId]. The same receipt (same barcode / transaction) is kept as one
@@ -126,6 +176,7 @@ class ReceiptRepository
       result: ReceiptParseResult,
       source: String,
       accountId: Long = AccountEntity.DEFAULT_ID,
+      partial: Boolean = false,
     ): ImportSummary {
       val now = Instant.now(clock)
       var imported = 0
@@ -204,7 +255,8 @@ class ReceiptRepository
           lines = lineDiags.take(MAX_DIAG_LINES),
         )
       val refundReceipts = result.receipts.count { it.isRefund || it.returns.isNotEmpty() }
-      if (source == ReceiptSources.COSTCO_SYNC) rememberUnreadRefunds(result, accountId, now)
+      // A batch of a longer sync leaves this to the end (see rememberUnread).
+      if (source == ReceiptSources.COSTCO_SYNC && !partial) rememberUnreadRefunds(result, accountId, now)
       val updated = updatedReceipts.size
       if (imported > 0 || updated > 0 || claimed > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
@@ -222,6 +274,7 @@ class ReceiptRepository
         diagnostics,
         result.unreadRefunds,
         updated,
+        result.unreadRefundList,
       )
     }
 
@@ -280,7 +333,7 @@ class ReceiptRepository
       if (receipt.items.isEmpty()) return false
       val incomplete = existing.none { it.unitPriceCents > 0 }
       val pool = placeholder.toMutableList()
-      val expires = stores.deadline(StoreIds.COSTCO, receipt.purchaseDate)
+      val expires = expiresFor(receipt)
       val added = mutableListOf<ReceiptItemEntity>()
       for (item in receipt.items) {
         val match = pool.firstOrNull { it.itemNumber == item.itemNumber }
@@ -325,6 +378,10 @@ class ReceiptRepository
       }
     }
 
+    /** Gas has no price adjustments: its window closes on the purchase day (no suggestions or reminders). */
+    private suspend fun expiresFor(receipt: ParsedReceipt): LocalDate =
+      if (receipt.channel == "gas") receipt.purchaseDate else stores.deadline(StoreIds.COSTCO, receipt.purchaseDate)
+
     private suspend fun insert(
       receipt: ParsedReceipt,
       source: String,
@@ -348,8 +405,7 @@ class ReceiptRepository
             membershipNumber = receipt.membershipNumber.take(20),
           ),
         )
-      val expires = stores.deadline(StoreIds.COSTCO, receipt.purchaseDate)
-      dao.insertItems(receipt.items.map { it.toEntity(id, expires) })
+      dao.insertItems(receipt.items.map { it.toEntity(id, expiresFor(receipt)) })
       return id
     }
 
@@ -475,3 +531,9 @@ class ReceiptRepository
   }
 
 private const val MAX_DIAG_LINES = 40
+
+/** A member's next Costco sync: full history or incremental, plus receipts it can skip. */
+data class SyncPlan(
+  val plan: HistoryPlan,
+  val known: List<String>,
+)

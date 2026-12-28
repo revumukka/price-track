@@ -115,6 +115,20 @@ class BridgeProtocolTest {
     assertTrue(script.contains("var LOOKBACK_MONTHS = 24;"))
     assertTrue(script.contains("ecom-api.costco.com/ebusiness/order/v1/orders/graphql"))
     assertTrue(script.contains("receiptsWithCounts"))
+    // Full history with receipts already saved; incremental since a date. Odd characters never reach the page.
+    val full = BridgeProtocol.script(template, 6, 1, "full", "", listOf("21000100000002612010001", "online-7001", "bad'quote"))
+    assertTrue(full.contains("var MODE = 'full';"))
+    assertTrue(full.contains("var KNOWN = [\"21000100000002612010001\",\"online-7001\"];"))
+    val inc = BridgeProtocol.script(template, 6, 1, "incremental", "2026-11-15")
+    assertTrue(inc.contains("var MODE = 'incremental';") && inc.contains("var SINCE = '2026-11-15';") && inc.contains("var KNOWN = [];"))
+    assertTrue(BridgeProtocol.script(template, 6, 1, "incremental", "11/15/2026').x").contains("var SINCE = '';"))
+    listOf("__MODE__", "__SINCE__", "__KNOWN__").forEach { assertFalse(full.contains(it)) }
+  }
+
+  @Test
+  fun `history message carries the oldest date and completeness`() {
+    assertEquals(BridgeMessage.History("2024-03-02", true), BridgeProtocol.parse("""{"type":"history","oldest":"2024-03-02","complete":true}"""))
+    assertEquals(BridgeMessage.History("", false), BridgeProtocol.parse("""{"type":"history","oldest":"03/02/2024"}"""))
   }
 
   @Test

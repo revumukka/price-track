@@ -112,6 +112,7 @@ class CostcoSyncViewModel
       if (!s.hasNext) return
       watchdog?.cancel()
       collected.clear()
+      batcher = null
       lastExport = null
       retryAfterNavigation = false
       val next = s.queue[s.queueIndex + 1]
@@ -146,6 +147,10 @@ class CostcoSyncViewModel
     private val logLines = ArrayDeque<String>()
 
     private val collected = mutableListOf<JsonElement>()
+
+    /** Saves the sync in batches as it arrives, so a long full-history import can resume. */
+    private var batcher: ImportBatcher? = null
+    private var lastHistory: kotlinx.serialization.json.JsonObject? = null
     private var lastExport: String? = null
     private var lastMessageAt = 0L
     private var watchdog: Job? = null
@@ -182,8 +187,7 @@ class CostcoSyncViewModel
       viewModelScope.launch {
         lastMessageAt = System.currentTimeMillis()
         delay(NAVIGATION_SETTLE_MS) // let the Orders page start its own API calls
-        val template = documents.asset("costco_receipts.js")
-        scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths, attempt = 2))
+        scripts.send(importerScript(attempt = 2))
       }
     }
 
@@ -202,11 +206,18 @@ class CostcoSyncViewModel
         diagHistory.clear()
         lastStrategy = null
         _state.update { it.copy(phase = SyncPhase.Importing("Starting…", null), received = 0, log = emptyList()) }
-        val template = documents.asset("costco_receipts.js")
+        batcher = ImportBatcher(receipts, _state.value.account?.id ?: AccountEntity.DEFAULT_ID)
         lastMessageAt = 0L
-        scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths))
+        scripts.send(importerScript(attempt = 1))
         startWatchdog()
       }
+    }
+
+    /** The importer for this member: the whole history the first time, then since the last receipt. */
+    private suspend fun importerScript(attempt: Int): String {
+      val template = documents.asset("costco_receipts.js")
+      val plan = receipts.syncPlan(_state.value.account?.id ?: AccountEntity.DEFAULT_ID)
+      return BridgeProtocol.script(template, settings.current().receiptLookbackMonths, attempt, plan.plan.mode, plan.plan.since, plan.known)
     }
 
     /** Never leave the user staring at a spinner if the page stops answering. */
@@ -239,9 +250,19 @@ class CostcoSyncViewModel
         }
     }
 
+    /** "Stop, continue later": the page stops after the receipt it's on; what was read is saved. */
+    fun stopImport() {
+      if (_state.value.phase !is SyncPhase.Importing) return
+      _state.update { it.copy(phase = SyncPhase.Importing("Stopping…", null)) }
+      viewModelScope.launch { scripts.send("window.__cpwStop = true;") }
+    }
+
     fun onBridgeMessage(raw: String) {
       lastMessageAt = System.currentTimeMillis()
-      when (val msg = BridgeProtocol.parse(raw)) {
+      val parsed = BridgeProtocol.parse(raw)
+      // After the import ended (stopped, done or failed), late page messages change nothing but diagnostics.
+      if (_state.value.phase !is SyncPhase.Importing && parsed !is BridgeMessage.Diag) return
+      when (val msg = parsed) {
         null -> Unit
         is BridgeMessage.Progress ->
           _state.update {
@@ -250,6 +271,11 @@ class CostcoSyncViewModel
         is BridgeMessage.Receipts -> {
           collected += msg.receipts
           _state.update { it.copy(received = collected.size) }
+          batcher?.let { b -> viewModelScope.launch { b.add(msg.receipts) } }
+        }
+        is BridgeMessage.History -> {
+          val id = _state.value.account?.id
+          if (id != null) viewModelScope.launch { accounts.recordHistory(id, msg.oldest.takeIf { it.isNotEmpty() }?.let(java.time.LocalDate::parse), msg.complete) }
         }
         is BridgeMessage.Log -> {
           logLines.addLast(msg.message.take(200))
@@ -303,14 +329,17 @@ class CostcoSyncViewModel
         try {
           val account = _state.value.account
           val accountId = account?.id ?: AccountEntity.DEFAULT_ID
-          val summary = receipts.importJson(payload, ReceiptSources.COSTCO_SYNC, accountId)
+          val summary = batcher?.finish() ?: receipts.importJson(payload, ReceiptSources.COSTCO_SYNC, accountId)
+          batcher = null
+          lastHistory = historyDiagnostics(accountId, detailFailures)
           lastRefunds = summary.refundDiagnostics
           val extra =
             buildString {
               if (detailFailures > 0) append(" $detailFailures receipt(s) had no item details.")
               if (errorNote != null) append(" Stopped early: ").append(errorNote)
             }
-          val message = summary.message + extra
+          val stopped = if (lastStrategy == "stopped") " Stopped; the rest continues next sync." else ""
+          val message = summary.message + extra + stopped
           accounts.recordSync(accountId, errorNote == null, message)
           val line = "${account?.label ?: "Member"}: $message"
           _state.update { it.copy(phase = SyncPhase.Done(message), results = it.results + line) }
@@ -384,6 +413,7 @@ class CostcoSyncViewModel
           put("importer", diagHistory.lastOrNull() ?: JsonPrimitive("none yet (run Import receipts first)"))
           if (diagHistory.size > 1) put("importerEarlierRuns", kotlinx.serialization.json.JsonArray(diagHistory.toList().dropLast(1)))
           lastStrategy?.let { put("importStrategy", JsonPrimitive(it)) }
+          lastHistory?.let { put("history", it) }
           lastRefunds?.let { r ->
             put(
               "refunds",
@@ -411,6 +441,23 @@ class CostcoSyncViewModel
           }
           put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
         }.toString()
+
+    /** Full-history diagnostics, counts only: oldest date, receipts per year, with details, failed details. */
+    private suspend fun historyDiagnostics(
+      accountId: Long,
+      detailFailures: Int,
+    ): kotlinx.serialization.json.JsonObject {
+      val account = accounts.all().firstOrNull { it.id == accountId }
+      val years = receipts.yearStats(accountId)
+      return buildJsonObject {
+        put("oldest", JsonPrimitive(account?.historyFrom?.toString() ?: years.firstOrNull()?.year ?: "none"))
+        put("complete", JsonPrimitive(account?.historyComplete == true))
+        put("receiptsPerYear", kotlinx.serialization.json.JsonObject(years.associate { it.year to JsonPrimitive(it.count) }))
+        put("withDetails", JsonPrimitive(years.sumOf { it.withDetails }))
+        put("withoutDetails", JsonPrimitive(years.sumOf { it.count - it.withDetails }))
+        put("detailFailuresLastSync", JsonPrimitive(detailFailures))
+      }
+    }
 
     private companion object {
       const val NAVIGATION_SETTLE_MS = 2_500L

@@ -25,6 +25,28 @@ interface ReceiptDao {
   @Query("SELECT barcode FROM receipts WHERE barcode IN (:barcodes)")
   suspend fun existingBarcodes(barcodes: List<String>): List<String>
 
+  /** This member's receipts already saved with priced lines (a full import skips them). */
+  @Query(
+    "SELECT r.barcode FROM receipts r WHERE r.accountId = :accountId AND r.barcode != '' AND " +
+      "EXISTS (SELECT 1 FROM receipt_items ri WHERE ri.receiptId = r.id AND ri.unitPriceCents > 0)",
+  )
+  suspend fun pricedBarcodes(accountId: Long): List<String>
+
+  @Query("SELECT MAX(purchaseDate) FROM receipts WHERE accountId = :accountId AND store = 'costco'")
+  suspend fun latestCostcoDate(accountId: Long): java.time.LocalDate?
+
+  /** "Receipts: 312 since Mar 2024" per member. */
+  @Query("SELECT accountId, COUNT(*) AS count, MIN(purchaseDate) AS since FROM receipts WHERE store = 'costco' GROUP BY accountId")
+  fun observeCostcoCounts(): Flow<List<MemberReceiptCount>>
+
+  /** Receipts per year and how many have priced lines (diagnostics, counts only). */
+  @Query(
+    "SELECT substr(purchaseDate, 1, 4) AS year, COUNT(*) AS count, " +
+      "SUM(CASE WHEN EXISTS (SELECT 1 FROM receipt_items ri WHERE ri.receiptId = receipts.id AND ri.unitPriceCents > 0) THEN 1 ELSE 0 END) AS withDetails " +
+      "FROM receipts WHERE accountId = :accountId AND store = 'costco' GROUP BY year ORDER BY year",
+  )
+  suspend fun yearStats(accountId: Long): List<YearReceiptStats>
+
   @Query("SELECT refundKey FROM applied_refunds WHERE refundKey IN (:keys)")
   suspend fun appliedRefundKeys(keys: List<String>): List<String>
 

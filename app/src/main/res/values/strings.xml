@@ -650,4 +650,15 @@
     <string name="update_installed_body">Tap to open.</string>
     <string name="action_whats_new">What\'s new</string>
     <string name="whats_new_title">What\'s new in %1$s</string>
+    <!-- 2.5.0: full Costco history -->
+    <string name="action_reimport_history">Re-import full history</string>
+    <plurals name="member_receipts">
+        <item quantity="one">Receipts: %1$d</item>
+        <item quantity="other">Receipts: %1$d</item>
+    </plurals>
+    <plurals name="member_receipts_since">
+        <item quantity="one">Receipts: %1$d since %2$s</item>
+        <item quantity="other">Receipts: %1$d since %2$s</item>
+    </plurals>
+    <string name="action_stop_continue_later">Stop, continue later</string>
 </resources>
