@@ -72,6 +72,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.revanthmukka.pricetrack.BuildConfig
 import com.revanthmukka.pricetrack.R
+import com.revanthmukka.pricetrack.ui.sync.StoreOrigins
 import com.revanthmukka.pricetrack.ui.sync.ThirdPartySignIn
 import com.revanthmukka.pricetrack.ui.sync.createCostcoWebView
 import com.revanthmukka.pricetrack.ui.theme.AppTheme
@@ -103,17 +104,17 @@ fun SamsSyncScreen(
   var canGoBack by remember { mutableStateOf(false) }
   var menuOpen by rememberSaveable { mutableStateOf(false) }
   val onMessage by rememberUpdatedState(viewModel::onBridgeMessage)
-  val onPage: (String?, String?, Boolean) -> Unit by rememberUpdatedState { host: String?, probe: String?, loaded: Boolean ->
-    viewModel.onPage(host, probe, loaded)
+  val onPage: (String?, String?, String?, Boolean) -> Unit by rememberUpdatedState { host: String?, path: String?, probe: String?, loaded: Boolean ->
+    viewModel.onPage(host, path, probe, loaded)
   }
 
   LaunchedEffect(viewModel, webView) {
     val view = webView ?: return@LaunchedEffect
-    launch { viewModel.scriptFlow.collect { view.evaluateJavascript(it, null) } }
+    launch { viewModel.scriptFlow.collect { s -> view.evaluateJavascript(s.js) { result -> viewModel.onInjectResult(s.tag, result) } } }
     launch { viewModel.navigationFlow.collect { view.loadUrl(it) } }
     // Single-page navigations don't always fire page callbacks, so look again every few seconds.
     while (true) {
-      probe(view) { host, result -> onPage(host, result, false) }
+      probe(view) { host, path, result -> onPage(host, path, result, false) }
       delay(PROBE_MS)
     }
   }
@@ -220,7 +221,7 @@ fun SamsSyncScreen(
               onProgress = { loadingProgress = it },
               onNavigated = { view ->
                 canGoBack = view.canGoBack()
-                probe(view) { host, result -> onPage(host, result, true) }
+                probe(view) { host, path, result -> onPage(host, path, result, true) }
               },
               onExternal = { uri -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } },
               onRendererGone = {
@@ -231,7 +232,7 @@ fun SamsSyncScreen(
                 webView = null
                 webGeneration++
               },
-              allowedOrigin = SamsProtocol.ORIGIN,
+              allowedOrigins = StoreOrigins.SAMS,
               interceptNavigation = { uri -> ThirdPartySignIn.blocks(uri.host).also { if (it) viewModel.onThirdPartyBlocked() } },
             ).also {
               webView = it
@@ -350,6 +351,7 @@ private fun SamsPanel(
               SamsFailure.SIGNED_OUT -> stringResource(R.string.sams_failed_signed_out)
               SamsFailure.SITE_CHANGED -> stringResource(R.string.sams_failed_site_changed)
               SamsFailure.NO_RESPONSE -> stringResource(R.string.sams_failed_no_response)
+              SamsFailure.NOT_STARTED -> stringResource(R.string.sams_failed_not_started)
               SamsFailure.SAVE -> stringResource(R.string.sams_failed_save, phase.detail)
               SamsFailure.OTHER -> stringResource(R.string.sams_failed_other, phase.detail)
             }
@@ -379,14 +381,15 @@ private fun StatusRow(
 
 private fun probe(
   view: WebView,
-  onResult: (String?, String?) -> Unit,
+  onResult: (host: String?, path: String?, probe: String?) -> Unit,
 ) {
-  val host = view.url?.toUri()?.host
-  if (host != SamsProtocol.HOST) {
-    onResult(host, null)
+  val uri = view.url?.toUri()
+  val host = uri?.host
+  if (!SamsProtocol.isSamsHost(host)) {
+    onResult(host, uri?.path, null)
     return
   }
-  view.evaluateJavascript(SamsProtocol.PAGE_PROBE) { result -> onResult(host, result?.trim('"')) }
+  view.evaluateJavascript(SamsProtocol.PAGE_PROBE) { result -> onResult(host, uri?.path, result?.trim('"')) }
 }
 
 private const val PROBE_MS = 2_500L

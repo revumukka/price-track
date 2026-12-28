@@ -442,7 +442,7 @@ private fun probeSession(
 /** Fallback bridge for WebView builds without WebMessageListener; verifies the page origin itself. */
 private class LegacyBridge(
   private val currentUrl: () -> String?,
-  private val allowedHost: String,
+  private val allowedHosts: Set<String>,
   private val onMessage: (String) -> Unit,
 ) {
   private val main = Handler(Looper.getMainLooper())
@@ -451,7 +451,7 @@ private class LegacyBridge(
   fun postMessage(data: String) {
     main.post {
       val host = currentUrl()?.toUri()?.host
-      if (host == allowedHost) onMessage(data)
+      if (host != null && host.lowercase() in allowedHosts) onMessage(data)
     }
   }
 }
@@ -466,8 +466,8 @@ internal fun createCostcoWebView(
   onNavigated: (WebView) -> Unit,
   onExternal: (Uri) -> Unit,
   onRendererGone: () -> Unit,
-  /** The only origin that gets the document-start script and the bridge (Sam's Club passes its own). */
-  allowedOrigin: String = BridgeProtocol.ALLOWED_ORIGIN,
+  /** The only origins that get the document-start script and the bridge (see [StoreOrigins]). */
+  allowedOrigins: Set<String> = StoreOrigins.COSTCO,
   /** Return true to keep a navigation from loading (e.g. [ThirdPartySignIn] pages). */
   interceptNavigation: (Uri) -> Boolean = { false },
 ): WebView {
@@ -494,18 +494,18 @@ internal fun createCostcoWebView(
 
   // Records the API headers costco.com itself sends, so the importer can reuse the same session.
   if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-    WebViewCompat.addDocumentStartJavaScript(view, captureScript, setOf(allowedOrigin))
+    WebViewCompat.addDocumentStartJavaScript(view, captureScript, allowedOrigins)
   }
   if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
     WebViewCompat.addWebMessageListener(
       view,
       BridgeProtocol.BRIDGE_NAME,
-      setOf(allowedOrigin),
+      allowedOrigins,
     ) { _, message, _, isMainFrame, _ ->
       if (isMainFrame) message.data?.let(onMessage)
     }
   } else {
-    view.addJavascriptInterface(LegacyBridge({ view.url }, allowedOrigin.toUri().host.orEmpty(), onMessage), BridgeProtocol.BRIDGE_NAME)
+    view.addJavascriptInterface(LegacyBridge({ view.url }, StoreOrigins.hosts(allowedOrigins), onMessage), BridgeProtocol.BRIDGE_NAME)
   }
 
   view.webViewClient =

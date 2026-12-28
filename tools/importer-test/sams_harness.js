@@ -15,7 +15,11 @@ window.URL = function (u) {
   this.pathname = m ? (m[2] || '/') : '/';
   this.href = m ? String(u) : ORIGIN + '/' + String(u).replace(/^\//, '');
 };
-window.history = { back: function () {} };
+window.history = {
+  back: function () {},
+  pushState: function (st, title, url) { if (url) { go(String(url).replace(ORIGIN, '')); } },
+  replaceState: function (st, title, url) { if (url) { go(String(url).replace(ORIGIN, '')); } }
+};
 
 function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 var TODAY = dayStart(new Date());
@@ -31,7 +35,13 @@ var CFG = {
   'sams-dom': { start: 'history', mode: 'full' },
   'sams-challenge': { start: 'history', mode: 'incremental' },
   'sams-challenge-start': { start: 'challenge', mode: 'incremental' },
-  'sams-signedout': { start: 'signedout', mode: 'incremental' }
+  'sams-signedout': { start: 'signedout', mode: 'incremental' },
+  /* 2.6.1: samsclub.com is a single-page app: Purchase History opens by a client-side route (no page load). */
+  'sams-spa': { start: 'home', mode: 'full', spa: true },
+  /* 2.6.1: a hidden, zero-size bot-check container sits on every normal page: not a human check. */
+  'sams-hidden-px': { start: 'history', mode: 'full', hiddenPx: true },
+  /* 2.6.1: the importer fails before it starts: the app still hears about it. */
+  'sams-script-error': { start: 'home', mode: 'incremental', brokenLocation: true }
 }[SCENARIO] || { start: 'home', mode: 'incremental' };
 var IMPORT_MODE = CFG.mode;
 var MEMBER = '1010101010101010';
@@ -55,6 +65,21 @@ var LINES = {
 };
 function withLines(o) { var c = JSON.parse(JSON.stringify(o)); c.items = LINES[o.orderId]; return c; }
 var IMPORT_KNOWN = SCENARIO === 'sams-passive' ? ['S4100000003'] : [];
+/* Purchase history the way samsclub.com's PurchaseHistoryV3 GraphQL answers (keys guessed, values synthetic). */
+var ORCH_PATH = '/orchestra/cph/graphql/PurchaseHistoryV3/';
+function orch(n, days, items) {
+  return { id: '2000123400' + n, displayId: '2000-1234-000' + n, orderDate: iso(daysAgo(days)), type: 'IN_CLUB', store: { id: '4701', name: 'SAMPLE CLUB' },
+    priceDetails: { grandTotal: { value: 9.99 * n, displayValue: '$' + (9.99 * n).toFixed(2) } },
+    groups: [{ status: { text: 'Purchased' }, items: items.map(function (it) { return { id: 'g' + it[0], name: it[1], quantity: 1, itemNumber: String(980700000 + it[0]), priceInfo: { linePrice: { value: it[2] } } }; }) }] };
+}
+var ORCH = [orch(1, 2, [[1, 'SAMPLE BREAD', 3.98]]), orch(2, 30, [[2, 'SAMPLE EGGS', 5.48], [3, 'SAMPLE MILK', 4.12]]), orch(3, 300, [[4, 'SAMPLE TENT', 99.0]])];
+function siteOrchestra() {
+  siteCalling = true;
+  var vars = { input: { cursor: null, filterIds: [] } };
+  window.fetch(ORIGIN + ORCH_PATH + 'a1b2c3d4e5?variables=' + encodeURIComponent(JSON.stringify(vars)), { method: 'GET', credentials: 'include',
+    headers: { authorization: 'Bearer synthetic-site-token', 'x-apollo-operation-name': 'PurchaseHistoryV3', 'x-o-correlation-id': 'corr-1', 'x-o-platform': 'rweb' } });
+  siteCalling = false;
+}
 
 /* --- responses and the server --- */
 function response(status, body) {
@@ -93,6 +118,14 @@ function server(url, init) {
     }
     var src = O.concat([ON1]).filter(function (o) { return o.orderId === id; })[0];
     return response(200, { payload: { order: src ? { orderId: id, items: LINES[id] } : null } });
+  }
+  if (String(url).indexOf(ORCH_PATH) >= 0) {
+    var vars = JSON.parse(query(url).variables || '{}');
+    var cursor = vars.input && vars.input.cursor;
+    var page = !cursor ? ORCH.slice(0, 2) : cursor === 'c2' ? ORCH.slice(2) : [];
+    return response(200, { data: { purchaseHistory: { activeGroupsCount: 0, searchType: 'ALL', banners: [],
+      filterGroups: [{ id: 'type', label: 'Purchase type', filters: [{ id: 'IN_CLUB', label: 'In-Club', selected: false }, { id: 'Y2025', label: '2025', selected: false }] }],
+      pageInfo: { nextPageCursor: !cursor ? 'c2' : null, prevPageCursor: null }, orders: page, searchInfo: { term: null } } } });
   }
   if (String(url).indexOf('/api/graphql') >= 0) {
     var body = JSON.parse(init.body || '{}');
@@ -168,9 +201,16 @@ function detailText(id) {
   }).join('\n');
 }
 
-window.location = { href: ORIGIN + '/', pathname: '/', hash: '', host: 'www.samsclub.com', hostname: 'www.samsclub.com' };
+window.location = { href: ORIGIN + '/', pathname: '/', hash: '', host: 'www.samsclub.com', hostname: 'www.samsclub.com',
+  assign: function (u) {
+    assigned.push(String(u));
+    // The SPA scenario: the site's router turns the visit into a client-side route (no page load).
+    if (CFG.spa) { window.history.pushState({}, '', String(u)); PAGE.kind = 'history'; siteOrchestra(); }
+  } };
+var assigned = [];
 function go(path) { window.location.href = ORIGIN + path; window.location.pathname = path.split('?')[0]; }
 if (CFG.start === 'history') { go('/account/history-of-purchases'); }
+if (CFG.brokenLocation) { Object.defineProperty(window.location, 'pathname', { get: function () { throw new Error('location unavailable'); } }); }
 if (CFG.start === 'challenge') { go('/are-you-human'); }
 window.document = {
   get title() { return PAGE.challenge ? 'Robot or human?' : "Sam's Club"; },
@@ -185,6 +225,9 @@ window.document = {
   querySelectorAll: function (sel) {
     if (sel === 'a[href]') { return PAGE.kind === 'home' ? MENU : []; }
     if (sel === 'h1, h2') { return PAGE.kind === 'history' ? [{ innerText: 'Purchase History' }] : []; }
+    if (sel === '#px-captcha, iframe') {
+      return CFG.hiddenPx ? [{ id: 'px-captcha', getAttribute: function () { return null; }, getBoundingClientRect: function () { return { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0 }; } }] : [];
+    }
     if (sel.indexOf('button') >= 0) {
       if (PAGE.kind === 'home') { return MENU; }
       if (PAGE.kind !== 'history') { return []; }
@@ -203,7 +246,7 @@ window.document = {
 /* Runs after sams_capture.js is installed: what the open page itself loads. */
 function preImport() {
   if (CFG.start !== 'history') { return; }
-  if (SCENARIO === 'sams-replay') {
+  if (SCENARIO === 'sams-replay' || SCENARIO === 'sams-hidden-px') {
     siteCalling = true;
     window.fetch(ORIGIN + '/api/graphql', { method: 'POST', credentials: 'include',
       headers: { 'content-type': 'application/json', 'x-px-authorization': 'px-made-by-page' },
@@ -242,6 +285,11 @@ function results() {
   check(receiptMsgs.every(function (m) { return m.receipts.length <= 10; }), 'batches must hold at most 10');
   check(!(window.__ptSamsCaptured && JSON.stringify(window.__ptSamsCaptured).indexOf('never') >= 0), 'sign-in traffic was captured');
 
+  function lineCount(r) {
+    var n = (r.items || []).length;
+    (r.groups || []).forEach(function (g) { n += (g.items || []).length; });
+    return n;
+  }
   function hasLines(id, n) { var r = byId[id]; return r && Array.isArray(r.items) && r.items.length === n; }
   if (SCENARIO === 'sams-passive') {
     var nav = messages.filter(function (m) { return m.type === 'navigate'; })[0];
@@ -261,7 +309,7 @@ function results() {
     check(diag && diag.capture && diag.capture.shapes.length > 0, 'diagnostics should describe response shapes');
     check(messages.some(function (m) { return m.type === 'diag' && m.data.dom.historyLink === true; }), 'diagnostics should say the link was found');
     check(messages.some(function (m) { return m.type === 'live'; }), 'no live snapshot');
-  } else if (SCENARIO === 'sams-replay') {
+  } else if (SCENARIO === 'sams-replay' || SCENARIO === 'sams-hidden-px') {
     check(errors.length === 0, 'unexpected error: ' + JSON.stringify(errors).slice(0, 200));
     check(Object.keys(byId).length === 5 && Object.keys(byId).every(function (k) { return byId[k].items.length >= 1; }), 'expected 5 trips with lines, got ' + Object.keys(byId).length);
     var pages = importer.map(function (c) { var b = JSON.parse(c.body || '{}'); return b.variables && b.variables.input.pageNumber; });
@@ -291,6 +339,23 @@ function results() {
   } else if (SCENARIO === 'sams-challenge-start') {
     check(errors.length === 1 && /^NEEDS_YOU/.test(errors[0].message), 'expected NEEDS_YOU at once');
     check(importer.length === 0 && posted.length === 0, 'nothing may run on a challenge page');
+  } else if (SCENARIO === 'sams-spa') {
+    var routes = messages.filter(function (m) { return m.type === 'route'; });
+    check(assigned.length === 1 && routes.length >= 1 && routes[0].path === '/account/history-of-purchases', 'navigation should be a location.assign that became a route event');
+    check(messages.some(function (m) { return m.type === 'live' && m.data.attempt === 2 && m.data.state === 'starting'; }), 'attempt 2 should start (live first line)');
+    check(errors.length === 0, 'unexpected error: ' + JSON.stringify(errors).slice(0, 200));
+    var ids = Object.keys(byId);
+    check(ids.length === 3 && ids.every(function (k) { return lineCount(byId[k]) >= 1; }), 'expected 3 orders with lines, got ' + ids.length);
+    var replays = importer.filter(function (c) { return c.url.indexOf(ORCH_PATH) >= 0; });
+    var v = replays[0] && JSON.parse(query(replays[0].url).variables);
+    check(replays.length === 1 && v && v.input.cursor === 'c2' && JSON.stringify(v.input.filterIds) === '[]', 'cursor replay should change only the cursor');
+    check(replays[0] && replays[0].headers.authorization === 'Bearer synthetic-site-token' && replays[0].method === 'GET', 'replay should reuse the site request');
+    check(diag && diag.operations.indexOf('PurchaseHistoryV3') >= 0, 'operation name missing in diagnostics');
+    check(diag && diag.filters.some(function (f) { return f.label === '####'; }), 'filters missing or not scrubbed');
+    check(diag && diag.paging && diag.paging.kind === 'cursor' && diag.paging.cursorPresent === true, 'cursor paging not described');
+  } else if (SCENARIO === 'sams-script-error') {
+    check(messages[0] && messages[0].type === 'live', 'the first message should be live');
+    check(errors.length === 1 && /^SCRIPT/.test(errors[0].message), 'expected a SCRIPT error, got ' + JSON.stringify(errors));
   } else if (SCENARIO === 'sams-signedout') {
     check(errors.length === 1 && /^NOT_SIGNED_IN/.test(errors[0].message), 'expected NOT_SIGNED_IN, got ' + JSON.stringify(errors));
     check(importer.length === 0, 'no requests when signed out');

@@ -297,6 +297,11 @@ class CostcoSyncViewModel
       lastMessageAt = System.currentTimeMillis()
       if (_state.value.stalledSeconds != 0) _state.update { it.copy(stalledSeconds = 0) }
       val parsed = BridgeProtocol.parse(raw)
+      // A client-side route to the Orders page counts as that page loading.
+      if (parsed is BridgeMessage.Route) {
+        if (_state.value.phase is SyncPhase.Importing) injectAttempt2()
+        return
+      }
       // After the import ended (stopped, done or failed), late page messages change nothing but diagnostics.
       if (_state.value.phase !is SyncPhase.Importing && parsed !is BridgeMessage.Diag) return
       when (val msg = parsed) {
@@ -324,6 +329,7 @@ class CostcoSyncViewModel
           while (diagHistory.size > MAX_DIAG_RUNS) diagHistory.removeFirst()
         }
         is BridgeMessage.Live -> lastLive = msg.data
+        is BridgeMessage.Route -> Unit
         is BridgeMessage.Account -> {
           val id = _state.value.account?.id
           if (id != null) viewModelScope.launch { accounts.learnMembershipNumber(id, msg.membershipNumber) }

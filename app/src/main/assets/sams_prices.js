@@ -18,7 +18,7 @@
   var STEP_MS = 600;
   var MAX_API = 1500000;
   var MAX_TEXT = 100000;
-  var CHALLENGE = /are you (a )?human|press\s*(&|and)\s*hold|captcha|verify (that )?you are (a )?human|robot or human|access denied|pardon our interruption|unusual (traffic|activity)|you have been blocked|access to this page has been blocked|request unsuccessful|queue-it|you are now in line/i;
+  var CHALLENGE = /are you (a )?human|press\s*(&|and)\s*hold|verify (that )?you are (a )?human|robot or human|you have been blocked|access to this page has been blocked|you are now in line/i;
   var started = Date.now();
 
   function post(msg) { try { BRIDGE.postMessage(JSON.stringify(msg)); } catch (e) { /* bridge unavailable */ } }
@@ -40,12 +40,24 @@
     } catch (e) { /* ignore */ }
     return out;
   }
+  function onScreen(el) {
+    try {
+      var r = el.getBoundingClientRect && el.getBoundingClientRect();
+      if (!r || r.width < 20 || r.height < 20 || r.bottom <= 0 || r.right <= 0) { return false; }
+      var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      return !st || (st.display !== 'none' && st.visibility !== 'hidden');
+    } catch (e) { return false; }
+  }
+  /* Only a real check: its own path, a visible check element, or a page that is nothing but the check. */
   function isChallenge(text) {
     try {
-      if (/are-you-human|captcha|\/blocked|\/login|\/signin/i.test(location.pathname)) { return true; }
-      if (document.querySelector && document.querySelector('#px-captcha, iframe[src*="captcha"]')) { return true; }
+      if (/^\/(are-you-human|blocked)(\/|$)/i.test(location.pathname)) { return true; }
+      var cap = window.__ptSamsCaptured;
+      if (cap && cap.okAt) { return false; }
+      var els = document.querySelectorAll ? Array.prototype.slice.call(document.querySelectorAll('#px-captcha, iframe') || []) : [];
+      if (els.some(function (el) { return (el.id === 'px-captcha' || /captcha|perimeterx|hcaptcha|challenge|\/px\//i.test(String(el.src || ''))) && onScreen(el); })) { return true; }
     } catch (e) { /* ignore */ }
-    return CHALLENGE.test(document.title || '') || CHALLENGE.test(text.slice(0, 4000));
+    return CHALLENGE.test((document.title || '') + ' ' + text.slice(0, 4000)) && text.length < 1500;
   }
   function apiTexts() {
     var cap = window.__ptSamsCaptured;

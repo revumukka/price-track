@@ -59,7 +59,13 @@ class SamsSyncResults
     }
   }
 
-enum class SamsFailure { SIGNED_OUT, SITE_CHANGED, NO_RESPONSE, SAVE, OTHER }
+enum class SamsFailure { SIGNED_OUT, SITE_CHANGED, NO_RESPONSE, NOT_STARTED, SAVE, OTHER }
+
+/** A script for the page; [tag] names it in diagnostics with its evaluateJavascript result. */
+data class SamsScript(
+  val js: String,
+  val tag: String,
+)
 
 sealed interface SamsPhase {
   data object Browsing : SamsPhase
@@ -102,7 +108,7 @@ data class SamsSyncState(
   val stalledSeconds: Int = 0,
   val result: SamsSyncResult? = null,
 ) {
-  val onSamsHost: Boolean get() = host == SamsProtocol.HOST
+  val onSamsHost: Boolean get() = SamsProtocol.isSamsHost(host)
 }
 
 /**
@@ -126,14 +132,25 @@ class SamsSyncViewModel
     private val _state = MutableStateFlow(SamsSyncState())
     val state: StateFlow<SamsSyncState> = _state.asStateFlow()
 
-    private val scripts = Channel<String>(Channel.CONFLATED)
+    private val scripts = Channel<SamsScript>(Channel.CONFLATED)
     val scriptFlow = scripts.receiveAsFlow()
     private val navigations = Channel<String>(Channel.CONFLATED)
     val navigationFlow = navigations.receiveAsFlow()
 
     private var batcher: ImportBatcher? = null
     private var attempt = 1
-    private var awaitingPage = false
+    private var injectJob: Job? = null
+    private var injections = 0
+    private var injectedAt = 0L
+    private var heardSinceInject = false
+    private var importStartedAt = 0L
+    private var navTarget: String? = null
+    private var pageEventSinceNav = true
+    private var autoRetried = false
+    private var lastBridgeType = ""
+    private var lastPasswordField = false
+    private val pageEvents = ArrayDeque<JsonElement>()
+    private val injectLog = ArrayDeque<JsonElement>()
     private var autoStarted = false
     private var flowStartedAt: Instant? = null
     private var lastMessageAt = 0L
@@ -154,21 +171,61 @@ class SamsSyncViewModel
       _state.value.accountId?.let { sessions.attach(view, it) }
     }
 
-    /** [probe] is SamsProtocol.PAGE_PROBE's answer on samsclub.com (null elsewhere). */
+    /** [probe] is SamsProtocol.PAGE_PROBE's raw answer ("state|bridge|password") on samsclub.com, null elsewhere. */
     fun onPage(
       host: String?,
+      path: String?,
       probe: String?,
       loaded: Boolean,
     ) {
-      _state.update { it.copy(host = host, signedIn = probe == "yes") }
+      val parts = probe?.split('|').orEmpty()
+      val state = parts.getOrNull(0)
+      parts.getOrNull(1)?.let { lastBridgeType = it }
+      parts.getOrNull(2)?.let { lastPasswordField = it == "true" }
+      _state.update { it.copy(host = host, signedIn = state == "yes") }
+      if (!SamsProtocol.isSamsHost(host)) return
+      if (loaded) pageEvent("load", path)
       val s = _state.value
-      if (host != SamsProtocol.HOST) return
-      if (probe == "yes" && s.phase == SamsPhase.Browsing && !autoStarted) {
-        autoStarted = true
-        startImport()
-        return
+      when {
+        state == "yes" && s.phase == SamsPhase.Browsing && !autoStarted -> {
+          autoStarted = true
+          startImport()
+        }
+        // After a human check: one automatic retry once a loaded page no longer shows it, never more.
+        loaded && s.phase == SamsPhase.NeedsYou && state != null && state != "challenge" && !autoRetried -> {
+          autoRetried = true
+          startImport()
+        }
+        loaded && s.phase is SamsPhase.Importing && attempt >= 2 -> scheduleInject("load")
       }
-      if (loaded && awaitingPage && s.phase is SamsPhase.Importing) injectNext()
+    }
+
+    private fun pageEvent(
+      kind: String,
+      path: String?,
+    ) {
+      pageEventSinceNav = true
+      pageEvents.addLast(event(kind, SamsProtocol.scrubPath(path)))
+      while (pageEvents.size > MAX_EVENTS) pageEvents.removeFirst()
+    }
+
+    private fun event(
+      kind: String,
+      detail: String,
+    ): JsonElement =
+      buildJsonObject {
+        put("e", JsonPrimitive(kind))
+        put("d", JsonPrimitive(detail))
+        put("tMs", JsonPrimitive(if (importStartedAt == 0L) 0L else System.currentTimeMillis() - importStartedAt))
+      }
+
+    /** evaluateJavascript's answer for a script: "ok" when the importer ran, else what came back. */
+    fun onInjectResult(
+      tag: String,
+      result: String?,
+    ) {
+      injectLog.addLast(event("result:$tag", if (result?.contains(INJECT_MARK) == true) "ok" else (result ?: "null").take(40)))
+      while (injectLog.size > MAX_EVENTS) injectLog.removeFirst()
     }
 
     fun onThirdPartyBlocked() {
@@ -182,7 +239,10 @@ class SamsSyncViewModel
       val id = _state.value.accountId ?: return
       if (_state.value.phase is SamsPhase.Importing) return
       attempt = 1
-      awaitingPage = false
+      injections = 0
+      navTarget = null
+      pageEventSinceNav = true
+      importStartedAt = System.currentTimeMillis()
       lastLive = null
       if (flowStartedAt == null) flowStartedAt = Instant.now(clock)
       batcher =
@@ -196,11 +256,9 @@ class SamsSyncViewModel
           onFinished = { itemInfo.recategorizeInBackground() },
         )
       _state.update { it.copy(phase = SamsPhase.Importing(""), received = 0, stalledSeconds = 0) }
-      viewModelScope.launch {
-        lastMessageAt = 0L
-        scripts.send(importerScript())
-        startWatchdog()
-      }
+      lastMessageAt = 0L
+      viewModelScope.launch { inject("start") }
+      startWatchdog()
     }
 
     private suspend fun importerScript(): String {
@@ -209,15 +267,29 @@ class SamsSyncViewModel
       return SamsProtocol.script(documents.asset("sams_receipts.js"), attempt, plan.plan.mode, plan.plan.since, plan.known)
     }
 
-    /** The importer asked for another page: run it again once that page has loaded. */
-    private fun injectNext() {
-      if (!awaitingPage) return
-      awaitingPage = false
-      viewModelScope.launch {
-        lastMessageAt = System.currentTimeMillis()
-        delay(PAGE_SETTLE_MS)
-        if (_state.value.phase is SamsPhase.Importing) scripts.send(importerScript())
-      }
+    private suspend fun inject(trigger: String) {
+      if (_state.value.phase !is SamsPhase.Importing) return
+      injections++
+      injectedAt = System.currentTimeMillis()
+      heardSinceInject = false
+      injectLog.addLast(event("inject", "attempt $attempt by $trigger"))
+      while (injectLog.size > MAX_EVENTS) injectLog.removeFirst()
+      // The trailing mark makes evaluateJavascript report whether the script actually ran.
+      scripts.send(SamsScript(importerScript() + "\n;'$INJECT_MARK'", "attempt$attempt"))
+    }
+
+    /**
+     * Runs the importer on the page that just loaded or routed (Sam's Club is a single-page app). A
+     * second injection on the same page is harmless: the running importer ignores it.
+     */
+    private fun scheduleInject(trigger: String) {
+      if (_state.value.phase !is SamsPhase.Importing || injections >= MAX_INJECTIONS) return
+      injectJob?.cancel()
+      injectJob =
+        viewModelScope.launch {
+          delay(PAGE_SETTLE_MS)
+          inject(trigger)
+        }
     }
 
     /** Cancel: the page stops after the trip it is on; what was read is saved. */
@@ -225,7 +297,7 @@ class SamsSyncViewModel
       val phase = _state.value.phase as? SamsPhase.Importing ?: return
       _state.update { it.copy(phase = phase.copy(stopping = true)) }
       viewModelScope.launch {
-        scripts.send("window.__ptSamsStop = true;")
+        scripts.send(SamsScript("window.__ptSamsStop = true;", "stop"))
         // A page that is not running the importer never answers: end here instead.
         delay(STOP_GRACE_MS)
         if ((_state.value.phase as? SamsPhase.Importing)?.stopping == true) finish(stopped = true, detailFailures = 0)
@@ -248,6 +320,12 @@ class SamsSyncViewModel
       lastMessageAt = System.currentTimeMillis()
       if (_state.value.stalledSeconds != 0) _state.update { it.copy(stalledSeconds = 0) }
       val msg = SamsProtocol.parse(raw)
+      if (msg is BridgeMessage.Route) {
+        pageEvent("route", msg.path)
+        if (_state.value.phase is SamsPhase.Importing && attempt >= 2 && SamsProtocol.isImportRoute(msg.path, navTarget)) scheduleInject("route")
+        return
+      }
+      heardSinceInject = true
       if (msg is BridgeMessage.Diag) {
         diagHistory.addLast(msg.data)
         while (diagHistory.size > MAX_DIAG_RUNS) diagHistory.removeFirst()
@@ -276,12 +354,14 @@ class SamsSyncViewModel
         is BridgeMessage.Navigate -> {
           if (attempt >= SamsProtocol.MAX_ATTEMPT) return
           attempt++
-          awaitingPage = true
+          navTarget = msg.url
+          pageEventSinceNav = false
+          // The page itself does a full load (location.assign); a load or route event runs the next attempt.
           viewModelScope.launch {
-            navigations.send(msg.url)
-            // A single-page route change may not report a page load: don't wait forever.
             delay(NAVIGATION_FALLBACK_MS)
-            injectNext()
+            if (_state.value.phase !is SamsPhase.Importing) return@launch
+            if (!pageEventSinceNav) navigations.send(msg.url)
+            scheduleInject("fallback")
           }
         }
         is BridgeMessage.Error -> onError(msg.message)
@@ -355,6 +435,12 @@ class SamsSyncViewModel
             val silent = System.currentTimeMillis() - (if (lastMessageAt == 0L) started else lastMessageAt)
             val stalled = if (silent >= STALL_WARNING_MS) (silent / 1000).toInt() else 0
             if (stalled != _state.value.stalledSeconds) _state.update { it.copy(stalledSeconds = stalled) }
+            if (SamsProtocol.importerDidNotStart(System.currentTimeMillis(), injectedAt, heardSinceInject)) {
+              _state.update { it.copy(phase = SamsPhase.Failed(SamsFailure.NOT_STARTED)) }
+              val id = _state.value.accountId
+              if (id != null) accounts.recordSync(id, false, "The importer didn't start.")
+              break
+            }
             val limit = if (lastMessageAt == 0L) FIRST_MESSAGE_TIMEOUT_MS else INACTIVITY_TIMEOUT_MS
             if (silent > limit && (_state.value.phase as? SamsPhase.Importing)?.saving != true) {
               if (_state.value.received > 0) {
@@ -395,6 +481,13 @@ class SamsSyncViewModel
         put("tripsSaved", JsonPrimitive(batcher?.saved ?: (s.result?.let { it.imported + it.updated } ?: 0)))
         put("challengeSeen", JsonPrimitive(s.phase == SamsPhase.NeedsYou || diagHistory.any { ((it as? JsonObject)?.get("challenge") as? JsonPrimitive)?.content == "true" }))
         put("importerState", JsonPrimitive(importerState()))
+        put("path", JsonPrimitive(SamsProtocol.scrubPath(pageEvents.lastOrNull()?.let { ((it as JsonObject)["d"] as? JsonPrimitive)?.content })))
+        put("bridgeType", JsonPrimitive(lastBridgeType.ifBlank { "unknown" }))
+        put("passwordField", JsonPrimitive(lastPasswordField))
+        put("attempt", JsonPrimitive(attempt))
+        put("injections", JsonArray(injectLog.toList()))
+        put("pageEvents", JsonArray(pageEvents.toList()))
+        put("autoRetriedAfterCheck", JsonPrimitive(autoRetried))
         lastLive?.let { put("importerLive", it) }
         put("importer", last ?: JsonPrimitive("none yet"))
         if (diagHistory.size > 1) put("importerEarlierRuns", JsonArray(diagHistory.toList().dropLast(1)))
@@ -419,11 +512,14 @@ class SamsSyncViewModel
     }
 
     private companion object {
-      const val PAGE_SETTLE_MS = 2_500L
+      const val PAGE_SETTLE_MS = 2_000L
       const val NAVIGATION_FALLBACK_MS = 8_000L
       const val STOP_GRACE_MS = 15_000L
       const val WATCHDOG_TICK_MS = 2_000L
-      const val FIRST_MESSAGE_TIMEOUT_MS = 20_000L
+      const val FIRST_MESSAGE_TIMEOUT_MS = 35_000L
+      const val MAX_INJECTIONS = 6
+      const val MAX_EVENTS = 20
+      const val INJECT_MARK = "pt-injected"
       const val INACTIVITY_TIMEOUT_MS = 180_000L
       const val STALL_WARNING_MS = 60_000L
       const val MAX_DIAG_RUNS = 4

@@ -40,7 +40,8 @@
     </plurals>
     <string name="sams_done">Done</string>
     <string name="sams_sync_again">Sync again</string>
-    <string name="sams_failed_signed_out">Sign in to Sam\'s Club, then try again.</string>
+    <string name="sams_failed_signed_out">Sign in to Sam\'s Club, then tap Import.</string>
+    <string name="sams_failed_not_started">The importer didn\'t start. Tap Copy diagnostics and send it.</string>
     <string name="sams_failed_site_changed">Sam\'s Club changed its pages. Tap Copy diagnostics and send it.</string>
     <string name="sams_failed_no_response">Sam\'s Club didn\'t respond. Try again.</string>
     <string name="sams_failed_other">Import failed: %1$s</string>

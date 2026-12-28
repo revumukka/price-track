@@ -27,7 +27,16 @@
     try { BRIDGE.postMessage(JSON.stringify(msg)); } catch (e) { /* bridge unavailable */ }
   }
   if (!BRIDGE) { return; }
-  if (window.__ptSamsImportRunning) { post({ type: 'error', message: 'BUSY: An import is already running.' }); return; }
+  // First line: the app knows the script started, on which page, and how signed in it looks.
+  (function () {
+    var first = { attempt: Number('__ATTEMPT__') || 0, state: 'starting', path: '', signedIn: null, startedAt: Date.now(), elapsedMs: 0, lastLog: [] };
+    try { first.path = String(location.pathname || '').replace(/\d{4,}/g, '<n>').slice(0, 80); } catch (e) { first.path = '(unreadable)'; }
+    try { first.signedIn = /sign out|log out|\b[Hh]i,?\s+[A-Z][a-z]+/.test(String((document.body && document.body.innerText) || '').slice(0, 5000)); } catch (e) { /* unknown */ }
+    post({ type: 'live', data: first });
+  })();
+  // Injected again on the same page (a route change): the run in progress carries on.
+  if (window.__ptSamsImportRunning) { post({ type: 'log', message: 'Importer already running on this page.' }); return; }
+  try {
   window.__ptSamsImportRunning = true;
   window.__ptSamsStop = false;
 
@@ -54,8 +63,8 @@
   var UI_MAX = 40;
   var LOAD_MORE_MAX = 30;
   var FORBIDDEN_HEADER = /^(content-length|host|cookie|cookie2|origin|referer|user-agent|accept-encoding|connection|keep-alive|te|trailer|transfer-encoding|upgrade|via|sec-|proxy-|x-px|_px|x-acf|x-akamai|akamai|x-kpsdk|x-dtpc|x-recaptcha|x-captcha|x-hmac|x-signature)/i;
-  var CHALLENGE = /are you (a )?human|press\s*(&|and)\s*hold|captcha|verify (that )?you are (a )?human|robot or human|access denied|pardon our interruption|unusual (traffic|activity)|you have been blocked|access to this page has been blocked|request unsuccessful|queue-it|you are now in line/i;
-  var CHALLENGE_JSON = /"blockScript"|"appId"\s*:\s*"PX|px-captcha|"captchaUrl"|hcaptcha\.com|recaptcha\/api/i;
+  var CHALLENGE = /are you (a )?human|press\s*(&|and)\s*hold|verify (that )?you are (a )?human|robot or human|you have been blocked|access to this page has been blocked|you are now in line/i;
+  var CHALLENGE_JSON = /"blockScript"|"appId"\s*:\s*"PX|"captchaUrl"|hcaptcha\.com|recaptcha\/api/i;
   var rawFetch = typeof window.__ptSamsRawFetch === 'function' ? window.__ptSamsRawFetch : window.fetch;
 
   /* ---------- small helpers ---------- */
@@ -96,9 +105,9 @@
   /* Keys only (never values): {key: shape}, arrays as [shape of the first, count]. */
   function keyShape(v, depth) {
     if (v === null || v === undefined) { return null; }
-    if (Array.isArray(v)) { return v.length ? ['n=' + v.length, depth < 4 ? keyShape(v[0], depth + 1) : '…'] : []; }
+    if (Array.isArray(v)) { return v.length ? ['n=' + v.length, depth < 7 ? keyShape(v[0], depth + 1) : '…'] : []; }
     if (typeof v === 'object') {
-      if (depth >= 4) { return '{…}'; }
+      if (depth >= 7) { return '{…}'; }
       var out = {};
       Object.keys(v).slice(0, 25).forEach(function (k) { out[redactKey(k)] = keyShape(v[k], depth + 1); });
       return out;
@@ -146,18 +155,49 @@
 
   /* ---------- page state ---------- */
   function bodyText() { try { return String((document.body && document.body.innerText) || ''); } catch (e) { return ''; } }
+  /* On screen with a real size (hidden or zero-size bot-check containers are on every page). */
+  function onScreen(el) {
+    try {
+      var r = el.getBoundingClientRect && el.getBoundingClientRect();
+      if (!r || r.width < 20 || r.height < 20 || r.bottom <= 0 || r.right <= 0) { return false; }
+      if (r.top >= (window.innerHeight || 10000) || r.left >= (window.innerWidth || 10000)) { return false; }
+      var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      return !st || (st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0');
+    } catch (e) { return false; }
+  }
+  function siteAnswered() { var c = window.__ptSamsCaptured; return !!(c && c.okAt); }
+  /* A human check only for: its own path, a visible check element, or a page that is nothing but the check. */
   function challenged() {
     try {
-      if (/are-you-human|captcha|\/blocked/i.test(String(location.pathname || ''))) { return true; }
-      if (document.querySelector && document.querySelector('#px-captcha, iframe[src*="captcha"], iframe[title*="hallenge"]')) { return true; }
-      return CHALLENGE.test(String(document.title || '')) || CHALLENGE.test(bodyText().slice(0, 4000));
+      if (/^\/(are-you-human|blocked)(\/|$)/i.test(String(location.pathname || ''))) { return true; }
+      if (siteAnswered()) { return false; }
+      var boxes = all('#px-captcha, iframe').filter(function (el) {
+        return el.id === 'px-captcha' || /captcha|perimeterx|hcaptcha|challenge|\/px\//i.test(attr(el, 'src'));
+      });
+      if (boxes.some(onScreen)) { return true; }
+      var text = (String(document.title || '') + ' ' + bodyText()).slice(0, 4000);
+      return CHALLENGE.test(text) && bodyText().length < 1500 && all('a[href]').length < 15;
     } catch (e) { return false; }
+  }
+  function controlTexts() { return all('a, button').map(function (el) { return textOf(el); }); }
+  function signedInCues() {
+    var cues = [];
+    try {
+      var t = bodyText().slice(0, 20000);
+      var controls = controlTexts();
+      if (/\bsign out\b|\blog out\b/i.test(t)) { cues.push('sign-out'); }
+      if (/\b[Hh]i,?\s+[A-Z][a-z]+/.test(t)) { cues.push('first-name'); }
+      if (controls.some(function (x) { return /^purchase history$/i.test(x); }) && controls.some(function (x) { return /^membership/i.test(x); })) { cues.push('account-menu'); }
+    } catch (e) { /* ignore */ }
+    return cues;
   }
   function signedOutCues() {
     var cues = [];
     try {
       if (/\/(login|signin|sign-in)\b/i.test(String(location.pathname || ''))) { cues.push('path'); }
       if (document.querySelector && document.querySelector('input[type="password"]')) { cues.push('password-field'); }
+      if (signedInCues().length) { return cues; }
+      if (controlTexts().some(function (x) { return /^sign in$/i.test(x); })) { cues.push('sign-in-link'); }
       if (/please sign in|sign in to (continue|view|see)/i.test(bodyText().slice(0, 20000))) { cues.push('sign-in-text'); }
     } catch (e) { /* ignore */ }
     return cues;
@@ -210,11 +250,12 @@
   }
 
   /* ---------- orders inside any JSON ---------- */
-  var ID_KEYS = ['orderId', 'orderNumber', 'orderNo', 'tripId', 'transactionId', 'receiptId', 'receiptNumber', 'tcNumber', 'tcNbr', 'salesOrderId', 'purchaseId', 'visitId', 'id'];
+  var ID_KEYS = ['orderId', 'orderNumber', 'orderNo', 'tripId', 'transactionId', 'receiptId', 'receiptNumber', 'tcNumber', 'tcNbr', 'salesOrderId', 'purchaseId', 'visitId', 'displayId', 'id'];
   var DATE_KEYS = ['orderDate', 'purchaseDate', 'transactionDate', 'tripDate', 'orderPlacedDate', 'placedDate', 'purchasedOn', 'transactionDateTime', 'orderedDate', 'visitDate', 'createdDate', 'createdAt', 'date'];
   var LINE_KEYS = ['items', 'lineItems', 'orderLines', 'orderItems', 'lines', 'itemList', 'tripItems', 'receiptItems', 'purchasedItems', 'orderLineItems', 'itemDetails', 'products'];
+  var GROUP_KEYS = ['groups', 'fulfillmentGroups', 'shipments', 'packages', 'orderGroups'];
   var NESTED_KEYS = ['details', 'orderDetails', 'detail', 'receipt', 'tripDetails', 'order', 'orderDetail'];
-  var TOTAL_KEYS = ['total', 'orderTotal', 'totalAmount', 'grandTotal', 'transactionTotal', 'totalPrice', 'amountPaid', 'paidAmount', 'amount'];
+  var TOTAL_KEYS = ['total', 'orderTotal', 'totalAmount', 'grandTotal', 'transactionTotal', 'totalPrice', 'amountPaid', 'paidAmount', 'amount', 'priceDetails'];
   var PRICE_KEYS = /price|amount|total|cost/i;
   function str(o, keys) {
     for (var i = 0; i < keys.length; i++) {
@@ -244,6 +285,14 @@
       var a = o[LINE_KEYS[i]];
       if (Array.isArray(a) && a.some(itemLike)) { return a; }
     }
+    var grouped = [];
+    GROUP_KEYS.forEach(function (g) {
+      (Array.isArray(o[g]) ? o[g] : []).forEach(function (grp) {
+        if (!grp || typeof grp !== 'object') { return; }
+        LINE_KEYS.forEach(function (k) { if (Array.isArray(grp[k])) { grouped = grouped.concat(grp[k].filter(itemLike)); } });
+      });
+    });
+    if (grouped.length) { return grouped; }
     for (i = 0; i < NESTED_KEYS.length; i++) {
       var c = o[NESTED_KEYS[i]];
       if (c && typeof c === 'object' && !Array.isArray(c)) {
@@ -284,7 +333,7 @@
       if (found || !v || typeof v !== 'object' || depth > 4) { return; }
       Object.keys(v).forEach(function (k) {
         if (found) { return; }
-        if (/^(nextCursor|nextPageToken|continuationToken|endCursor|nextToken|cursor)$/i.test(k) && typeof v[k] === 'string' && v[k]) { found = v[k]; return; }
+        if (/^(nextPageCursor|nextCursor|nextPageToken|continuationToken|endCursor|nextToken|cursor)$/i.test(k) && typeof v[k] === 'string' && v[k]) { found = v[k]; return; }
         if (v[k] && typeof v[k] === 'object' && !Array.isArray(v[k])) { visit(v[k], depth + 1); }
       });
     })(json, 0);
@@ -367,7 +416,7 @@
     var resp = await withTimeout(rawFetch(req.url, init), REQUEST_TIMEOUT_MS, 'request');
     if (http.length < 40) { http.push(resp.status); }
     var text = await withTimeout(resp.text(), REQUEST_TIMEOUT_MS, 'response');
-    if (CHALLENGE_JSON.test(String(text).slice(0, 3000)) || (resp.status === 403 && CHALLENGE.test(String(text).slice(0, 3000)))) { throw needsYou('response ' + resp.status); }
+    if (!resp.ok && (CHALLENGE_JSON.test(String(text).slice(0, 3000)) || (resp.status === 403 && CHALLENGE.test(String(text).slice(0, 3000))))) { throw needsYou('response ' + resp.status); }
     if (resp.status === 401 || resp.status === 403) { throw err('AUTH', 'HTTP ' + resp.status); }
     if (!resp.ok) { throw err('HTTP', 'HTTP ' + resp.status + ' ' + scrub(String(text).slice(0, 200))); }
     try { return JSON.parse(text); } catch (e) { throw err('SHAPE', 'not JSON'); }
@@ -377,36 +426,59 @@
     return q ? q.split('&').map(function (p) { var i = p.indexOf('='); return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)]; }) : [];
   }
   function decode(s) { try { return decodeURIComponent(String(s).replace(/\+/g, ' ')); } catch (e) { return String(s); } }
-  /* Every scalar variable of a request: query parameters and JSON body values (3 levels deep). */
+  function parseJson(v) { try { var j = JSON.parse(v); return j && typeof j === 'object' && !Array.isArray(j) ? j : null; } catch (e) { return null; } }
+  /* Every scalar (or null) variable of a request: query parameters, JSON inside a query parameter
+   * (GraphQL GET "variables"), and JSON body values, a few levels deep. */
   function slotsOf(req) {
     var slots = [];
-    queryPairs(req.url).forEach(function (p) { slots.push({ where: 'query', key: decode(p[0]), path: [decode(p[0])], value: decode(p[1]) }); });
-    (function visit(o, path, depth) {
-      if (!o || typeof o !== 'object' || depth > 3) { return; }
+    function visit(o, path, depth, where, param) {
+      if (!o || typeof o !== 'object' || depth > 4) { return; }
       Object.keys(o).forEach(function (k) {
         var v = o[k];
-        if (v && typeof v === 'object' && !Array.isArray(v)) { visit(v, path.concat([k]), depth + 1); } else if (typeof v === 'string' || typeof v === 'number') { slots.push({ where: 'body', key: k, path: path.concat([k]), value: v }); }
+        if (v && typeof v === 'object' && !Array.isArray(v)) { visit(v, path.concat([k]), depth + 1, where, param); } else if (v === null || typeof v === 'string' || typeof v === 'number') { slots.push({ where: where, param: param, key: k, path: path.concat([k]), value: v }); }
       });
-    })(req.json, [], 0);
+    }
+    queryPairs(req.url).forEach(function (p) {
+      var name = decode(p[0]);
+      var value = decode(p[1]);
+      var j = parseJson(value);
+      if (j) { visit(j, [], 0, 'qjson', name); } else { slots.push({ where: 'query', key: name, path: [name], value: value }); }
+    });
+    visit(req.json, [], 0, 'body', null);
     return slots;
+  }
+  function setIn(j, path, value, numeric) {
+    var o = j;
+    for (var i = 0; i < path.length - 1; i++) { if (!o[path[i]] || typeof o[path[i]] !== 'object') { o[path[i]] = {}; } o = o[path[i]]; }
+    o[path[path.length - 1]] = numeric ? Number(value) : value === null ? null : String(value);
   }
   function withValue(req, slot, value) {
     var out = { url: req.url, method: req.method, headers: req.headers, body: req.body, json: req.json };
-    if (slot.where === 'query') {
+    var numeric = typeof slot.value === 'number';
+    if (slot.where === 'query' || slot.where === 'qjson') {
       var base = String(req.url).split('?')[0];
-      var q = queryPairs(req.url).map(function (p) { return decode(p[0]) === slot.key ? p[0] + '=' + encodeURIComponent(String(value)) : p.join('='); });
-      out.url = base + '?' + q.join('&');
+      var hash = String(req.url).indexOf('#') >= 0 ? '#' + String(req.url).split('#')[1] : '';
+      var q = queryPairs(req.url).map(function (p) {
+        var name = decode(p[0]);
+        if (slot.where === 'query' && name === slot.key) { return p[0] + '=' + encodeURIComponent(String(value)); }
+        if (slot.where === 'qjson' && name === slot.param) {
+          var j = parseJson(decode(p[1])) || {};
+          setIn(j, slot.path, value, numeric);
+          return p[0] + '=' + encodeURIComponent(JSON.stringify(j));
+        }
+        return p.join('=');
+      });
+      out.url = base + '?' + q.join('&') + hash;
     } else {
-      var j = clone(req.json);
-      var o = j;
-      for (var i = 0; i < slot.path.length - 1; i++) { o = o[slot.path[i]]; }
-      o[slot.path[slot.path.length - 1]] = typeof slot.value === 'number' ? Number(value) : String(value);
-      out.json = j;
-      out.body = JSON.stringify(j);
+      var jb = clone(req.json) || {};
+      setIn(jb, slot.path, value, numeric);
+      out.json = jb;
+      out.body = JSON.stringify(jb);
     }
     return out;
   }
   function dateSlot(s) {
+    if (s.value === null) { return null; }
     var v = String(s.value);
     var m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(v);
     if (m && m[4].length < 20) { return { date: new Date(+m[1], +m[2] - 1, +m[3]), fmt: 'iso', suffix: m[4] }; }
@@ -418,13 +490,13 @@
     if (info.fmt === 'iso') { return iso(d) + (info.suffix || ''); }
     return (info.padded ? pad(d.getMonth() + 1) : String(d.getMonth() + 1)) + '/' + (info.padded ? pad(d.getDate()) : String(d.getDate())) + '/' + d.getFullYear();
   }
-  function pagingOf(req) {
+  function pagingOf(req, resp) {
     var slots = slotsOf(req);
     function find(re) { return slots.filter(function (s) { return re.test(s.key); })[0] || null; }
     var page = find(/^(page|pagenumber|pageno|pageindex|currentpage|pagenum)$/i);
     var offset = find(/^(offset|start|skip|startindex)$/i);
     var size = find(/^(limit|size|pagesize|perpage|rows|maxresults|numresults)$/i);
-    var cursor = find(/^(cursor|nextpagetoken|pagetoken|continuationtoken|after|nextcursor)$/i);
+    var cursor = find(/^(cursor|pagecursor|nextpagecursor|nextpagetoken|pagetoken|continuationtoken|after|nextcursor)$/i);
     var year = find(/^(year|filteryear|selectedyear|purchaseyear)$/i);
     var dates = slots.filter(function (s) { return dateSlot(s); });
     var start = dates.filter(function (s) { return /start|from|begin|min|after|since/i.test(s.key); })[0];
@@ -432,6 +504,11 @@
     if (page && /^\d+$/.test(String(page.value))) { return { kind: 'page', slot: page }; }
     if (offset && /^\d+$/.test(String(offset.value))) { return { kind: 'offset', slot: offset, size: size && +size.value }; }
     if (cursor) { return { kind: 'cursor', slot: cursor }; }
+    // The site's first page has no cursor variable yet: put one where its variables live (a guess, shown in diagnostics).
+    if (resp && nextToken(resp.json)) {
+      var host = slots.filter(function (x) { return x.where === 'qjson'; })[0] || slots.filter(function (x) { return x.where === 'body'; })[0];
+      if (host) { return { kind: 'cursor', guessed: true, slot: { where: host.where, param: host.param, key: 'cursor', path: host.path.slice(0, -1).concat(['cursor']), value: null } }; }
+    }
     if (start && end) { return { kind: 'dates', start: start, end: end }; }
     if (year && /^\d{4}$/.test(String(year.value))) { return { kind: 'year', slot: year }; }
     return null;
@@ -460,11 +537,12 @@
   async function replayList(resp) {
     var req = requestOf(resp);
     if (!req) { throw err('SKIP', 'list request not captured'); }
-    var paging = pagingOf(req);
+    var paging = pagingOf(req, resp);
     var path = '';
     try { path = scrubPath(new URL(req.url).pathname); } catch (e) { path = scrubPath(String(req.url).split('?')[0].replace(/^https?:\/\/[^/]+/, '')); }
     diag.paging = { kind: paging ? paging.kind : 'none', path: path, method: req.method,
-      variables: paging ? [paging.slot && paging.slot.key, paging.start && paging.start.key, paging.end && paging.end.key].filter(Boolean).map(redactKey) : [] };
+      variables: paging ? [paging.slot && paging.slot.key, paging.start && paging.start.key, paging.end && paging.end.key].filter(Boolean).map(redactKey) : [],
+      guessed: !!(paging && paging.guessed), cursorPresent: !!nextToken(resp.json), ordersFirstPage: findOrders(resp.json).length };
     if (!paging) { throw err('SKIP', 'no paging variables in the site request'); }
     var channel = channelOf(resp);
     var firstList = findOrders(resp.json);
@@ -773,6 +851,7 @@
     for (var waited = 0; waited <= WAIT_SITE_MS; waited += 500) {
       guard('wait');
       if (listResponses().length || detailButtons().length) { trail('wait-site', 'ready', waited + ' ms'); return; }
+      if (waited >= 3000 && ordersContainer()) { trail('wait-site', 'container', ordersContainer()); return; }
       if (waited % 5000 === 0) { progress('Waiting for Sam\'s Club to load your purchases…'); }
       await sleep(500);
     }
@@ -804,7 +883,9 @@
       sites: reqs.slice(-10).map(function (r) {
         var path = '';
         try { path = new URL(r.url).pathname; } catch (e) { path = String(r.url || '').split('?')[0].replace(/^https?:\/\/[^/]+/, ''); }
-        return { path: scrubPath(path), method: r.method, via: r.via, status: r.status, queryKeys: queryPairs(r.url).map(function (p) { return redactKey(decode(p[0])); }).slice(0, 15),
+        var qjson = null;
+        queryPairs(r.url).forEach(function (p) { var j = parseJson(decode(p[1])); if (j && !qjson) { qjson = keyShape(j, 3); } });
+        return { path: scrubPath(path), method: r.method, via: r.via, status: r.status, queryKeys: queryPairs(r.url).map(function (p) { return redactKey(decode(p[0])); }).slice(0, 15), variables: qjson,
           body: r.json ? keyShape(r.json, 1) : null, headerNames: Object.keys(r.headers || {}).slice(0, 20) };
       }),
       shapes: capResponses().slice(-6).map(function (r) {
@@ -814,8 +895,61 @@
       })
     };
   }
+  var CONTAINERS = ['[data-testid*="order" i]', '[class*="order-list" i]', '[class*="OrderList"]', '[class*="purchase-history" i]', '[class*="PurchaseHistory"]', '[role="list"]', 'main ul'];
+  /* The orders list container on the page (its selector only), or ''. */
+  function ordersContainer() {
+    for (var i = 0; i < CONTAINERS.length; i++) { if (all(CONTAINERS[i]).length) { return CONTAINERS[i]; } }
+    return '';
+  }
+  /* Filter ids and labels the site offers (digits scrubbed), from its purchase history response. */
+  function filtersSeen() {
+    var out = [];
+    capResponses().forEach(function (r) {
+      (function visit(v, depth, inFilters) {
+        if (!v || typeof v !== 'object' || depth > 6 || out.length >= 30) { return; }
+        if (Array.isArray(v)) { v.forEach(function (x) { visit(x, depth + 1, inFilters); }); return; }
+        if (inFilters) {
+          var label = str(v, ['label', 'title', 'name', 'displayName', 'text']);
+          var id = str(v, ['id', 'value', 'key', 'filterId', 'type']);
+          if (label || id) { out.push({ id: redactKey(id).slice(0, 40), label: String(label).replace(/\d/g, '#').slice(0, 40), selected: v.selected === true || v.isSelected === true || v.active === true }); }
+        }
+        Object.keys(v).forEach(function (k) { visit(v[k], depth + 1, inFilters || /filter/i.test(k)); });
+      })(r.json, 0, false);
+    });
+    return out;
+  }
+  function pageDiag() {
+    return {
+      path: scrubPath(location.pathname),
+      title: String(document.title || '').replace(/\d/g, '#').slice(0, 80),
+      passwordField: !!(document.querySelector && document.querySelector('input[type="password"]')),
+      signedInCues: signedInCues(),
+      signedOutCues: signedOutCues(),
+      ordersContainer: ordersContainer(),
+      detailButtons: detailButtons().length,
+      cards: all('[class*="order-card" i], [data-testid*="order-card" i], [class*="OrderCard"]').length,
+      bridge: typeof window.PriceTrackBridge,
+      siteAnswered: siteAnswered()
+    };
+  }
+  function opsSeen() {
+    var ops = [];
+    capRequests().forEach(function (r) {
+      var h = r.headers || {};
+      var name = h['x-apollo-operation-name'] || (/graphql\/([A-Za-z]+)/.exec(String(r.url)) || [])[1] || '';
+      if (name && ops.indexOf(redactKey(name)) < 0) { ops.push(redactKey(name)); }
+    });
+    return ops;
+  }
   function sendDiag() {
     try { diag.capture = captureSummary(); } catch (e) { diag.capture = { error: String(e && e.name).slice(0, 40) }; }
+    try {
+      diag.page = pageDiag();
+      diag.operations = opsSeen();
+      diag.filters = filtersSeen();
+      diag.detailOpSeen = !!findDetailTemplate();
+      diag.ordersPerResponse = capResponses().slice(-6).map(function (r) { return findOrders(r.json).length; });
+    } catch (e) { diag.pageError = String(e && e.name).slice(0, 40); }
     diag.counts = { listed: live.listed, posted: live.posted, details: live.details, detailFailures: detailFailures, known: knownSkipped };
     diag.history = { oldest: history.oldest, complete: history.complete };
     post({ type: 'diag', data: diag });
@@ -837,6 +971,8 @@
         progress('Opening your purchase history…');
         sendDiag();
         post({ type: 'navigate', url: target });
+        // A full page load (not a client-side route), so the app sees it load and runs the importer there.
+        try { location.assign(target); } catch (e) { noteError('navigate', e); }
         return;
       }
       await waitForSite();
@@ -857,6 +993,7 @@
           trail('navigate', 'fallback', scrubPath(CANDIDATES[at + 1].replace(ORIGIN, '')));
           sendDiag();
           post({ type: 'navigate', url: CANDIDATES[at + 1] });
+          try { location.assign(CANDIDATES[at + 1]); } catch (e) { noteError('navigate', e); }
           return;
         }
         throw err('SITE_CHANGED', 'Signed in, but no purchases could be read.');
@@ -887,4 +1024,9 @@
       window.__ptSamsImportRunning = false;
     }
   })();
+  } catch (e) {
+    // A failure before the run started is still visible to the app.
+    window.__ptSamsImportRunning = false;
+    post({ type: 'error', message: 'SCRIPT: ' + String((e && e.name) || 'Error') + ' ' + String((e && e.message) || e).replace(/\d{4,}/g, '<n>').slice(0, 200) });
+  }
 })();
