@@ -70,6 +70,11 @@ Every store card has a **How to claim** sheet with the store's instructions and 
 6. **Costco sync**: sign in to costco.com inside the app (you type your own credentials and complete
    any verification yourself; the password is never stored). Several member accounts are supported,
    each with its own isolated sign-in.
+7. **Full Costco history**: a member's first sync reads every receipt Costco keeps (in 92-day steps,
+   about 3 years back at most), including gas station receipts and Costco.com orders. Later syncs only
+   read from the last receipt minus 35 days. Long imports save as they go: tap **Stop, continue
+   later** or close the app, and the next sync picks up where it stopped. Settings, Members shows
+   "Receipts: 312 since Mar 2024" and **Re-import full history**.
 
 Purchases are de-duplicated by store, order number and product id, so sharing the same email twice
 never creates duplicates.
