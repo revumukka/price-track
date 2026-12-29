@@ -101,7 +101,7 @@ object SamsProtocol {
       "else if(/\\/(login|signin|sign-in)\\b/i.test(p)||pw||has(/^sign in$/i))s='out';" +
       "return s+'|'+b+'|'+pw;}catch(e){return 'unknown|'+b+'|'+pw;}})()"
 
-  const val MAX_ATTEMPT = 6
+  const val MAX_ATTEMPT = 12
   private const val MAX_STATE = 50_000
 
   /** The importer's own state object (pending trip ids, the order page tried), as a JSON object literal. */

@@ -50,7 +50,7 @@
   var ORIGIN = 'https://www.samsclub.com';
   /* Unconfirmed guesses, used only when the account menu has no Purchase History link. */
   var CANDIDATES = [ORIGIN + '/orders', ORIGIN + '/account/purchase-history'];
-  var MAX_ATTEMPT = 6;
+  var MAX_ATTEMPT = 12;
   // Kept by the app across page loads: trips still without prices and the order page being tried.
   var STATE = __STATE__;
   if (!STATE || typeof STATE !== 'object') { STATE = {}; }
@@ -775,64 +775,169 @@
     var h = (req && req.headers) || {};
     return redactKey(h['x-apollo-operation-name'] || (/graphql\/([A-Za-z]+)/.exec(String(req && req.url)) || [])[1] || '');
   }
-  /* On an order page the app opened: read the site's own detail call, then repeat it for the other pending trips. */
+  /* ---------- reading an order page: embedded page data, the site's own call, then the rendered rows ---------- */
+  function matchesIds(o, ids) {
+    var mine = idsOf(o);
+    var want = Object.keys(ids || {}).map(function (k) { return String(ids[k]); });
+    return Object.keys(mine).some(function (k) { return want.indexOf(String(mine[k])) >= 0; });
+  }
+  /* The priced order for [ids] inside any JSON (the one with those ids first, else a single priced order). */
+  function pricedOrderIn(json, ids) {
+    var list = findOrders(json).filter(function (o) { return !needsDetail(o); });
+    return list.filter(function (o) { return matchesIds(o, ids); })[0] || (list.length === 1 ? list[0] : null);
+  }
+  function embeddedJson(ids) {
+    var out = [];
+    try {
+      var nd = document.getElementById && document.getElementById('__NEXT_DATA__');
+      if (nd && nd.textContent) { var j = parseJson(nd.textContent); if (j) { out.push({ name: '__NEXT_DATA__', json: j }); } }
+    } catch (e) { /* ignore */ }
+    ['__NEXT_DATA__', '__APOLLO_STATE__'].forEach(function (k) { try { if (window[k] && typeof window[k] === 'object') { out.push({ name: 'window.' + k, json: window[k] }); } } catch (e) { /* ignore */ } });
+    var want = Object.keys(ids || {}).map(function (k) { return String(ids[k]); });
+    all('script[type="application/json"]').forEach(function (sc) {
+      var t = String(sc.textContent || '');
+      if (t.length < 3000000 && want.some(function (v) { return v && t.indexOf(v) >= 0; })) { var j = parseJson(t); if (j) { out.push({ name: 'script-json', json: j }); } }
+    });
+    return out;
+  }
+  /* Keys along the path from the page data's root to the order (other branches pruned), for diagnostics. */
+  function pathTo(root, target) {
+    var path = null;
+    (function visit(v, p, depth) {
+      if (path || !v || typeof v !== 'object' || depth > 10) { return; }
+      if (v === target) { path = p; return; }
+      if (Array.isArray(v)) { v.forEach(function (x, i) { visit(x, p.concat(['[' + i + ']']), depth + 1); }); return; }
+      Object.keys(v).forEach(function (k) { visit(v[k], p.concat([redactKey(k)]), depth + 1); });
+    })(root, [], 0);
+    return path;
+  }
+  /* Item rows the order page rendered (name, quantity, price text), when no data carries them. */
+  function renderedLines() {
+    var rows = all('[data-testid*="item" i], [class*="ItemRow"], [class*="item-row" i]');
+    var out = [];
+    rows.forEach(function (row) {
+      var lines = String(row.innerText || row.textContent || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      var cents = centsIn(lines.join(' '));
+      if (!cents.length) { return; }
+      var name = lines.filter(function (l) { return !centsIn(l).length && !/^(qty|quantity)\b/i.test(l) && l.length >= 3; })[0];
+      if (!name) { return; }
+      var qty = /(?:qty|quantity)\s*:?\s*(\d+)|\b(\d+)\s*x\b/i.exec(lines.join(' '));
+      out.push({ name: name.slice(0, 120), quantity: qty ? +(qty[1] || qty[2]) : 1, amount: (cents[cents.length - 1] / 100).toFixed(2) });
+    });
+    return out;
+  }
+  function extractDetail(p, dn, late) {
+    var ids = p.ids || {};
+    var emb = embeddedJson(ids);
+    for (var i = 0; i < emb.length; i++) {
+      var o = pricedOrderIn(emb[i].json, ids);
+      if (o) { dn.nextDataPath = pathTo(emb[i].json, o); return { order: o, source: emb[i].name }; }
+    }
+    if (emb.length && !dn.nextDataShape) { dn.nextDataShape = keyShape(emb[0].json, 9); }
+    var resps = capResponses();
+    for (var r = resps.length - 1; r >= 0; r--) {
+      var co = pricedOrderIn(resps[r].json, ids);
+      if (co) { return { order: co, source: 'op:' + opName(requestOf(resps[r])) }; }
+    }
+    var mods = resps.filter(function (x) { return /\/orchestra\/orders\/graphql\//i.test(String(x.url)); });
+    if (mods.length && !dn.opShape) { dn.opShape = keyShape(mods[mods.length - 1].json, 4); dn.opSeen = opName(requestOf(mods[mods.length - 1])); }
+    if (late) {
+      var rendered = renderedLines();
+      if (rendered.length) { return { order: { items: rendered }, source: 'rendered' }; }
+    }
+    return null;
+  }
+  /* The site's own order call on this page, as a template whose order id can be swapped. */
+  function detailCallFor(p) {
+    var resps = capResponses();
+    for (var r = resps.length - 1; r >= 0; r--) {
+      var req = requestOf(resps[r]);
+      if (!req || !pricedOrderIn(resps[r].json, p.ids)) { continue; }
+      var where = decode(String(req.url)) + ' ' + String(req.body || '');
+      var ids = p.ids || {};
+      var kind = Object.keys(ids).filter(function (k) { return ids[k] && where.indexOf(ids[k]) >= 0; })[0];
+      if (kind) { return { req: req, id: String(ids[kind]), kind: kind }; }
+    }
+    return null;
+  }
+  /* On an order page the app opened: price this trip, repeat the site's call for the others (no navigation),
+   * else open the next pending trip's page; at the end go back to the orders list. */
   async function detailPage() {
     var nav = STATE.nav;
-    var dn = diag.detailNav = { pattern: patternName(nav.idx), worked: false, priced: 0, unpriced: 0 };
-    var wantPath = decode(String(nav.url).replace(ORIGIN, '').split('?')[0]);
-    var found = null;
-    if (decode(String(location.pathname || '')) === wantPath) {
-      for (var w = 0; w <= 15000 && !found; w += 500) {
-        guard('detail-page');
-        detailResponses().forEach(function (r) { findOrders(r.json).forEach(function (o) { if (!found && !needsDetail(o)) { found = o; } }); });
-        if (!found) { await sleep(500); }
-      }
-    } else {
-      dn.redirected = true;
-    }
     var pending = (STATE.pending || []).slice();
-    if (!found) {
-      var next = nextDetailNav(pending, nav.idx + 1);
-      trail('detail-page', 'none', dn.pattern);
-      if (next && ATTEMPT < MAX_ATTEMPT) { postState({ pending: pending, nav: next }); return { navigate: next.url }; }
-      detailFailures += pending.length;
-      postState({});
-      return {};
+    var results = (STATE.results || []).slice();
+    var current = pending.filter(function (p) { return p.id === nav.orderId; })[0] || { id: nav.orderId, ids: {} };
+    var dn = diag.detailNav = { pattern: patternName(nav.idx), worked: false, priced: 0, unpriced: 0 };
+    var wantValue = (current.ids || {})[DETAIL_PATTERNS[nav.idx][1]] || current.id;
+    dn.redirected = decode(String(location.pathname || '')).indexOf(String(wantValue)) < 0;
+    var found = null;
+    for (var w = 0; w <= 15000 && !found; w += 500) {
+      guard('detail-page');
+      found = extractDetail(current, dn, w >= 5000);
+      if (!found) { await sleep(500); }
     }
-    dn.worked = true;
-    detailTemplate = findDetailTemplate();
-    dn.op = detailTemplate ? opName(detailTemplate.req) : '';
-    dn.detailShape = keyShape(found, 0);
-    function post1(o, id) {
+    function result(p, source, ok) {
+      results.push({ trip: '…' + String(p.id).slice(-3), tries: p.tries || 0, pattern: dn.pattern, redirected: dn.redirected, source: source || '', priced: ok });
+    }
+    function post1(o, p) {
       var w1 = wrap(o, '', 'detail');
-      w1._pt.id = id; // the trip's own id, so it merges into the saved trip
+      w1._pt.id = p.id; // the trip's own id, so its prices merge into the saved trip
+      w1._pt.ids = p.ids || {};
       pendingPost.push(w1);
       dn.priced++;
       live.details++;
       flush(false);
     }
-    post1(found, nav.orderId);
-    var rest = pending.filter(function (p) { return p.id !== nav.orderId; });
-    for (var i = 0; i < rest.length; i++) {
-      guard('details');
-      progress('Reading purchase history… ' + (i + 2) + ' of ' + pending.length + ' trips', i + 2, pending.length);
-      var targetId = detailTemplate && rest[i].ids && rest[i].ids[detailTemplate.kind];
-      if (!targetId) { dn.unpriced++; detailFailures++; continue; }
-      try {
-        await sleep(1000 + Math.floor(Math.random() * 500));
-        var d = findOrders(await send(detailFor(targetId))).filter(function (o) { return !needsDetail(o); })[0];
-        if (d) { post1(d, rest[i].id); } else { dn.unpriced++; detailFailures++; }
-      } catch (e) {
-        if (e && (e.code === 'NEEDS_YOU' || e.code === 'STOPPED')) { throw e; }
-        noteError('detail', e);
-        dn.unpriced++;
-        detailFailures++;
+    var rest = pending.filter(function (p) { return p.id !== current.id; });
+    if (!found) {
+      var next = nextDetailNav([current], nav.idx + 1);
+      trail('detail-page', 'none', dn.pattern);
+      if (next && ATTEMPT < MAX_ATTEMPT) { postState({ pending: pending, nav: next, results: results }); return { navigate: next.url }; }
+      result(current, '', false);
+      dn.unpriced++;
+      detailFailures++;
+    } else {
+      dn.worked = true;
+      dn.source = found.source;
+      post1(found.order, current);
+      result(current, found.source, true);
+      // The site's own call for this order: repeat it for the others with only the order id changed.
+      detailTemplate = detailCallFor(current);
+      dn.op = detailTemplate ? opName(detailTemplate.req) : '';
+      var unreached = [];
+      for (var i = 0; i < rest.length; i++) {
+        var targetId = detailTemplate && rest[i].ids && rest[i].ids[detailTemplate.kind];
+        if (!targetId) { unreached.push(rest[i]); continue; }
+        guard('details');
+        progress('Reading purchase history… ' + (i + 2) + ' of ' + pending.length + ' trips', i + 2, pending.length);
+        try {
+          await sleep(1000 + Math.floor(Math.random() * 500));
+          var d = pricedOrderIn(await send(detailFor(targetId)), rest[i].ids);
+          if (d) { post1(d, rest[i]); result(rest[i], 'replay', true); } else { unreached.push(rest[i]); }
+        } catch (e) {
+          if (e && (e.code === 'NEEDS_YOU' || e.code === 'STOPPED')) { throw e; }
+          noteError('detail', e);
+          unreached.push(rest[i]);
+        }
       }
+      rest = unreached;
     }
     flush(true);
-    trail('detail-page', 'ok', dn.priced + ' priced');
-    postState({ worked: dn.pattern });
-    return {};
+    dn.trips = results;
+    // Trips still pending: their own page next, one every 2 to 3 s (the pattern that worked first).
+    if (rest.length && ATTEMPT < MAX_ATTEMPT) {
+      var nextNav = nextDetailNav(rest, found ? nav.idx : 0);
+      if (nextNav) {
+        postState({ pending: rest, nav: nextNav, results: results });
+        await sleep(2000 + Math.floor(Math.random() * 1000));
+        return { navigate: nextNav.url };
+      }
+    }
+    rest.forEach(function (p) { result(p, '', false); dn.unpriced++; detailFailures++; });
+    dn.trips = results;
+    trail('detail-page', dn.priced ? 'ok' : 'none', dn.priced + ' priced');
+    postState({ results: results });
+    return { back: true };
   }
 
   async function details() {
@@ -1205,6 +1310,8 @@
         postLive(true);
         sendDiag();
         post({ type: 'done', count: total, strategy: 'detail-page', detailFailures: detailFailures });
+        // Back to the orders list, where the member started.
+        if (dr.back) { try { location.assign(ORIGIN + '/en/orders'); } catch (e) { /* stay */ } }
         return;
       }
       if (!onHistoryPage() && ATTEMPT < MAX_ATTEMPT) {
@@ -1228,13 +1335,28 @@
       var r = await tryStrategy('replay', replay);
       if (!p && !r) { await tryStrategy('dom', dom); } else if (!r && FULL) { history.complete = false; }
       flush(true);
+      // Saved trips still waiting for prices (from the app): read on every sync, even when the list has nothing new.
+      var tries = {};
+      (STATE.pending || []).forEach(function (p) {
+        if (!p || !p.id) { return; }
+        tries[p.id] = p.tries || 0;
+        var have = orders[p.id];
+        if (have && have.order) {
+          Object.keys(p.ids || {}).forEach(function (k) { if (!have.order._pt.ids[k]) { have.order._pt.ids[k] = p.ids[k]; } });
+        } else if (!have) {
+          orders[p.id] = { id: p.id, order: { _pt: { id: p.id, ids: p.ids || {}, date: '', channel: '', src: 'pending' } }, detailed: false };
+          orderList.push(orders[p.id]);
+        }
+      });
       await details();
       flush(true);
       // Trips still without prices and no way to read them here: open an order's own page (a full load).
       var unpriced = orderList.filter(function (x) { return !x.detailed && x.id.charAt(0) !== '#'; });
+      diag.detailSkipped = !unpriced.length ? 'nothing pending' : findDetailTemplate() ? 'detail call replayed' : ATTEMPT >= MAX_ATTEMPT ? 'attempt limit' : '';
       if (unpriced.length && !findDetailTemplate() && ATTEMPT < MAX_ATTEMPT) {
-        var pend = unpriced.slice(0, 40).map(function (x) { return { id: x.id, ids: x.order._pt.ids || {} }; });
+        var pend = unpriced.slice(0, 40).map(function (x) { return { id: x.id, ids: x.order._pt.ids || {}, tries: tries[x.id] || 0 }; });
         var nav0 = nextDetailNav(pend, 0);
+        if (!nav0) { diag.detailSkipped = 'no id for order pages'; }
         if (nav0) {
           if (FULL) { post({ type: 'history', oldest: history.oldest || '', complete: history.complete }); }
           postState({ pending: pend, nav: nav0 });

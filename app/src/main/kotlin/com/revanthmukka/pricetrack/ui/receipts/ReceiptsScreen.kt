@@ -159,6 +159,7 @@ fun ReceiptsScreen(
   val list by viewModel.list.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
   val readableNames by viewModel.readableNames.collectAsStateWithLifecycle()
+  val pricesUnavailable by viewModel.pricesUnavailable.collectAsStateWithLifecycle()
   val importing by viewModel.importing.collectAsStateWithLifecycle()
   val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
   if (pendingImport) {
@@ -288,6 +289,7 @@ fun ReceiptsScreen(
               ReceiptDetailPane(
                 receipt = current,
                 readableNames = readableNames,
+                pricesUnavailable = current.receipt.barcode in pricesUnavailable,
                 accounts = list.accountsById,
                 showBack = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden,
                 snackbar = snackbar,
@@ -521,6 +523,7 @@ private fun ReceiptRow(
 private fun ReceiptDetailPane(
   receipt: ReceiptWithItems,
   readableNames: Map<String, String> = emptyMap(),
+  pricesUnavailable: Boolean = false,
   accounts: Map<Long, AccountEntity>,
   showBack: Boolean,
   snackbar: SnackbarHostState,
@@ -623,6 +626,15 @@ private fun ReceiptDetailPane(
               LabeledValue(stringResource(R.string.label_total), Money.format(r.totalCents ?: receipt.items.sumOf { it.netUnitCents * it.qty }))
               LabeledValue(stringResource(R.string.label_items), receipt.items.size.toString())
               receipt.items.minOfOrNull { it.expiresOn }?.let { LabeledValue(stringResource(R.string.label_window_ends), it.pretty()) }
+            }
+            // Sam's lines still at $0: the order total is what was paid; say when the prices can't be read.
+            if (receipt.items.any { it.unitPriceCents == 0L && it.idType != "costco_item" }) {
+              Spacer(Modifier.height(Spacing.sm))
+              Text(
+                stringResource(if (pricesUnavailable) R.string.sams_prices_unavailable else R.string.sams_prices_pending_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
             Spacer(Modifier.height(Spacing.md))
             OutlinedButton(onClick = { adding = true }) {

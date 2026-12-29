@@ -97,10 +97,59 @@ class SamsLookupStore
       version: Int,
     ) = prefs.edit { putInt(KEY_HISTORY + accountId, version) }
 
-    private companion object {
-      const val KEY_HISTORY = "history_v_"
-      const val KEY_PAUSED = "paused_until"
-      const val KEY_ITEM = "checked_"
+    /** Every id kind a Sam's order carries (id, displayId…), kept by its barcode for order-page lookups. */
+    fun saveIds(
+      barcode: String,
+      ids: Map<String, String>,
+    ) {
+      if (barcode.isBlank() || ids.isEmpty()) return
+      val json = kotlinx.serialization.json.JsonObject(ids.mapValues { JsonPrimitive(it.value.take(MAX_ID)) }.entries.take(MAX_IDS).associate { it.key to it.value })
+      prefs.edit { putString(KEY_IDS + barcode, json.toString()) }
+    }
+
+    fun ids(barcode: String): Map<String, String> =
+      runCatching {
+        (Json.parseToJsonElement(prefs.getString(KEY_IDS + barcode, null) ?: return emptyMap()) as JsonObject)
+          .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
+          .toMap()
+      }.getOrDefault(emptyMap())
+
+    /** Syncs that tried to read this trip's prices so far. */
+    fun detailAttempts(barcode: String): Int = prefs.getInt(KEY_TRIES + barcode, 0)
+
+    fun setDetailAttempts(
+      barcode: String,
+      n: Int,
+    ) = prefs.edit { putInt(KEY_TRIES + barcode, n) }
+
+    private val _unavailable = MutableStateFlow(prefs.getStringSet(KEY_UNAVAILABLE, emptySet()).orEmpty().toSet())
+
+    /** Trips whose prices could not be read after [MAX_DETAIL_ATTEMPTS] syncs ("Prices unavailable"). */
+    val unavailable: StateFlow<Set<String>> = _unavailable.asStateFlow()
+
+    fun setUnavailable(
+      barcode: String,
+      value: Boolean,
+    ) {
+      val next = if (value) _unavailable.value + barcode else _unavailable.value - barcode
+      if (next == _unavailable.value) return
+      _unavailable.value = next
+      prefs.edit { putStringSet(KEY_UNAVAILABLE, next) }
+    }
+
+    /** Barcodes with a detail attempt count (to forget the ones that got their prices). */
+    fun triedBarcodes(): Set<String> = prefs.all.keys.filter { it.startsWith(KEY_TRIES) }.map { it.removePrefix(KEY_TRIES) }.toSet()
+
+    companion object {
+      const val MAX_DETAIL_ATTEMPTS = 3
+      private const val KEY_IDS = "ids_"
+      private const val KEY_TRIES = "detail_tries_"
+      private const val KEY_UNAVAILABLE = "prices_unavailable"
+      private const val MAX_ID = 60
+      private const val MAX_IDS = 12
+      private const val KEY_HISTORY = "history_v_"
+      private const val KEY_PAUSED = "paused_until"
+      private const val KEY_ITEM = "checked_"
     }
   }
 

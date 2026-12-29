@@ -49,4 +49,6 @@
     <string name="sams_try_again">Try again</string>
     <string name="sams_copy_diagnostics">Copy diagnostics</string>
     <string name="sams_sign_out">Sign out of Sam\'s Club</string>
+    <string name="sams_prices_pending_note">Item prices are still loading. The total is what you paid.</string>
+    <string name="sams_prices_unavailable">Prices unavailable. Sam\'s Club didn\'t share them for this trip.</string>
 </resources>
