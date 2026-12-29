@@ -2,6 +2,10 @@
 
 Newest first. Each release also has `docs/release-notes-vX.Y.Z.md` for its GitHub release.
 
+## 2.6.10
+
+- Sam's Club item prices are read from the order page text, with a full-page receipt scan as a last resort.
+
 ## 2.6.9
 
 - Receipt photo reading for Sam's Club now runs in the background, so the app stays smooth.
