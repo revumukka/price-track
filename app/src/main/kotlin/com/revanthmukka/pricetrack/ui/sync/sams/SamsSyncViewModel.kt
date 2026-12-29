@@ -318,57 +318,110 @@ class SamsSyncViewModel
     }
 
     /** The screen photographed the order page for [trip] (PNG bytes, kept only in memory). */
-    fun onRendered(
+
+    /** The screen finished drawing the order page for [trip]: the page may move on now. */
+    fun onRenderDrawn(
       trip: String,
-      png: ByteArray?,
+      tiles: Int,
     ) {
-      if (png == null) {
+      viewModelScope.launch {
+        scripts.send(SamsScript("window.__ptSamsRenderDone=window.__ptSamsRenderDone||{};window.__ptSamsRenderDone[${JsonPrimitive(trip)}]=${tiles.coerceAtLeast(1)};", "renderDone"))
+      }
+    }
+
+    /** PNG tiles of the order page (top to bottom, memory only): OCR each, merge the text, parse. */
+    fun onRenderedTiles(
+      trip: String,
+      pngs: List<ByteArray>,
+    ) {
+      if (pngs.isEmpty()) {
         ocrDiag(trip, "page-render", 0, 0, false, "no image")
         return
       }
-      readReceipt(trip, png, "page-render")
+      viewModelScope.launch {
+        val texts = pngs.mapNotNull { png -> runCatching { ocr.recognize(png) }.getOrNull()?.fullText }
+        val text = withContext(Dispatchers.Default) { com.revanthmukka.pricetrack.domain.receipt.OcrTiles.merge(texts) }
+        importScan(trip, text, "page-render", tiles = pngs.size, ocrPrices = true)
+      }
     }
 
-    /**
-     * Last resort for prices: on-device OCR of the receipt image (or the order page), parsed by
-     * [com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText] and merged into the saved trip's
-     * $0 lines (medium confidence). The image is never stored or uploaded.
-     */
+    /** A receipt image the page found: OCR, then parse (receipt layout, else order-page layout). */
     private fun readReceipt(
       trip: String,
       bytes: ByteArray,
       kind: String,
     ) {
-      val accountId = _state.value.accountId ?: return
-      if (trip.length < MIN_BARCODE) return
       viewModelScope.launch {
-        val page = runCatching { ocr.recognize(bytes) }.getOrNull()
-        val scan = page?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText.parse(p.fullText) } }
-        if (scan == null || scan.items.isEmpty()) {
-          ocrDiag(trip, kind, 0, 0, false, if (page == null) "no text" else "no item lines")
+        val text = runCatching { ocr.recognize(bytes) }.getOrNull()?.fullText
+        if (text == null) {
+          ocrDiag(trip, kind, 0, 0, false, "no text")
           return@launch
         }
-        val receipt =
-          com.revanthmukka.pricetrack.domain.ParsedReceipt(
-            barcode = trip,
-            purchaseDate = LocalDate.now(clock),
-            warehouseName = "",
-            warehouseNumber = "",
-            channel = "warehouse",
-            subtotalCents = scan.subtotalCents,
-            totalCents = null,
-            items = scan.items,
-            warnings = emptyList(),
-            store = StoreIds.SAMS_CLUB,
-          )
-        val summary =
-          runCatching {
-            receipts.importParsed(com.revanthmukka.pricetrack.domain.ReceiptParseResult(listOf(receipt), emptyList()), SamsProtocol.SOURCE, accountId, partial = true)
-          }.getOrNull()
-        val merged = summary?.updated ?: 0
-        lookupStore.setOcrFlag(trip, checkPrices = !scan.sumMatches)
-        ocrDiag(trip, kind, scan.linesParsed, merged, scan.sumMatches, if ((summary?.imported ?: 0) > 0) "new trip" else "")
+        importScan(trip, text, kind, tiles = 1, ocrPrices = true)
       }
+    }
+
+    /** The order page's own text (no OCR): parsed here, the answer goes back to the page. */
+    private fun readPageText(
+      trip: String,
+      text: String,
+    ) {
+      viewModelScope.launch {
+        val lines = importScan(trip, text, "page-text", tiles = 0, ocrPrices = false)
+        scripts.send(
+          SamsScript(
+            "window.__ptSamsTextResult=window.__ptSamsTextResult||{};window.__ptSamsTextResult[${JsonPrimitive(trip)}]={lines:${lines.first},sum:${lines.second}};",
+            "textResult",
+          ),
+        )
+      }
+    }
+
+    /**
+     * Parses [text] (order-page layout or receipt layout, whichever reads more lines) off the main
+     * thread and merges the prices into the saved trip's $0 lines. Returns lines read and whether
+     * they add up to the total.
+     */
+    private suspend fun importScan(
+      trip: String,
+      text: String,
+      kind: String,
+      tiles: Int,
+      ocrPrices: Boolean,
+    ): Pair<Int, Boolean> {
+      val accountId = _state.value.accountId ?: return 0 to false
+      if (trip.length < MIN_BARCODE) return 0 to false
+      val scan =
+        withContext(Dispatchers.Default) {
+          val page = com.revanthmukka.pricetrack.domain.receipt.SamsOrderPageText.parse(text)
+          val receiptLayout = com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText.parse(text)
+          if (receiptLayout.items.size > page.items.size) receiptLayout else page
+        }
+      if (scan.items.isEmpty()) {
+        ocrDiag(trip, kind, 0, 0, false, "no item lines", tiles)
+        return 0 to false
+      }
+      val receipt =
+        com.revanthmukka.pricetrack.domain.ParsedReceipt(
+          barcode = trip,
+          purchaseDate = LocalDate.now(clock),
+          warehouseName = "",
+          warehouseNumber = "",
+          channel = "warehouse",
+          subtotalCents = scan.subtotalCents,
+          totalCents = null,
+          items = scan.items,
+          warnings = emptyList(),
+          store = StoreIds.SAMS_CLUB,
+        )
+      val summary =
+        runCatching {
+          receipts.importParsed(com.revanthmukka.pricetrack.domain.ReceiptParseResult(listOf(receipt), emptyList()), SamsProtocol.SOURCE, accountId, partial = true)
+        }.getOrNull()
+      // Page text is exact; OCR can misread, so those trips say so (and when lines don't add up).
+      if (ocrPrices || !scan.sumMatches) lookupStore.setOcrFlag(trip, checkPrices = !scan.sumMatches)
+      ocrDiag(trip, kind, scan.linesParsed, summary?.updated ?: 0, scan.sumMatches, if ((summary?.imported ?: 0) > 0) "new trip" else "", tiles)
+      return scan.linesParsed to scan.sumMatches
     }
 
     private fun ocrDiag(
@@ -378,11 +431,13 @@ class SamsSyncViewModel
       merged: Int,
       sumMatches: Boolean,
       note: String,
+      tiles: Int = 0,
     ) {
       ocrResults.addLast(
         buildJsonObject {
           put("trip", JsonPrimitive("…" + trip.takeLast(3)))
           put("asset", JsonPrimitive(kind))
+          put("ocrTiles", JsonPrimitive(tiles))
           put("linesParsed", JsonPrimitive(lines))
           put("tripUpdated", JsonPrimitive(merged > 0))
           put("sumMatchesTotal", JsonPrimitive(sumMatches))
@@ -464,6 +519,13 @@ class SamsSyncViewModel
           } else {
             readReceipt(asset.trip, asset.bytes, "img")
           }
+        }
+        return
+      }
+      if (raw.contains("\"pageText\"")) {
+        viewModelScope.launch {
+          val page = withContext(Dispatchers.Default) { SamsProtocol.pageTextOf(raw) } ?: return@launch
+          readPageText(page.first, page.second)
         }
         return
       }

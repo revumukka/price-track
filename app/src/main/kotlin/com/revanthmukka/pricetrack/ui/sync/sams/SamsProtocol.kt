@@ -126,6 +126,18 @@ object SamsProtocol {
     return ReceiptAsset(trip, obj["mime"]?.jsonPrimitive?.contentOrNull.orEmpty().take(60), bytes).takeIf { trip.isNotBlank() && bytes.isNotEmpty() }
   }
 
+  /** {type:"pageText", trip, text}: the order page's own text (at most [MAX_PAGE_TEXT] chars); null for anything else. */
+  fun pageTextOf(raw: String): Pair<String, String>? {
+    if (raw.length > MAX_PAGE_TEXT * 2) return null
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+    if (obj["type"]?.jsonPrimitive?.contentOrNull != "pageText") return null
+    val trip = obj["trip"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+    val text = obj["text"]?.jsonPrimitive?.contentOrNull?.take(MAX_PAGE_TEXT) ?: return null
+    return trip to text
+  }
+
+  const val MAX_PAGE_TEXT = 60_000
+
   /** {type:"renderRequest", trip}: the app should photograph the order page. */
   fun renderRequestOf(raw: String): String? {
     val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null

@@ -51,7 +51,9 @@ var CFG = {
   /* 2.6.7: the order page loads its items with getContentLayoutModules; replayed for the others with the order id swapped. */
   'sams-detail-modules': { start: 'home', mode: 'full', spa: true, unpricedList: true, modules: true },
   /* 2.6.7: no structured prices on the order page: its "View receipt" image goes to the app for OCR. */
-  'sams-receipt-image': { start: 'home', mode: 'incremental', spa: true, emptyList: true, receiptImage: true }
+  'sams-receipt-image': { start: 'home', mode: 'incremental', spa: true, emptyList: true, receiptImage: true },
+  /* 2.6.10: no data and no item rows on the order page: its main text goes to the app, which parses it and answers. */
+  'sams-page-text': { start: 'home', mode: 'incremental', spa: true, emptyList: true, pageText: true }
 }[SCENARIO] || { start: 'home', mode: 'incremental' };
 var IMPORT_MODE = CFG.mode;
 var MEMBER = '1010101010101010';
@@ -226,7 +228,14 @@ MockXHR.prototype.send = function (body) {
   r.text().then(function (t) { self.status = r.status; self.responseText = t; (self.listeners.load || []).forEach(function (fn) { fn.call(self); }); });
 };
 window.XMLHttpRequest = MockXHR;
-window.PriceTrackBridge = { postMessage: function (s) { messages.push(JSON.parse(s)); } };
+window.PriceTrackBridge = { postMessage: function (s) {
+  var m = JSON.parse(s);
+  messages.push(m);
+  // The app's answers (it parses page text and photographs pages itself).
+  if (m.type === 'pageText' && CFG.pageText) { window.__ptSamsTextResult = window.__ptSamsTextResult || {}; window.__ptSamsTextResult[m.trip] = { lines: 3, sum: true }; }
+  if (m.type === 'renderRequest') { window.__ptSamsRenderDone = window.__ptSamsRenderDone || {}; window.__ptSamsRenderDone[m.trip] = 2; }
+} };
+var ORDER_PAGE_TEXT = 'Order details\nMember\'s Mark Paper Towels\nQty 2\n$17.96\nSample Chicken\nQty 1\n$4.99\nSubtotal $22.95\nTax $0.40\nTotal $23.35';
 
 /* --- the page --- */
 var PAGE = { kind: CFG.start, tab: '', open: null, shown: 2, challenge: CFG.start === 'challenge' };
@@ -296,7 +305,10 @@ window.document = {
     var rows = SCENARIO === 'sams-dom' ? DOM_ROWS.slice(0, PAGE.shown).map(function (r) { return r.innerText; }).join('\n') : '';
     return 'Purchase History\nIn-Club\nOnline\n' + rows + (PAGE.open ? '\n' + detailText(PAGE.open) : '');
   } },
-  querySelector: function (sel) { return PAGE.kind === 'signedout' && sel.indexOf('password') >= 0 ? {} : null; },
+  querySelector: function (sel) {
+    if (sel === 'main' && PAGE.kind === 'detail' && CFG.pageText) { return { innerText: ORDER_PAGE_TEXT }; }
+    return PAGE.kind === 'signedout' && sel.indexOf('password') >= 0 ? {} : null;
+  },
   getElementById: function (id) { return id === '__NEXT_DATA__' && PAGE.kind === 'detail' && NEXT_DATA ? { textContent: NEXT_DATA } : null; },
   querySelectorAll: function (sel) {
     if (sel === 'a[href]') { return PAGE.kind === 'home' ? MENU : []; }
@@ -349,7 +361,7 @@ function onNavigate() {
       window.fetch(ORIGIN + MODULES_OP + 'c0ffee?variables=' + encodeURIComponent(JSON.stringify({ p13n: { userReqInfo: { orders: [{ orderId: oid }], userClientInfo: { callType: 'CLIENT', deviceType: 'mobile' } } },
         pageType: 'ORDER_DETAILS', tenant: 'SAMS', orderId: oid, reviewPageType: 'ORDER', reviewItemsLimit: 5 })), { method: 'GET', credentials: 'include', headers: { authorization: 'Bearer synthetic-site-token', 'x-apollo-operation-name': 'getContentLayoutModules' } });
       siteCalling = false;
-    } else if (!CFG.receiptImage) {
+    } else if (!CFG.receiptImage && !CFG.pageText) {
       siteOrderDetail(oid);
     }
     return;
@@ -376,7 +388,7 @@ function results() {
   function score(r) { return pricedCount(r) * 1000 + (r.items || []).length + (r.groups || []).reduce(function (a, g) { return a + (g.items || []).length; }, 0); }
   posted.forEach(function (r) { var id = r._pt && r._pt.id; if (!byId[id] || score(r) > score(byId[id])) { byId[id] = r; } });
   var importer = calls.filter(function (c) { return !c.site; });
-  var outbound = JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts'; }));
+  var outbound = JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts' && m.type !== 'pageText' && m.type !== 'receiptAsset'; }));
   ['SAMPLE', MEMBER, SECRET_NAME, 'S41000000', 'W52000000', 'px-made-by-page', '980100'].forEach(function (s) {
     check(outbound.indexOf(s) < 0, 'outbound diagnostics leaked a value (' + s.slice(0, 8) + '…)');
   });
@@ -491,6 +503,14 @@ function results() {
     check(importer.filter(function (c) { return c.url.indexOf('/receipt/') >= 0; }).length === 2, 'the image is fetched in the page');
     check(diag && diag.detailNav && diag.detailNav.receiptAsset === 'img' && diag.detailNav.trips.every(function (t) { return t.source === 'receipt-ocr:img'; }), 'OCR diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 300));
     check(errors.length === 0 && !!done, 'unexpected error or no done');
+  } else if (SCENARIO === 'sams-page-text') {
+    var texts = messages.filter(function (m) { return m.type === 'pageText'; });
+    check(texts.length === 2 && texts.every(function (t) { return t.text === ORDER_PAGE_TEXT && /^2000-1234-000[12]$/.test(t.trip); }), 'the order page text should be posted for each trip');
+    check(!messages.some(function (m) { return m.type === 'renderRequest' || m.type === 'receiptAsset'; }), 'no OCR when the text was read');
+    check(diag && diag.detailNav && diag.detailNav.trips.length === 2 && diag.detailNav.trips.every(function (t) { return t.source === 'page-text' && t.priced === true && t.textParse && t.textParse.lines === 3; }), 'text diagnostics: ' + JSON.stringify(diag && diag.detailNav && diag.detailNav.trips).slice(0, 300));
+    check(errors.length === 0 && !!done, 'unexpected error or no done');
+    var outT = JSON.stringify(messages.filter(function (m) { return m.type !== 'receipts' && m.type !== 'pageText'; }));
+    check(outT.indexOf('Paper Towels') < 0, 'item text only leaves in the pageText message');
   } else if (SCENARIO === 'sams-filter-error') {
     var hist3 = messages.filter(function (m) { return m.type === 'history'; }).pop();
     check(hist3 && hist3.complete === false, 'a failed year filter must leave the history incomplete: ' + JSON.stringify(hist3));

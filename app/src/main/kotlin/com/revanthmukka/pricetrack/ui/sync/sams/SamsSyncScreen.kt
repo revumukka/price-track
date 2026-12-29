@@ -115,9 +115,10 @@ fun SamsSyncScreen(
     // No receipt file: photograph what the order page shows, for on-device OCR (memory only).
     launch {
       viewModel.renderFlow.collect { trip ->
-        // Draw on the main thread, compress off it.
-        val bitmap = snapshot(view)
-        viewModel.onRendered(trip, bitmap?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { pngOf(it) } })
+        // Draw the whole page in tiles on the main thread, then let the page move on; encode off it.
+        val tiles = snapshotTiles(view)
+        viewModel.onRenderDrawn(trip, tiles.size)
+        viewModel.onRenderedTiles(trip, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { tiles.map { pngOf(it) } })
       }
     }
     // Single-page navigations don't always fire page callbacks, so look again every few seconds.
@@ -221,6 +222,8 @@ fun SamsSyncScreen(
             released.destroy()
           },
           factory = { ctx ->
+            // Whole-page drawing for the OCR fallback (process-wide; must come before the WebView exists).
+            WebView.enableSlowWholeDocumentDraw()
             createCostcoWebView(
               ctx,
               onCreated = viewModel::attachSession,
@@ -400,13 +403,29 @@ private fun probe(
   view.evaluateJavascript(SamsProtocol.PAGE_PROBE) { result -> onResult(host, uri?.path, result?.trim('"')) }
 }
 
+/** The page from top to bottom in screen-sized tiles (at most [MAX_TILES]), restoring the scroll position. */
 @androidx.annotation.MainThread
-private fun snapshot(view: WebView): android.graphics.Bitmap? {
-  if (view.width <= 0 || view.height <= 0) return null
-  val bitmap = androidx.core.graphics.createBitmap(view.width, view.height)
-  view.draw(android.graphics.Canvas(bitmap))
-  return bitmap
+private suspend fun snapshotTiles(view: WebView): List<android.graphics.Bitmap> {
+  if (view.width <= 0 || view.height <= 0) return emptyList()
+  val contentPx = (view.contentHeight * view.resources.displayMetrics.density).toInt().coerceAtLeast(view.height)
+  val startY = view.scrollY
+  val out = mutableListOf<android.graphics.Bitmap>()
+  try {
+    for (top in com.revanthmukka.pricetrack.domain.receipt.OcrTiles.tops(contentPx, view.height, MAX_TILES)) {
+      view.scrollTo(0, top)
+      delay(TILE_SETTLE_MS)
+      val bitmap = androidx.core.graphics.createBitmap(view.width, view.height)
+      view.draw(android.graphics.Canvas(bitmap))
+      out += bitmap
+    }
+  } finally {
+    view.scrollTo(0, startY)
+  }
+  return out
 }
+
+private const val MAX_TILES = 8
+private const val TILE_SETTLE_MS = 250L
 
 @androidx.annotation.WorkerThread
 private fun pngOf(bitmap: android.graphics.Bitmap): ByteArray =

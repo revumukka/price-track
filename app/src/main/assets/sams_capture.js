@@ -14,7 +14,10 @@
   'use strict';
   if (window.__ptSamsCaptureInstalled) { return; }
   window.__ptSamsCaptureInstalled = true;
-  var MAX_REQUESTS = 30;
+  var MAX_REQUESTS = 60;
+  var MAX_PRICED = 6;
+  var API_PATH = /\/(orchestra|api)\//i;
+  var PRICE_KEYS = /"(price|amount|linePrice|unitPrice|subtotal|subTotal|itemPrice|totalPrice)"\s*:/;
   var MAX_RESPONSES = 12;
   var MAX_PRODUCTS = 12;
   var MAX_BODY = 32768;
@@ -76,8 +79,27 @@
     } catch (e) { /* ignore */ }
     return out;
   }
+  /* The name of a site API call (its GraphQL operation, else its path with ids masked): names only. */
+  function opLabel(url, headers) {
+    var h = normalize(headers);
+    var name = h['x-apollo-operation-name'] || '';
+    if (!name) {
+      var m = /graphql\/([A-Za-z]+)/.exec(String(url));
+      name = m ? m[1] : String(url).split('?')[0].replace(/^https?:\/\/[^/]+/, '').split('/').map(function (x) { return /\d{3,}|[A-Za-z0-9_-]{20,}/.test(x) ? '<id>' : x; }).join('/');
+    }
+    return name.slice(0, 80);
+  }
   function record(url, method, headers, body, credentials, via) {
-    if (!isSams(url) || !HISTORY_URL.test(String(url).split('?')[0] + ' ' + (typeof body === 'string' ? body.slice(0, 2000) : ''))) { return null; }
+    if (!isSams(url)) { return null; }
+    var api = API_PATH.test(String(url).split('?')[0]);
+    if (api) {
+      var c0 = store();
+      if (!Array.isArray(c0.ops)) { c0.ops = []; }
+      var label = opLabel(url, headers);
+      if (c0.ops.indexOf(label) < 0 && c0.ops.length < 40) { c0.ops.push(label); }
+    }
+    // Purchase history calls, and on order pages any site API call (its response may carry the prices).
+    if (!api && !HISTORY_URL.test(String(url).split('?')[0] + ' ' + (typeof body === 'string' ? body.slice(0, 2000) : ''))) { return null; }
     var cap = store();
     var entry = { id: ++cap.seq, url: absolute(url), method: String(method || 'GET').toUpperCase(), headers: normalize(headers),
       body: null, json: null, credentials: credentials || null, via: via, status: null, at: Date.now() };
@@ -105,6 +127,16 @@
       if (json) {
         cap.responses.push({ requestId: entry.id, url: entry.url, status: entry.status, json: json, at: Date.now() });
         while (cap.responses.length > MAX_RESPONSES) { cap.responses.shift(); }
+      }
+    }
+    // Any site API answer with price-like keys (kept a few at a time; the importer looks for the order in it).
+    if (entry && API_PATH.test(String(entry.url).split('?')[0]) && PRICE_KEYS.test(text) && !HISTORY_TEXT.test(text)) {
+      var pj;
+      try { pj = JSON.parse(text); } catch (e) { pj = null; }
+      if (pj) {
+        if (!Array.isArray(cap.priced)) { cap.priced = []; }
+        cap.priced.push({ requestId: entry.id, url: entry.url, status: entry.status, json: pj, at: Date.now() });
+        while (cap.priced.length > MAX_PRICED) { cap.priced.shift(); }
       }
     }
     if (PRODUCT_URL.test(String(url)) && PRICE_TEXT.test(text) && /\d{6,}/.test(text)) {

@@ -97,6 +97,13 @@ class SamsProtocolTest {
   }
 
   @Test
+  fun `order page text message`() {
+    assertEquals("7000-0001" to "Qty 1\n$4.99", SamsProtocol.pageTextOf("""{"type":"pageText","trip":"7000-0001","text":"Qty 1\n$4.99"}"""))
+    assertNull(SamsProtocol.pageTextOf("""{"type":"pageText","trip":"","text":"x"}"""))
+    assertNull(SamsProtocol.pageTextOf("""{"type":"log","message":"x"}"""))
+  }
+
+  @Test
   fun `importer state round-trips as a JSON object only`() {
     val state = SamsProtocol.stateOf("""{"type":"state","data":{"pending":[{"id":"7000-1","ids":{"id":"7001"}}],"nav":{"idx":0}}}""")
     assertEquals("7000-1", state?.get("pending").toString().substringAfter("\"id\":\"").substringBefore("\""))

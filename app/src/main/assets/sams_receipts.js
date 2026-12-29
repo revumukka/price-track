@@ -361,6 +361,7 @@
   function cap() { var c = window.__ptSamsCaptured; return c && typeof c === 'object' ? c : { requests: [], responses: [], products: [] }; }
   function capRequests() { return (cap().requests || []).slice(); }
   function capResponses() { return (cap().responses || []).slice(); }
+  function capPriced() { return (cap().priced || []).slice(); }
   function requestOf(resp) { return capRequests().filter(function (q) { return q.id === resp.requestId; })[0] || null; }
   /* Which tab (In-Club / Online) loaded a response: tagged on the in-page capture entry after a tab click. */
   function channelOf(resp) { return (resp && resp._ptChannel) || ''; }
@@ -812,18 +813,40 @@
     return path;
   }
   /* Item rows the order page rendered (name, quantity, price text), when no data carries them. */
-  function renderedLines() {
+  /* Rows found by their prices: price-bearing elements grouped by their nearest repeated ancestor. */
+  function genericRows(dn) {
+    var leaves = all('span, div, p, td, strong, b').filter(function (el) {
+      var t = textOf(el);
+      return t.length < 40 && /\$\s?\d+\.\d{2}/.test(t) && (!el.children || el.children.length === 0);
+    });
+    var rows = [];
+    leaves.forEach(function (leaf) {
+      var el = leaf.parentElement;
+      for (var d = 0; el && d < 8; d++, el = el.parentElement) {
+        var parent = el.parentElement;
+        if (!parent || !parent.children) { continue; }
+        var same = Array.prototype.filter.call(parent.children, function (c) { return c.tagName === el.tagName && String(c.className || '') === String(el.className || ''); });
+        if (same.length >= 2) { if (rows.indexOf(el) < 0) { rows.push(el); } return; }
+      }
+    });
+    if (rows.length && dn) { var r0 = rows[0]; dn.domPath = String(r0.tagName || '').toLowerCase() + (r0.className ? '.' + String(r0.className).split(/\s+/)[0].slice(0, 40) : ''); }
+    return rows;
+  }
+  function renderedLines(dn) {
     var rows = all('[data-testid*="item" i], [class*="ItemRow"], [class*="item-row" i]');
+    if (dn) { dn.domPath = rows.length ? 'data-testid/ItemRow' : ''; }
+    if (!rows.length) { rows = genericRows(dn); }
     var out = [];
     rows.forEach(function (row) {
       var lines = String(row.innerText || row.textContent || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
       var cents = centsIn(lines.join(' '));
-      if (!cents.length) { return; }
+      if (!cents.length || /^(sub\s*total|tax|total|order total)\b/i.test(lines[0] || '')) { return; }
       var name = lines.filter(function (l) { return !centsIn(l).length && !/^(qty|quantity)\b/i.test(l) && l.length >= 3; })[0];
       if (!name) { return; }
       var qty = /(?:qty|quantity)\s*:?\s*(\d+)|\b(\d+)\s*x\b/i.exec(lines.join(' '));
       out.push({ name: name.slice(0, 120), quantity: qty ? +(qty[1] || qty[2]) : 1, amount: (cents[cents.length - 1] / 100).toFixed(2) });
     });
+    if (dn) { dn.domRows = out.length; }
     return out;
   }
   function extractDetail(p, dn, late) {
@@ -834,7 +857,7 @@
       if (o) { dn.nextDataPath = pathTo(emb[i].json, o); return { order: o, source: emb[i].name }; }
     }
     if (emb.length && !dn.nextDataShape) { dn.nextDataShape = keyShape(emb[0].json, 9); }
-    var resps = capResponses();
+    var resps = capResponses().concat(capPriced());
     for (var r = resps.length - 1; r >= 0; r--) {
       var co = pricedOrderIn(resps[r].json, ids);
       if (co) { return { order: co, source: 'op:' + opName(requestOf(resps[r])) }; }
@@ -842,7 +865,7 @@
     var mods = resps.filter(function (x) { return /\/orchestra\/orders\/graphql\//i.test(String(x.url)); });
     if (mods.length && !dn.opShape) { dn.opShape = keyShape(mods[mods.length - 1].json, 4); dn.opSeen = opName(requestOf(mods[mods.length - 1])); }
     if (late) {
-      var rendered = renderedLines();
+      var rendered = renderedLines(dn);
       if (rendered.length) { return { order: { items: rendered }, source: 'rendered' }; }
     }
     return null;
@@ -914,9 +937,34 @@
     }
     // No receipt file: the app photographs the order page itself (items area first).
     try { var first = all('[data-testid*="item" i]')[0]; if (first && first.scrollIntoView) { first.scrollIntoView({ block: 'start' }); } } catch (e) { /* ignore */ }
+    window.__ptSamsRenderDone = window.__ptSamsRenderDone || {};
     post({ type: 'renderRequest', trip: p.id });
     dn.receiptAsset = ctl ? 'printable' : 'page-render';
+    // Stay on this page until the app has photographed it (tiles), at most 45 s.
+    for (var rw = 0; rw < 45000 && !window.__ptSamsRenderDone[p.id]; rw += 500) { await sleep(500); }
+    dn.ocrTiles = window.__ptSamsRenderDone[p.id] || 0;
     return true;
+  }
+  /* The order page's main text (nav, header and footer left out), parsed by the app; waits for its answer. */
+  function mainText() {
+    var root = (document.querySelector && (document.querySelector('main') || document.querySelector('[role="main"]'))) || document.body;
+    var text = String((root && root.innerText) || '');
+    if (root === document.body) {
+      all('header, nav, footer').forEach(function (el) {
+        String(el.innerText || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean).forEach(function (l) { text = text.split('\n').filter(function (x) { return x.trim() !== l; }).join('\n'); });
+      });
+    }
+    return text.slice(0, 50000);
+  }
+  async function textForApp(p, dn) {
+    var text = mainText();
+    if (text.replace(/\s+/g, '').length < 20) { return null; }
+    window.__ptSamsTextResult = window.__ptSamsTextResult || {};
+    post({ type: 'pageText', trip: p.id, text: text });
+    for (var w = 0; w < 8000 && !window.__ptSamsTextResult[p.id]; w += 500) { await sleep(500); }
+    var r = window.__ptSamsTextResult[p.id] || null;
+    dn.textParse = r ? { lines: r.lines || 0, sumMatches: !!r.sum } : { lines: 0, sumMatches: false, noAnswer: true };
+    return r;
   }
 
   /* On an order page the app opened: price this trip, repeat the site's call for the others (no navigation),
@@ -936,7 +984,11 @@
       if (!found) { await sleep(500); }
     }
     function result(p, source, ok) {
-      results.push({ trip: '…' + String(p.id).slice(-3), tries: p.tries || 0, pattern: dn.pattern, redirected: dn.redirected, source: source || '', priced: ok });
+      results.push({ trip: '…' + String(p.id).slice(-3), tries: p.tries || 0, pattern: dn.pattern, redirected: dn.redirected, source: source || '', priced: ok,
+        textParse: dn.textParse || null, domRows: { count: dn.domRows || 0, path: dn.domPath || '' }, ocrTiles: { count: dn.ocrTiles || 0 } });
+      dn.textParse = null;
+      dn.domRows = 0;
+      dn.ocrTiles = 0;
     }
     function post1(o, p) {
       var w1 = wrap(o, '', 'detail');
@@ -948,7 +1000,12 @@
       flush(false);
     }
     var rest = pending.filter(function (p) { return p.id !== current.id; });
-    if (!found && !dn.redirected && await receiptForOcr(current, dn)) {
+    var textRes = !found && !dn.redirected ? await textForApp(current, dn) : null;
+    if (textRes && textRes.lines > 0) {
+      // The page's own text, parsed in the app.
+      result(current, 'page-text', true);
+      dn.priced++;
+    } else if (!found && !dn.redirected && await receiptForOcr(current, dn)) {
       // Read by OCR in the app (medium confidence); this page has no structured prices.
       result(current, 'receipt-ocr:' + dn.receiptAsset, null);
     } else if (!found) {
@@ -1341,6 +1398,8 @@
       diag.operations = opsSeen();
       diag.filters = filtersSeen();
       diag.detailOpSeen = !!findDetailTemplate();
+      diag.apiOps = (cap().ops || []).slice(0, 40);
+      diag.pricedShapes = capPriced().map(function (r) { return { op: opName(requestOf(r)), keys: keyShape(r.json, 5) }; });
       // The first item line the site sent, fully expanded (keys and types only).
       var firstLine = null;
       capResponses().forEach(function (r) { findOrders(r.json).forEach(function (o) { if (!firstLine && linesOf(o).length) { firstLine = linesOf(o)[0]; } }); });
