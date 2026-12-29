@@ -129,7 +129,13 @@ class SamsSyncViewModel
     private val itemInfo: ItemInfoRepository,
     private val clock: Clock,
     private val lookupStore: com.revanthmukka.pricetrack.ui.prices.SamsLookupStore,
+    private val ocr: com.revanthmukka.pricetrack.data.ocr.CouponOcr,
   ) : ViewModel() {
+    /** Trips whose order page the screen should photograph for OCR (no receipt file was found). */
+    private val renders = Channel<String>(Channel.BUFFERED)
+    val renderFlow = renders.receiveAsFlow()
+    private val ocrResults = ArrayDeque<JsonElement>()
+
     private val _state = MutableStateFlow(SamsSyncState())
     val state: StateFlow<SamsSyncState> = _state.asStateFlow()
 
@@ -311,6 +317,81 @@ class SamsSyncViewModel
       return if (entries.isEmpty()) "{}" else buildJsonObject { put("pending", JsonArray(entries)) }.toString()
     }
 
+    /** The screen photographed the order page for [trip] (PNG bytes, kept only in memory). */
+    fun onRendered(
+      trip: String,
+      png: ByteArray?,
+    ) {
+      if (png == null) {
+        ocrDiag(trip, "page-render", 0, 0, false, "no image")
+        return
+      }
+      readReceipt(trip, png, "page-render")
+    }
+
+    /**
+     * Last resort for prices: on-device OCR of the receipt image (or the order page), parsed by
+     * [com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText] and merged into the saved trip's
+     * $0 lines (medium confidence). The image is never stored or uploaded.
+     */
+    private fun readReceipt(
+      trip: String,
+      bytes: ByteArray,
+      kind: String,
+    ) {
+      val accountId = _state.value.accountId ?: return
+      if (trip.length < MIN_BARCODE) return
+      viewModelScope.launch {
+        val page = runCatching { ocr.recognize(bytes) }.getOrNull()
+        val scan = page?.let { com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText.parse(it.fullText) }
+        if (scan == null || scan.items.isEmpty()) {
+          ocrDiag(trip, kind, 0, 0, false, if (page == null) "no text" else "no item lines")
+          return@launch
+        }
+        val receipt =
+          com.revanthmukka.pricetrack.domain.ParsedReceipt(
+            barcode = trip,
+            purchaseDate = LocalDate.now(clock),
+            warehouseName = "",
+            warehouseNumber = "",
+            channel = "warehouse",
+            subtotalCents = scan.subtotalCents,
+            totalCents = null,
+            items = scan.items,
+            warnings = emptyList(),
+            store = StoreIds.SAMS_CLUB,
+          )
+        val summary =
+          runCatching {
+            receipts.importParsed(com.revanthmukka.pricetrack.domain.ReceiptParseResult(listOf(receipt), emptyList()), SamsProtocol.SOURCE, accountId, partial = true)
+          }.getOrNull()
+        val merged = summary?.updated ?: 0
+        lookupStore.setOcrFlag(trip, checkPrices = !scan.sumMatches)
+        ocrDiag(trip, kind, scan.linesParsed, merged, scan.sumMatches, if ((summary?.imported ?: 0) > 0) "new trip" else "")
+      }
+    }
+
+    private fun ocrDiag(
+      trip: String,
+      kind: String,
+      lines: Int,
+      merged: Int,
+      sumMatches: Boolean,
+      note: String,
+    ) {
+      ocrResults.addLast(
+        buildJsonObject {
+          put("trip", JsonPrimitive("…" + trip.takeLast(3)))
+          put("asset", JsonPrimitive(kind))
+          put("linesParsed", JsonPrimitive(lines))
+          put("tripUpdated", JsonPrimitive(merged > 0))
+          put("sumMatchesTotal", JsonPrimitive(sumMatches))
+          if (note.isNotBlank()) put("note", JsonPrimitive(note))
+        },
+      )
+      while (ocrResults.size > MAX_EVENTS) ocrResults.removeFirst()
+    }
+
     /** Remembers every id kind of the orders the page posted (for order pages on later syncs). */
     private fun rememberIds(list: List<JsonElement>) {
       list.forEach { e ->
@@ -373,6 +454,19 @@ class SamsSyncViewModel
     fun onBridgeMessage(raw: String) {
       lastMessageAt = System.currentTimeMillis()
       if (_state.value.stalledSeconds != 0) _state.update { it.copy(stalledSeconds = 0) }
+      SamsProtocol.receiptAssetOf(raw)?.let { asset ->
+        if (asset.mime.contains("pdf")) {
+          // PDFs are not read here: photograph the order page instead.
+          viewModelScope.launch { renders.send(asset.trip) }
+        } else {
+          readReceipt(asset.trip, asset.bytes, "img")
+        }
+        return
+      }
+      SamsProtocol.renderRequestOf(raw)?.let { trip ->
+        viewModelScope.launch { renders.send(trip) }
+        return
+      }
       SamsProtocol.stateOf(raw)?.let {
         importState = SamsProtocol.safeState(it.toString())
         return
@@ -549,6 +643,7 @@ class SamsSyncViewModel
         put("pageEvents", JsonArray(pageEvents.toList()))
         put("autoRetriedAfterCheck", JsonPrimitive(autoRetried))
         put("pendingTripsPassed", JsonPrimitive(pendingCount))
+        put("receiptOcr", JsonArray(ocrResults.toList()))
         put("pricesUnavailable", JsonPrimitive(lookupStore.unavailable.value.size))
         lastSummary?.let { sum ->
           put(
@@ -593,6 +688,7 @@ class SamsSyncViewModel
       const val FIRST_MESSAGE_TIMEOUT_MS = 35_000L
       const val MAX_INJECTIONS = 20
       const val MAX_PENDING = 40
+      const val MIN_BARCODE = 6
       const val MAX_WARNINGS = 8
       const val HISTORY_VERSION = 2
       const val MAX_EVENTS = 20

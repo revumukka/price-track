@@ -358,6 +358,8 @@ class ReceiptRepository
           pool.firstOrNull { it.itemNumber == item.itemNumber }
             // Sam's list lines are keyed by catalog id or name until the detail gives the item number.
             ?: pool.firstOrNull { receipt.store != StoreIds.COSTCO && sameName(it.description, item.description) }
+            // Receipt photo text is abbreviated: most of its words in the line's name.
+            ?: pool.firstOrNull { receipt.store != StoreIds.COSTCO && similarName(it.description, item.description) }
         if (match != null) {
           pool.remove(match)
           if (item.unitPriceCents > 0) {
@@ -558,6 +560,20 @@ class ReceiptRepository
   }
 
 private const val MAX_DIAG_LINES = 40
+
+private fun similarName(
+  a: String,
+  b: String,
+): Boolean {
+  fun words(s: String) = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }.toSet()
+  val x = words(a)
+  val y = words(b)
+  if (x.isEmpty() || y.isEmpty()) return false
+  return x.intersect(y).size * SIMILAR_DEN >= minOf(x.size, y.size) * SIMILAR_NUM
+}
+
+private const val SIMILAR_NUM = 3
+private const val SIMILAR_DEN = 5
 
 private fun sameName(
   a: String,

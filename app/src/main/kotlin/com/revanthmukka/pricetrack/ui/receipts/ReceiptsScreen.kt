@@ -160,6 +160,7 @@ fun ReceiptsScreen(
   val detail by viewModel.detail.collectAsStateWithLifecycle()
   val readableNames by viewModel.readableNames.collectAsStateWithLifecycle()
   val pricesUnavailable by viewModel.pricesUnavailable.collectAsStateWithLifecycle()
+  val ocrPriced by viewModel.ocrPriced.collectAsStateWithLifecycle()
   val importing by viewModel.importing.collectAsStateWithLifecycle()
   val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
   if (pendingImport) {
@@ -290,6 +291,7 @@ fun ReceiptsScreen(
                 receipt = current,
                 readableNames = readableNames,
                 pricesUnavailable = current.receipt.barcode in pricesUnavailable,
+                ocrCheck = ocrPriced[current.receipt.barcode],
                 accounts = list.accountsById,
                 showBack = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden,
                 snackbar = snackbar,
@@ -524,6 +526,7 @@ private fun ReceiptDetailPane(
   receipt: ReceiptWithItems,
   readableNames: Map<String, String> = emptyMap(),
   pricesUnavailable: Boolean = false,
+  ocrCheck: Boolean? = null,
   accounts: Map<Long, AccountEntity>,
   showBack: Boolean,
   snackbar: SnackbarHostState,
@@ -626,6 +629,15 @@ private fun ReceiptDetailPane(
               LabeledValue(stringResource(R.string.label_total), Money.format(r.totalCents ?: receipt.items.sumOf { it.netUnitCents * it.qty }))
               LabeledValue(stringResource(R.string.label_items), receipt.items.size.toString())
               receipt.items.minOfOrNull { it.expiresOn }?.let { LabeledValue(stringResource(R.string.label_window_ends), it.pretty()) }
+            }
+            // Prices read from a receipt photo can be misread: say so (and when they don't add up).
+            if (ocrCheck != null) {
+              Spacer(Modifier.height(Spacing.sm))
+              Text(
+                stringResource(if (ocrCheck) R.string.sams_prices_ocr_check else R.string.sams_prices_ocr),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ocrCheck) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
             // Sam's lines still at $0: the order total is what was paid; say when the prices can't be read.
             if (receipt.items.any { it.unitPriceCents == 0L && it.idType != "costco_item" }) {

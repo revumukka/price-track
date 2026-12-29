@@ -860,6 +860,65 @@
     }
     return null;
   }
+  /* ---------- last resort: the receipt image (or the page itself) for on-device OCR in the app ---------- */
+  var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function toBase64(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 3) {
+      var a = bytes[i], b = bytes[i + 1], c = bytes[i + 2];
+      var n = (a << 16) | ((b || 0) << 8) | (c || 0);
+      out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? B64[n & 63] : '=');
+    }
+    return out;
+  }
+  var MAX_ASSET = 4 * 1024 * 1024;
+  function receiptSrc() {
+    var img = all('img').filter(function (el) { return /receipt/i.test(attr(el, 'src') + ' ' + attr(el, 'alt')); })[0] ||
+      all('[role="dialog"] img').filter(function (el) { return attr(el, 'src'); })[0];
+    if (img) { return attr(img, 'src'); }
+    var doc = all('iframe, embed, object, a[href]').filter(function (el) { return /\.pdf\b|application\/pdf|receipt/i.test(attr(el, 'src') + attr(el, 'data') + attr(el, 'href') + attr(el, 'type')); })[0];
+    return doc ? (attr(doc, 'src') || attr(doc, 'data') || attr(doc, 'href')) : '';
+  }
+  /* Finds the trip's receipt (View/Print receipt) and posts it for OCR; else asks the app to render the page. */
+  async function receiptForOcr(p, dn) {
+    var ctl = clickables().filter(function (el) { return /^(view|print|see)\s*(your\s*)?receipt$|^receipt$/i.test(textOf(el)) || /\breceipt\b/i.test(attr(el, 'aria-label')); })[0];
+    var src = '';
+    if (ctl) {
+      var href = String(ctl.href || '');
+      if (href && (sameSite(href) || /^(blob|data):/.test(href)) && /\.(png|jpe?g|webp|pdf)\b|^(blob|data):/i.test(href)) { src = href; } else {
+        try { ctl.click(); } catch (e) { /* ignore */ }
+        for (var w = 0; w < 4000 && !src; w += 500) { await sleep(500); guard('receipt'); src = receiptSrc(); }
+      }
+    }
+    if (src && !/^data:/.test(src)) { try { src = new URL(src, location.href).href; } catch (e) { /* keep */ } }
+    if (src && (sameSite(src) || /^(blob|data):/.test(src))) {
+      try {
+        var mime = '';
+        var bytes = null;
+        var dm = /^data:([^;,]+)(;base64)?,(.*)$/.exec(src);
+        if (dm) {
+          mime = dm[1];
+          if (dm[2] && dm[3].length * 0.75 <= MAX_ASSET) { post({ type: 'receiptAsset', trip: p.id, mime: mime, data: dm[3] }); dn.receiptAsset = /pdf/i.test(mime) ? 'pdf' : 'img'; return true; }
+        } else {
+          var resp = await withTimeout(rawFetch(src, { credentials: 'include' }), REQUEST_TIMEOUT_MS, 'receipt');
+          mime = String((resp.headers && resp.headers.get && resp.headers.get('content-type')) || (/\.pdf\b/i.test(src) ? 'application/pdf' : 'image/png'));
+          var buf = await withTimeout(resp.arrayBuffer(), REQUEST_TIMEOUT_MS, 'receipt body');
+          bytes = new Uint8Array(buf);
+        }
+        if (bytes && bytes.length && bytes.length <= MAX_ASSET) {
+          post({ type: 'receiptAsset', trip: p.id, mime: mime.split(';')[0], data: toBase64(bytes) });
+          dn.receiptAsset = /pdf/i.test(mime) ? 'pdf' : 'img';
+          return true;
+        }
+      } catch (e) { noteError('receipt', e); }
+    }
+    // No receipt file: the app photographs the order page itself (items area first).
+    try { var first = all('[data-testid*="item" i]')[0]; if (first && first.scrollIntoView) { first.scrollIntoView({ block: 'start' }); } } catch (e) { /* ignore */ }
+    post({ type: 'renderRequest', trip: p.id });
+    dn.receiptAsset = ctl ? 'printable' : 'page-render';
+    return true;
+  }
+
   /* On an order page the app opened: price this trip, repeat the site's call for the others (no navigation),
    * else open the next pending trip's page; at the end go back to the orders list. */
   async function detailPage() {
@@ -889,7 +948,10 @@
       flush(false);
     }
     var rest = pending.filter(function (p) { return p.id !== current.id; });
-    if (!found) {
+    if (!found && !dn.redirected && await receiptForOcr(current, dn)) {
+      // Read by OCR in the app (medium confidence); this page has no structured prices.
+      result(current, 'receipt-ocr:' + dn.receiptAsset, null);
+    } else if (!found) {
       var next = nextDetailNav([current], nav.idx + 1);
       trail('detail-page', 'none', dn.pattern);
       if (next && ATTEMPT < MAX_ATTEMPT) { postState({ pending: pending, nav: next, results: results }); return { navigate: next.url }; }

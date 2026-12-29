@@ -86,6 +86,17 @@ class SamsProtocolTest {
   }
 
   @Test
+  fun `receipt image and render request messages`() {
+    val asset = SamsProtocol.receiptAssetOf("""{"type":"receiptAsset","trip":"7000-0001","mime":"image/png","data":"iVBORw0KGgoBAgM="}""")
+    assertEquals("7000-0001", asset?.trip)
+    assertEquals(11, asset?.bytes?.size)
+    assertNull(SamsProtocol.receiptAssetOf("""{"type":"receiptAsset","trip":"","mime":"image/png","data":"iVBORw0KGgoBAgM="}"""))
+    assertNull(SamsProtocol.receiptAssetOf("""{"type":"receiptAsset","trip":"x","data":"not base64 ***"}"""))
+    assertEquals("7000-0002", SamsProtocol.renderRequestOf("""{"type":"renderRequest","trip":"7000-0002"}"""))
+    assertNull(SamsProtocol.renderRequestOf("""{"type":"log","message":"x"}"""))
+  }
+
+  @Test
   fun `importer state round-trips as a JSON object only`() {
     val state = SamsProtocol.stateOf("""{"type":"state","data":{"pending":[{"id":"7000-1","ids":{"id":"7001"}}],"nav":{"idx":0}}}""")
     assertEquals("7000-1", state?.get("pending").toString().substringAfter("\"id\":\"").substringBefore("\""))

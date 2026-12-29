@@ -112,6 +112,8 @@ fun SamsSyncScreen(
     val view = webView ?: return@LaunchedEffect
     launch { viewModel.scriptFlow.collect { s -> view.evaluateJavascript(s.js) { result -> viewModel.onInjectResult(s.tag, result) } } }
     launch { viewModel.navigationFlow.collect { view.loadUrl(it) } }
+    // No receipt file: photograph what the order page shows, for on-device OCR (memory only).
+    launch { viewModel.renderFlow.collect { trip -> viewModel.onRendered(trip, snapshotPng(view)) } }
     // Single-page navigations don't always fire page callbacks, so look again every few seconds.
     while (true) {
       probe(view) { host, path, result -> onPage(host, path, result, false) }
@@ -392,6 +394,21 @@ private fun probe(
   view.evaluateJavascript(SamsProtocol.PAGE_PROBE) { result -> onResult(host, uri?.path, result?.trim('"')) }
 }
 
+private fun snapshotPng(view: WebView): ByteArray? {
+  if (view.width <= 0 || view.height <= 0) return null
+  val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+  return try {
+    view.draw(android.graphics.Canvas(bitmap))
+    java.io.ByteArrayOutputStream().use { out ->
+      bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, PNG_QUALITY, out)
+      out.toByteArray()
+    }
+  } finally {
+    bitmap.recycle()
+  }
+}
+
+private const val PNG_QUALITY = 100
 private const val PROBE_MS = 2_500L
 private const val NOTICE_MS = 6_000L
 private const val STALL_SECONDS = 60

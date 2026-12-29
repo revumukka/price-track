@@ -51,4 +51,6 @@
     <string name="sams_sign_out">Sign out of Sam\'s Club</string>
     <string name="sams_prices_pending_note">Item prices are still loading. The total is what you paid.</string>
     <string name="sams_prices_unavailable">Prices unavailable. Sam\'s Club didn\'t share them for this trip.</string>
+    <string name="sams_prices_ocr">Prices read from the receipt photo.</string>
+    <string name="sams_prices_ocr_check">Prices read from the receipt photo. Check them, they don\'t add up to the total.</string>
 </resources>

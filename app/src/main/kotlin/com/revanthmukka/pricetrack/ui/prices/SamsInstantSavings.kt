@@ -137,6 +137,20 @@ class SamsLookupStore
       prefs.edit { putStringSet(KEY_UNAVAILABLE, next) }
     }
 
+    private val _ocr = MutableStateFlow(prefs.getStringSet(KEY_OCR, emptySet()).orEmpty().associate { e -> e.substringBefore('|') to (e.substringAfter('|') == "check") })
+
+    /** Trips priced from a receipt photo (OCR, medium confidence): barcode to "check prices" (lines don't add up). */
+    val ocrPriced: StateFlow<Map<String, Boolean>> = _ocr.asStateFlow()
+
+    fun setOcrFlag(
+      barcode: String,
+      checkPrices: Boolean,
+    ) {
+      val next = _ocr.value + (barcode to checkPrices)
+      _ocr.value = next
+      prefs.edit { putStringSet(KEY_OCR, next.map { (k, v) -> k + "|" + if (v) "check" else "ok" }.toSet()) }
+    }
+
     /** Barcodes with a detail attempt count (to forget the ones that got their prices). */
     fun triedBarcodes(): Set<String> = prefs.all.keys.filter { it.startsWith(KEY_TRIES) }.map { it.removePrefix(KEY_TRIES) }.toSet()
 
@@ -145,6 +159,7 @@ class SamsLookupStore
       private const val KEY_IDS = "ids_"
       private const val KEY_TRIES = "detail_tries_"
       private const val KEY_UNAVAILABLE = "prices_unavailable"
+      private const val KEY_OCR = "ocr_priced"
       private const val MAX_ID = 60
       private const val MAX_IDS = 12
       private const val KEY_HISTORY = "history_v_"
