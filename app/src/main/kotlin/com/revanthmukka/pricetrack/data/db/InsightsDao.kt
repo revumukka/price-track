@@ -19,7 +19,7 @@ interface InsightsDao {
       i.itemNumber AS itemNumber, i.description AS description, (i.qty - i.returnedQty) AS qty,
       i.unitPriceCents AS unitPriceCents, i.instantSavingsCents AS instantSavingsCents, i.netUnitCents AS netUnitCents,
       i.department AS department, i.fuelQuantity AS fuelQuantity, i.fuelPriceMilli AS fuelPriceMilli,
-      r.totalCents AS receiptTotalCents
+      COALESCE(r.subtotalCents, r.totalCents) AS receiptTotalCents
     FROM receipt_items i JOIN receipts r ON r.id = i.receiptId
     WHERE r.channel != 'refund' AND i.qty - i.returnedQty > 0
     ORDER BY r.purchaseDate, i.id
