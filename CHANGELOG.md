@@ -2,6 +2,11 @@
 
 Newest first. Each release also has `docs/release-notes-vX.Y.Z.md` for its GitHub release.
 
+## 2.6.7
+
+- Insights counts a trip's total even while its item prices load.
+- Sam's Club item prices are read from each order's page.
+
 ## 2.6.6
 
 - Cleanup and polish, no feature changes.
