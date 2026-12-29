@@ -67,6 +67,9 @@ class ReceiptsViewModel
     /** Sam's trips whose prices could not be read after 3 syncs (barcodes). */
     val pricesUnavailable: StateFlow<Set<String>> = samsLookups.unavailable
 
+    /** Sam's trips priced from a receipt photo: barcode to "check prices". */
+    val ocrPriced: StateFlow<Map<String, Boolean>> = samsLookups.ocrPriced
+
     /** Readable names by item number ("Kirkland Signature Ultra Filtered Milk" for "KS ULF MLK"). */
     val readableNames: StateFlow<Map<String, String>> =
       itemInfo

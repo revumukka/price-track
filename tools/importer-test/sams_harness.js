@@ -49,7 +49,9 @@ var CFG = {
   /* 2.6.7: incremental sync, the list shows nothing; 2 saved trips still wait for prices; their order pages are server-rendered (__NEXT_DATA__). */
   'sams-pending-incremental': { start: 'home', mode: 'incremental', spa: true, emptyList: true, nextData: true },
   /* 2.6.7: the order page loads its items with getContentLayoutModules; replayed for the others with the order id swapped. */
-  'sams-detail-modules': { start: 'home', mode: 'full', spa: true, unpricedList: true, modules: true }
+  'sams-detail-modules': { start: 'home', mode: 'full', spa: true, unpricedList: true, modules: true },
+  /* 2.6.7: no structured prices on the order page: its "View receipt" image goes to the app for OCR. */
+  'sams-receipt-image': { start: 'home', mode: 'incremental', spa: true, emptyList: true, receiptImage: true }
 }[SCENARIO] || { start: 'home', mode: 'incremental' };
 var IMPORT_MODE = CFG.mode;
 var MEMBER = '1010101010101010';
@@ -205,6 +207,11 @@ function server(url, init) {
     return response(200, { payload: { products: [{ itemNumber: '980500001', productName: 'Sample Coffee', price: { finalPrice: { amount: 17.98 } },
       promotions: { instantSavings: { amount: 4.00, endDate: iso(daysAgo(-8)) } } }] } });
   }
+  if (String(url).indexOf('/receipt/') >= 0) {
+    var bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    return { status: 200, ok: true, headers: { get: function () { return 'image/png'; } }, arrayBuffer: function () { return Promise.resolve(bytes.buffer); },
+      text: function () { return Promise.resolve(''); }, clone: function () { return this; } };
+  }
   if (/signin|login/.test(String(url))) { return response(200, '{"price": 1, "x": "980500001", "password": "never"}'); }
   return response(200, '<html></html>');
 }
@@ -259,6 +266,7 @@ var DOM_ROWS = O.slice(0, 3).map(function (o) {
   row.order = o;
   return row;
 });
+var RECEIPT_LINK = el('View receipt', null, { href: ORIGIN + '/receipt/abc123.png' });
 var CLOSE = el('Close', function () { PAGE.open = null; }, { 'aria-label': 'Close' });
 var LOAD_MORE = el('Load more', function () { PAGE.shown = 3; });
 function detailText(id) {
@@ -298,6 +306,7 @@ window.document = {
     }
     if (sel.indexOf('button') >= 0) {
       if (PAGE.kind === 'home') { return MENU; }
+      if (PAGE.kind === 'detail' && CFG.receiptImage) { return [RECEIPT_LINK]; }
       if (PAGE.kind !== 'history') { return []; }
       var out = TABS.slice();
       if (SCENARIO === 'sams-dom') {
@@ -340,7 +349,7 @@ function onNavigate() {
       window.fetch(ORIGIN + MODULES_OP + 'c0ffee?variables=' + encodeURIComponent(JSON.stringify({ p13n: { userReqInfo: { orders: [{ orderId: oid }], userClientInfo: { callType: 'CLIENT', deviceType: 'mobile' } } },
         pageType: 'ORDER_DETAILS', tenant: 'SAMS', orderId: oid, reviewPageType: 'ORDER', reviewItemsLimit: 5 })), { method: 'GET', credentials: 'include', headers: { authorization: 'Bearer synthetic-site-token', 'x-apollo-operation-name': 'getContentLayoutModules' } });
       siteCalling = false;
-    } else {
+    } else if (!CFG.receiptImage) {
       siteOrderDetail(oid);
     }
     return;
@@ -476,6 +485,12 @@ function results() {
     var mreq = importer.filter(function (c) { return c.url.indexOf(MODULES_OP) >= 0; });
     check(mreq.length === 4 && mreq.every(function (c) { var v = JSON.parse(query(c.url).variables); return v.orderId === v.p13n.userReqInfo.orders[0].orderId && v.pageType === 'ORDER_DETAILS'; }), 'replay should swap the order id in both places, got ' + mreq.length);
     check(diag && diag.detailNav && diag.detailNav.source === 'op:getContentLayoutModules' && diag.detailNav.op === 'getContentLayoutModules', 'source diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 200));
+  } else if (SCENARIO === 'sams-receipt-image') {
+    var assets = messages.filter(function (m) { return m.type === 'receiptAsset'; });
+    check(assets.length === 2 && assets.every(function (a) { return a.mime === 'image/png' && a.data === 'iVBORw0KGgoBAgM=' && /^2000-1234-000[12]$/.test(a.trip); }), 'the receipt image should be posted for each trip: ' + JSON.stringify(assets).slice(0, 200));
+    check(importer.filter(function (c) { return c.url.indexOf('/receipt/') >= 0; }).length === 2, 'the image is fetched in the page');
+    check(diag && diag.detailNav && diag.detailNav.receiptAsset === 'img' && diag.detailNav.trips.every(function (t) { return t.source === 'receipt-ocr:img'; }), 'OCR diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 300));
+    check(errors.length === 0 && !!done, 'unexpected error or no done');
   } else if (SCENARIO === 'sams-filter-error') {
     var hist3 = messages.filter(function (m) { return m.type === 'history'; }).pop();
     check(hist3 && hist3.complete === false, 'a failed year filter must leave the history incomplete: ' + JSON.stringify(hist3));

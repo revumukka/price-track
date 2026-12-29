@@ -108,6 +108,33 @@ object SamsProtocol {
   fun safeState(raw: String): String =
     runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()?.toString()?.takeIf { it.length <= MAX_STATE } ?: "{}"
 
+  /** A receipt file the order page found, for on-device OCR. */
+  class ReceiptAsset(
+    val trip: String,
+    val mime: String,
+    val bytes: ByteArray,
+  )
+
+  /** {type:"receiptAsset", trip, mime, data(base64)} (at most [MAX_ASSET_BYTES]); null for anything else. */
+  fun receiptAssetOf(raw: String): ReceiptAsset? {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+    if (obj["type"]?.jsonPrimitive?.contentOrNull != "receiptAsset") return null
+    val data = obj["data"]?.jsonPrimitive?.contentOrNull ?: return null
+    if (data.length > MAX_ASSET_BYTES / 3 * 4 + 4) return null
+    val bytes = runCatching { java.util.Base64.getDecoder().decode(data) }.getOrNull() ?: return null
+    val trip = obj["trip"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    return ReceiptAsset(trip, obj["mime"]?.jsonPrimitive?.contentOrNull.orEmpty().take(60), bytes).takeIf { trip.isNotBlank() && bytes.isNotEmpty() }
+  }
+
+  /** {type:"renderRequest", trip}: the app should photograph the order page. */
+  fun renderRequestOf(raw: String): String? {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+    if (obj["type"]?.jsonPrimitive?.contentOrNull != "renderRequest") return null
+    return obj["trip"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+  }
+
+  const val MAX_ASSET_BYTES = 4 * 1024 * 1024
+
   /** The data of a {type:"state"} message, null for any other message. */
   fun stateOf(raw: String): JsonObject? {
     val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
