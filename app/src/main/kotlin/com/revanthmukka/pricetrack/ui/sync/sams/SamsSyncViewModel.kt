@@ -343,7 +343,7 @@ class SamsSyncViewModel
       if (trip.length < MIN_BARCODE) return
       viewModelScope.launch {
         val page = runCatching { ocr.recognize(bytes) }.getOrNull()
-        val scan = page?.let { com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText.parse(it.fullText) }
+        val scan = page?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.revanthmukka.pricetrack.domain.receipt.SamsReceiptText.parse(p.fullText) } }
         if (scan == null || scan.items.isEmpty()) {
           ocrDiag(trip, kind, 0, 0, false, if (page == null) "no text" else "no item lines")
           return@launch
@@ -454,12 +454,16 @@ class SamsSyncViewModel
     fun onBridgeMessage(raw: String) {
       lastMessageAt = System.currentTimeMillis()
       if (_state.value.stalledSeconds != 0) _state.update { it.copy(stalledSeconds = 0) }
-      SamsProtocol.receiptAssetOf(raw)?.let { asset ->
-        if (asset.mime.contains("pdf")) {
-          // PDFs are not read here: photograph the order page instead.
-          viewModelScope.launch { renders.send(asset.trip) }
-        } else {
-          readReceipt(asset.trip, asset.bytes, "img")
+      // A receipt image (up to 4 MB of base64) is decoded off the main thread.
+      if (raw.contains("\"receiptAsset\"")) {
+        viewModelScope.launch {
+          val asset = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { SamsProtocol.receiptAssetOf(raw) } ?: return@launch
+          if (asset.mime.contains("pdf")) {
+            // PDFs are not read here: photograph the order page instead.
+            renders.send(asset.trip)
+          } else {
+            readReceipt(asset.trip, asset.bytes, "img")
+          }
         }
         return
       }

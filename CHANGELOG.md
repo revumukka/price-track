@@ -2,6 +2,10 @@
 
 Newest first. Each release also has `docs/release-notes-vX.Y.Z.md` for its GitHub release.
 
+## 2.6.9
+
+- Receipt photo reading for Sam's Club now runs in the background, so the app stays smooth.
+
 ## 2.6.8
 
 - When Sam's Club hides item prices, they're read from the receipt image on your phone.

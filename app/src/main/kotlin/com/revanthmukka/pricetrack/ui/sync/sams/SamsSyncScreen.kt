@@ -113,7 +113,13 @@ fun SamsSyncScreen(
     launch { viewModel.scriptFlow.collect { s -> view.evaluateJavascript(s.js) { result -> viewModel.onInjectResult(s.tag, result) } } }
     launch { viewModel.navigationFlow.collect { view.loadUrl(it) } }
     // No receipt file: photograph what the order page shows, for on-device OCR (memory only).
-    launch { viewModel.renderFlow.collect { trip -> viewModel.onRendered(trip, snapshotPng(view)) } }
+    launch {
+      viewModel.renderFlow.collect { trip ->
+        // Draw on the main thread, compress off it.
+        val bitmap = snapshot(view)
+        viewModel.onRendered(trip, bitmap?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { pngOf(it) } })
+      }
+    }
     // Single-page navigations don't always fire page callbacks, so look again every few seconds.
     while (true) {
       probe(view) { host, path, result -> onPage(host, path, result, false) }
@@ -394,11 +400,17 @@ private fun probe(
   view.evaluateJavascript(SamsProtocol.PAGE_PROBE) { result -> onResult(host, uri?.path, result?.trim('"')) }
 }
 
-private fun snapshotPng(view: WebView): ByteArray? {
+@androidx.annotation.MainThread
+private fun snapshot(view: WebView): android.graphics.Bitmap? {
   if (view.width <= 0 || view.height <= 0) return null
-  val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
-  return try {
-    view.draw(android.graphics.Canvas(bitmap))
+  val bitmap = androidx.core.graphics.createBitmap(view.width, view.height)
+  view.draw(android.graphics.Canvas(bitmap))
+  return bitmap
+}
+
+@androidx.annotation.WorkerThread
+private fun pngOf(bitmap: android.graphics.Bitmap): ByteArray =
+  try {
     java.io.ByteArrayOutputStream().use { out ->
       bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, PNG_QUALITY, out)
       out.toByteArray()
@@ -406,7 +418,6 @@ private fun snapshotPng(view: WebView): ByteArray? {
   } finally {
     bitmap.recycle()
   }
-}
 
 private const val PNG_QUALITY = 100
 private const val PROBE_MS = 2_500L
