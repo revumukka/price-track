@@ -98,7 +98,8 @@
     var cap = store();
     // A site API answered with JSON: the page is not behind a human check.
     if (!entry || (entry.status >= 200 && entry.status < 300)) { cap.okAt = Date.now(); cap.okCount = (cap.okCount || 0) + 1; }
-    if (entry && HISTORY_TEXT.test(text)) {
+    // Order pages: keep the body of any orders GraphQL call (its keys are not known yet).
+    if (entry && (HISTORY_TEXT.test(text) || /\/orchestra\/orders\/graphql\//i.test(String(entry.url)))) {
       var json;
       try { json = JSON.parse(text); } catch (e) { json = null; }
       if (json) {

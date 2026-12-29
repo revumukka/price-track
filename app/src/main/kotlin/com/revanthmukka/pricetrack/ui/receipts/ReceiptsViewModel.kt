@@ -62,7 +62,11 @@ class ReceiptsViewModel
     private val savedState: SavedStateHandle,
     private val clock: Clock,
     itemInfo: com.revanthmukka.pricetrack.data.repo.ItemInfoRepository,
+    samsLookups: com.revanthmukka.pricetrack.ui.prices.SamsLookupStore,
   ) : ViewModel() {
+    /** Sam's trips whose prices could not be read after 3 syncs (barcodes). */
+    val pricesUnavailable: StateFlow<Set<String>> = samsLookups.unavailable
+
     /** Readable names by item number ("Kirkland Signature Ultra Filtered Milk" for "KS ULF MLK"). */
     val readableNames: StateFlow<Map<String, String>> =
       itemInfo

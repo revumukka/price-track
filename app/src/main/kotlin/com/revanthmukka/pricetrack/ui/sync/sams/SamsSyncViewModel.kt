@@ -159,6 +159,7 @@ class SamsSyncViewModel
     private var lastLive: JsonElement? = null
     private var lastSummary: com.revanthmukka.pricetrack.data.repo.ImportSummary? = null
     private var importState = "{}"
+    private var pendingCount = 0
     private var blockedCount = 0
     private val diagHistory = ArrayDeque<JsonElement>()
     private val logLines = ArrayDeque<String>()
@@ -267,6 +268,7 @@ class SamsSyncViewModel
           accounts.resetHistory(id)
           lookupStore.setHistoryVersion(id, HISTORY_VERSION)
         }
+        importState = pendingState(id)
         inject("start")
       }
       startWatchdog()
@@ -276,6 +278,47 @@ class SamsSyncViewModel
       val id = _state.value.accountId ?: AccountEntity.DEFAULT_ID
       val plan = receipts.syncPlan(id, StoreIds.SAMS_CLUB)
       return SamsProtocol.script(documents.asset("sams_receipts.js"), attempt, plan.plan.mode, plan.plan.since, plan.known, importState)
+    }
+
+    /**
+     * Trips of this account whose lines still wait for prices, for the importer to open on every sync
+     * (incremental too). Each sync counts one attempt per trip; after [SamsLookupStore.MAX_DETAIL_ATTEMPTS]
+     * the trip is marked "Prices unavailable" and left alone.
+     */
+    private suspend fun pendingState(accountId: Long): String {
+      val pending = receipts.pendingPriceBarcodes(accountId, StoreIds.SAMS_CLUB)
+      // Trips that got their prices: forget their attempts.
+      (lookupStore.triedBarcodes() - pending.toSet()).forEach {
+        lookupStore.setDetailAttempts(it, 0)
+        lookupStore.setUnavailable(it, false)
+      }
+      val entries =
+        pending.take(MAX_PENDING).mapNotNull { barcode ->
+          val tries = lookupStore.detailAttempts(barcode)
+          if (tries >= com.revanthmukka.pricetrack.ui.prices.SamsLookupStore.MAX_DETAIL_ATTEMPTS) {
+            lookupStore.setUnavailable(barcode, true)
+            return@mapNotNull null
+          }
+          lookupStore.setDetailAttempts(barcode, tries + 1)
+          val ids = lookupStore.ids(barcode).ifEmpty { mapOf("displayId" to barcode) }
+          buildJsonObject {
+            put("id", JsonPrimitive(barcode))
+            put("ids", JsonObject(ids.mapValues { JsonPrimitive(it.value) }))
+            put("tries", JsonPrimitive(tries + 1))
+          }
+        }
+      pendingCount = entries.size
+      return if (entries.isEmpty()) "{}" else buildJsonObject { put("pending", JsonArray(entries)) }.toString()
+    }
+
+    /** Remembers every id kind of the orders the page posted (for order pages on later syncs). */
+    private fun rememberIds(list: List<JsonElement>) {
+      list.forEach { e ->
+        val pt = (e as? JsonObject)?.get("_pt") as? JsonObject ?: return@forEach
+        val id = (pt["id"] as? JsonPrimitive)?.content ?: return@forEach
+        val ids = (pt["ids"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.let { k to it } }?.toMap().orEmpty()
+        lookupStore.saveIds(id, ids)
+      }
     }
 
     private suspend fun inject(trigger: String) {
@@ -357,6 +400,7 @@ class SamsSyncViewModel
         is BridgeMessage.Receipts -> {
           _state.update { it.copy(received = it.received + msg.receipts.size) }
           batcher?.let { b -> viewModelScope.launch { b.add(msg.receipts) } }
+          rememberIds(msg.receipts)
         }
         is BridgeMessage.History -> {
           val id = _state.value.accountId ?: return
@@ -504,6 +548,8 @@ class SamsSyncViewModel
         put("injections", JsonArray(injectLog.toList()))
         put("pageEvents", JsonArray(pageEvents.toList()))
         put("autoRetriedAfterCheck", JsonPrimitive(autoRetried))
+        put("pendingTripsPassed", JsonPrimitive(pendingCount))
+        put("pricesUnavailable", JsonPrimitive(lookupStore.unavailable.value.size))
         lastSummary?.let { sum ->
           put(
             "save",
@@ -545,7 +591,8 @@ class SamsSyncViewModel
       const val STOP_GRACE_MS = 15_000L
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 35_000L
-      const val MAX_INJECTIONS = 10
+      const val MAX_INJECTIONS = 20
+      const val MAX_PENDING = 40
       const val MAX_WARNINGS = 8
       const val HISTORY_VERSION = 2
       const val MAX_EVENTS = 20

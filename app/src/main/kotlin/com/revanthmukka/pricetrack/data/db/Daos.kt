@@ -41,6 +41,17 @@ interface ReceiptDao {
     store: String,
   ): java.time.LocalDate?
 
+  /** This account's receipts at [store] that still have $0 lines (prices pending), newest first. */
+  @Query(
+    "SELECT r.barcode FROM receipts r WHERE r.accountId = :accountId AND r.store = :store AND r.barcode != '' AND " +
+      "EXISTS (SELECT 1 FROM receipt_items ri WHERE ri.receiptId = r.id AND ri.unitPriceCents = 0 AND ri.returnedQty < ri.qty) " +
+      "ORDER BY r.purchaseDate DESC",
+  )
+  suspend fun pendingPriceBarcodes(
+    accountId: Long,
+    store: String,
+  ): List<String>
+
   /** Item numbers of a store's purchases still inside their adjustment window (not fully returned), newest first. */
   @Query(
     "SELECT ri.itemNumber FROM receipt_items ri JOIN receipts r ON r.id = ri.receiptId " +

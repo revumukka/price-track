@@ -45,7 +45,11 @@ var CFG = {
   /* 2.6.2: one year filter fails: the history must not be marked complete. */
   'sams-filter-error': { start: 'home', mode: 'full', spa: true, failYear: 'year-1' },
   /* 2.6.5: the list has no prices; the importer opens an order page (full load), reads the site's detail call, repeats it for the rest. */
-  'sams-detail-nav': { start: 'home', mode: 'full', spa: true, unpricedList: true }
+  'sams-detail-nav': { start: 'home', mode: 'full', spa: true, unpricedList: true },
+  /* 2.6.7: incremental sync, the list shows nothing; 2 saved trips still wait for prices; their order pages are server-rendered (__NEXT_DATA__). */
+  'sams-pending-incremental': { start: 'home', mode: 'incremental', spa: true, emptyList: true, nextData: true },
+  /* 2.6.7: the order page loads its items with getContentLayoutModules; replayed for the others with the order id swapped. */
+  'sams-detail-modules': { start: 'home', mode: 'full', spa: true, unpricedList: true, modules: true }
 }[SCENARIO] || { start: 'home', mode: 'incremental' };
 var IMPORT_MODE = CFG.mode;
 var MEMBER = '1010101010101010';
@@ -81,6 +85,15 @@ var ORCH = [kind(orch(1, 2, [[1, 'SAMPLE BREAD', 3.98]]), 'in-club', 2), kind(or
   kind(orch(3, 300, [[4, 'SAMPLE TENT', 99.0]]), 'online', 300), kind(orch(4, 400, [[5, 'UNLEADED', 36.24]]), 'fuel', 400), kind(orch(5, 500, [[6, 'SAMPLE CHAIR', 45.0]]), 'in-club', 500)];
 function dayDiffOrch(o) { return o._days; }
 var DETAIL_OP = '/orchestra/cph/graphql/getOrderDetails/';
+var MODULES_OP = '/orchestra/orders/graphql/getContentLayoutModules/';
+var NEXT_DATA = null;
+var IMPORT_STATE = CFG.emptyList ? { pending: [1, 2].map(function (n) { return { id: '2000-1234-000' + n, ids: { displayId: '2000-1234-000' + n, id: '2000123400' + n }, tries: 1 }; }) } : {};
+function fullOrder(id) {
+  var src = ORCH.filter(function (o) { return o.id === id; })[0];
+  if (!src) { return null; }
+  var c = JSON.parse(JSON.stringify(src)); delete c._kind; delete c._days;
+  return c;
+}
 /* The list's item shape (no prices, no Sam's item number; in-club items may have no catalog id). */
 function listForm(o) {
   o.groups.forEach(function (g) {
@@ -148,7 +161,7 @@ function server(url, init) {
     var input = vars.input || {};
     var f = (input.filterIds || [])[0] || 'all';
     if (CFG.failYear && f === CFG.failYear && !siteCalling) { return response(500, '{"errors":[{"message":"internal"}]}'); }
-    var pool = ORCH.filter(function (o) {
+    var pool = CFG.emptyList ? [] : ORCH.filter(function (o) {
       var age = dayDiffOrch(o);
       if (f === 'all') { return true; }
       var y = /^year-(\d)$/.exec(f);
@@ -167,6 +180,12 @@ function server(url, init) {
         { label: 'Fuel', singleChoiceFilters: [{ id: 'fuel', label: 'Fuel' }] }],
       pageInfo: { nextPageCursor: next, prevPageCursor: null }, orders: pool.slice(start, start + size).map(function (o) { var c = JSON.parse(JSON.stringify(o)); delete c._kind; delete c._days; return CFG.unpricedList ? listForm(c) : c; }),
       searchInfo: { term: null } } } });
+  }
+  if (String(url).indexOf(MODULES_OP) >= 0) {
+    var mv = JSON.parse(query(url).variables || '{}');
+    var inner = mv.p13n && mv.p13n.userReqInfo && mv.p13n.userReqInfo.orders[0].orderId;
+    if (inner !== mv.orderId) { return response(400, '{"errors":[{"message":"mismatch"}]}'); }
+    return response(200, { data: { contentLayout: { modules: [{ name: 'Banner', configs: { title: 'Hi' } }, { name: 'OrderItems', configs: { orderDetails: fullOrder(mv.orderId) } }] } } });
   }
   if (String(url).indexOf(DETAIL_OP) >= 0) {
     var dv = JSON.parse(query(url).variables || '{}');
@@ -270,6 +289,7 @@ window.document = {
     return 'Purchase History\nIn-Club\nOnline\n' + rows + (PAGE.open ? '\n' + detailText(PAGE.open) : '');
   } },
   querySelector: function (sel) { return PAGE.kind === 'signedout' && sel.indexOf('password') >= 0 ? {} : null; },
+  getElementById: function (id) { return id === '__NEXT_DATA__' && PAGE.kind === 'detail' && NEXT_DATA ? { textContent: NEXT_DATA } : null; },
   querySelectorAll: function (sel) {
     if (sel === 'a[href]') { return PAGE.kind === 'home' ? MENU : []; }
     if (sel === 'h1, h2') { return PAGE.kind === 'history' ? [{ innerText: 'Purchase History' }] : []; }
@@ -312,7 +332,17 @@ function onNavigate() {
     // A full load: a new document with an empty capture, and the order page loads its own detail.
     window.__ptSamsCaptured = undefined;
     PAGE.kind = 'detail';
-    siteOrderDetail(decodeURIComponent(nav.url.split('/en/orders/')[1]));
+    var oid = decodeURIComponent(nav.url.split('/en/orders/')[1]);
+    if (CFG.nextData) {
+      NEXT_DATA = JSON.stringify({ props: { pageProps: { initialData: { data: { order: fullOrder(oid) } } } }, page: '/orders/[id]' });
+    } else if (CFG.modules) {
+      siteCalling = true;
+      window.fetch(ORIGIN + MODULES_OP + 'c0ffee?variables=' + encodeURIComponent(JSON.stringify({ p13n: { userReqInfo: { orders: [{ orderId: oid }], userClientInfo: { callType: 'CLIENT', deviceType: 'mobile' } } },
+        pageType: 'ORDER_DETAILS', tenant: 'SAMS', orderId: oid, reviewPageType: 'ORDER', reviewItemsLimit: 5 })), { method: 'GET', credentials: 'include', headers: { authorization: 'Bearer synthetic-site-token', 'x-apollo-operation-name': 'getContentLayoutModules' } });
+      siteCalling = false;
+    } else {
+      siteOrderDetail(oid);
+    }
     return;
   }
   PAGE.kind = 'history';
@@ -431,6 +461,21 @@ function results() {
     check(dreq.length === 4 && dvars.every(function (v) { return v.includeTax === true && /^2000123400\d$/.test(v.orderId); }), 'the detail call should be repeated for the other 4 with only the id changed');
     check(diag && diag.detailNav && diag.detailNav.worked === true && diag.detailNav.op === 'getOrderDetails' && diag.detailNav.priced === 5, 'detail diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 200));
     check(messages.some(function (m) { return m.type === 'state' && m.data.pending && m.data.pending.length === 5; }), 'pending trips should be handed to the app');
+  } else if (SCENARIO === 'sams-pending-incremental') {
+    check(errors.length === 0 && !!done, 'unexpected error or no done: ' + JSON.stringify(errors).slice(0, 200));
+    check(['2000-1234-0001', '2000-1234-0002'].every(function (k) { return byId[k] && pricedCount(byId[k]) >= 1; }), 'both pending trips should be priced: ' + Object.keys(byId).join(','));
+    var pnavs = messages.filter(function (m) { return m.type === 'navigate'; }).map(function (m) { return m.url.replace(ORIGIN, ''); });
+    check(pnavs.filter(function (u) { return u.indexOf('/en/orders/') === 0; }).length === 2, 'one order page per pending trip: ' + JSON.stringify(pnavs));
+    check(assigned[assigned.length - 1] === ORIGIN + '/en/orders', 'should go back to the orders list at the end');
+    check(diag && diag.detailNav && diag.detailNav.source === '__NEXT_DATA__' && diag.detailNav.trips.length === 2 && diag.detailNav.trips.every(function (t) { return t.priced && /^…/.test(t.trip); }), 'trip diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 300));
+    check(diag && diag.detailNav.nextDataPath && diag.detailNav.nextDataPath.join('/') === 'props/pageProps/initialData/data/order', 'path to the order in __NEXT_DATA__');
+  } else if (SCENARIO === 'sams-detail-modules') {
+    check(errors.length === 0 && !!done, 'unexpected error or no done: ' + JSON.stringify(errors).slice(0, 200));
+    var mids = Object.keys(byId);
+    check(mids.length === 5 && mids.every(function (k) { return pricedCount(byId[k]) >= 1; }), 'every trip priced: ' + mids.map(function (k) { return k + '=' + pricedCount(byId[k]); }).join(','));
+    var mreq = importer.filter(function (c) { return c.url.indexOf(MODULES_OP) >= 0; });
+    check(mreq.length === 4 && mreq.every(function (c) { var v = JSON.parse(query(c.url).variables); return v.orderId === v.p13n.userReqInfo.orders[0].orderId && v.pageType === 'ORDER_DETAILS'; }), 'replay should swap the order id in both places, got ' + mreq.length);
+    check(diag && diag.detailNav && diag.detailNav.source === 'op:getContentLayoutModules' && diag.detailNav.op === 'getContentLayoutModules', 'source diagnostics: ' + JSON.stringify(diag && diag.detailNav).slice(0, 200));
   } else if (SCENARIO === 'sams-filter-error') {
     var hist3 = messages.filter(function (m) { return m.type === 'history'; }).pop();
     check(hist3 && hist3.complete === false, 'a failed year filter must leave the history incomplete: ' + JSON.stringify(hist3));

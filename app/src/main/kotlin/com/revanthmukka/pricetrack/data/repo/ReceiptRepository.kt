@@ -165,6 +165,12 @@ class ReceiptRepository
     /** Item numbers of [store] purchases still inside their adjustment window, newest first. */
     suspend fun openItemNumbers(store: String): List<String> = dao.openItemNumbers(store, LocalDate.now(clock))
 
+    /** Receipts of [accountId] at [store] whose lines still wait for prices. */
+    suspend fun pendingPriceBarcodes(
+      accountId: Long,
+      store: String,
+    ): List<String> = dao.pendingPriceBarcodes(accountId, store)
+
     fun observeCostcoCounts() = dao.observeCostcoCounts()
 
     fun observeAccountCounts() = dao.observeAccountCounts()
@@ -357,8 +363,9 @@ class ReceiptRepository
           if (item.unitPriceCents > 0) {
             dao.updateItem(
               match.copy(
-                itemNumber = item.itemNumber,
-                idType = item.idType ?: Stores[receipt.store]?.primaryIdType ?: match.idType,
+                // A line read only by name (rendered rows) keeps the id it already had.
+                itemNumber = if (item.itemNumber.startsWith("name:")) match.itemNumber else item.itemNumber,
+                idType = if (item.itemNumber.startsWith("name:")) match.idType else item.idType ?: Stores[receipt.store]?.primaryIdType ?: match.idType,
                 description = item.description.ifBlank { match.description },
                 qty = item.qty,
                 unitPriceCents = item.unitPriceCents,
