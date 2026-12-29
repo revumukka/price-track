@@ -218,7 +218,8 @@ fun categoryDetail(
   val (filter, _) = effectiveFilter(lines, accounts, requested)
   val categorize = categorizer(overrides, info)
   val newestFirst = compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId }
-  val filtered = filter.apply(lines, today)
+  // Items and categories only trust priced lines ($0 "price pending" lines wait in Unpriced).
+  val filtered = filter.apply(lines, today).filter { !it.awaitingPrice }
   val inCategory =
     if (category == REVIEW_QUEUE) {
       // An item is reviewed as a whole, from its latest purchase.
@@ -271,14 +272,14 @@ fun insightsState(
   val (filter, stores) = effectiveFilter(lines, accounts, requested)
   val categorizer = categorizer(overrides, info)
   val scoped = filter.allTime(lines)
-  val histories = RepeatPurchases.priceHistories(scoped)
+  val histories = RepeatPurchases.priceHistories(scoped.filter { !it.awaitingPrice })
   // Latest description per item, then its readable name.
   val latest = HashMap<ItemKey, PurchaseLine>()
   scoped.forEach { l -> latest.merge(l.key, l) { a, b -> if (compareValuesBy(a, b, { it.date }, { it.lineId }) >= 0) a else b } }
   val inPeriod = filter.apply(lines, today)
   val reviewCount =
     inPeriod
-      .filter { !it.fuelLine }
+      .filter { !it.fuelLine && !it.awaitingPrice }
       .groupBy { it.key }
       .count { (_, l) ->
         val last = l.maxWith(compareBy<PurchaseLine> { it.date }.thenBy { it.lineId })
@@ -308,7 +309,7 @@ fun itemDetail(
   deals: List<DealEntity>,
   info: Map<String, ItemInfoEntity> = emptyMap(),
 ): ItemDetail? {
-  val purchases = lines.filter { it.key == key }.sortedWith(compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId })
+  val purchases = lines.filter { it.key == key && !it.awaitingPrice }.sortedWith(compareByDescending<PurchaseLine> { it.date }.thenByDescending { it.lineId })
   val latest = purchases.firstOrNull() ?: return null
   val categorizer = categorizer(overrides, info)
   val category = categorizer.categorize(latest)

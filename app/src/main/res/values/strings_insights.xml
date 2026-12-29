@@ -61,4 +61,8 @@
     <string name="insights_deals">Deals</string>
     <string name="insights_no_deals">No deals seen for this item.</string>
     <string name="insights_deal_off">%1$s off</string>
+    <plurals name="insights_unpriced_note">
+        <item quantity="one">%d item waiting for a price</item>
+        <item quantity="other">%d items waiting for prices</item>
+    </plurals>
 </resources>

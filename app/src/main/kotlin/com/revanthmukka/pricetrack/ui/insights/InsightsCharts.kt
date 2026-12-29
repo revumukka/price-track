@@ -58,6 +58,8 @@ fun Donut(
   size: Dp = 140.dp,
   /** Tapped slice index; TalkBack users open categories from the rows under the chart instead. */
   onSlice: ((Int) -> Unit)? = null,
+  /** Per-slice colors; missing ones fall back to [sliceColor]. */
+  colors: List<Color>? = null,
 ) {
   val track = MaterialTheme.colorScheme.surfaceContainerHighest
   val total = values.sum().coerceAtLeast(1).toFloat()
@@ -81,7 +83,7 @@ fun Donut(
       val sweep = 360f * v / total
       if (sweep > 0f) {
         // A hairline gap keeps neighbouring slices apart.
-        drawArc(sliceColor(i), start, (sweep - 0.8f).coerceAtLeast(0.4f), useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
+        drawArc(colors?.getOrNull(i) ?: sliceColor(i), start, (sweep - 0.8f).coerceAtLeast(0.4f), useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke))
       }
       start += sweep
     }

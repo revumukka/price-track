@@ -32,12 +32,17 @@ data class PurchaseLine(
   val fuelQuantity: Double? = null,
   /** Fuel price per gallon in thousandths of a dollar. */
   val fuelPriceMilli: Long? = null,
+  /** The receipt's own total (Sam's orders list $0 "price pending" lines but a real total); null when unknown. */
+  val receiptTotalCents: Long? = null,
 ) {
   val totalCents: Long get() = netUnitCents * qty
   val online: Boolean get() = channel == CHANNEL_ONLINE
 
   /** A gas station line (the receipt channel says so, or it carries a fuel quantity). */
   val fuelLine: Boolean get() = channel == CHANNEL_GAS || fuelQuantity != null
+
+  /** A $0 placeholder whose price isn't known yet (not a fuel line; refunds and returns never get here). */
+  val awaitingPrice: Boolean get() = unitPriceCents == 0L && netUnitCents == 0L && !fuelLine
   val key: ItemKey get() = ItemKey(store, itemNumber.ifBlank { description.trim().uppercase() })
 
   companion object {
@@ -164,6 +169,8 @@ data class SpendingStats(
   val instantSavingsCents: Long,
   /** Price adjustments refunded (adjusted claims). */
   val recoveredCents: Long,
+  /** Distinct items on trips in the period still waiting for a price (left out of item lists). */
+  val unpricedItems: Int = 0,
 ) {
   val isEmpty: Boolean get() = trips == 0 && gas.fillUps == 0
   val savingsCents: Long get() = instantSavingsCents + recoveredCents
@@ -188,26 +195,32 @@ data class SpendingStats(
 
       fun category(l: PurchaseLine) = categories.getOrPut(l.lineId) { categoryOf(l) }
       val (gasLines, shop) = lines.partition { category(it) == Categories.GAS }
-      val total = shop.sumOf { it.totalCents }
-      val trips = shop.distinctTrips()
-      val (onlineLines, storeLines) = shop.partition { it.online }
+      val shopTrips = trips(shop)
+      val total = shopTrips.sumOf { it.spend }
+      val trips = shopTrips.size
+      val (onlineTrips, storeTrips) = shopTrips.partition { it.first.online }
       val current = YearMonth.from(today)
       val perMonth =
-        trendLines
-          .filter { categoryOf(it) != Categories.GAS }
-          .groupBy { YearMonth.from(it.date) }
-          .mapValues { (_, l) -> l.sumOf { it.totalCents } }
-      val items = shop.groupBy { it.key }.map { (key, l) -> itemTotal(key, l) }
+        trips(trendLines.filter { categoryOf(it) != Categories.GAS })
+          .groupBy { YearMonth.from(it.first.date) }
+          .mapValues { (_, t) -> t.sumOf { it.spend } }
+      // Item-level numbers only trust priced lines; the rest of each trip's spend is "Unpriced".
+      val (waiting, priced) = shop.partition { it.awaitingPrice }
+      val items = priced.groupBy { it.key }.map { (key, l) -> itemTotal(key, l) }
+      val unpriced = shopTrips.sumOf { (it.spend - it.pricedCents).coerceAtLeast(0) }
+      val categorySlices =
+        (slices(priced, ::category) { l -> l.sumOf { it.qty } } + listOfNotNull(Slice(Categories.UNPRICED, unpriced, waiting.sumOf { it.qty }).takeIf { unpriced > 0 }))
+          .sortedWith(compareByDescending<Slice<String>> { it.cents }.thenBy { it.key })
       return SpendingStats(
         totalCents = total,
         trips = trips,
         avgBasketCents = if (trips == 0) 0 else Money.divide(total, trips),
-        byMember = slices(shop, { it.accountId }) { it.distinctTrips() },
-        byWarehouse = slices(shop, { WarehouseKey(it.store, if (it.online) "" else it.warehouseName.trim(), it.online) }) { it.distinctTrips() },
-        inStore = Slice(false, storeLines.sumOf { it.totalCents }, storeLines.distinctTrips()),
-        online = Slice(true, onlineLines.sumOf { it.totalCents }, onlineLines.distinctTrips()),
+        byMember = tripSlices(shopTrips) { it.accountId },
+        byWarehouse = tripSlices(shopTrips) { WarehouseKey(it.store, if (it.online) "" else it.warehouseName.trim(), it.online) },
+        inStore = Slice(false, storeTrips.sumOf { it.spend }, storeTrips.size),
+        online = Slice(true, onlineTrips.sumOf { it.spend }, onlineTrips.size),
         gas = gas(gasLines),
-        categories = slices(shop, ::category) { l -> l.sumOf { it.qty } },
+        categories = categorySlices,
         topItems = items.sortedWith(compareByDescending<ItemTotal> { it.cents }.thenBy { it.description }),
         frequent =
           items
@@ -216,8 +229,38 @@ data class SpendingStats(
         months = (MONTHS - 1 downTo 0).map { back -> current.minusMonths(back.toLong()).let { MonthTotal(it, perMonth[it] ?: 0) } },
         instantSavingsCents = lines.sumOf { it.instantSavingsCents * it.qty },
         recoveredCents = claims.sumOf { it.refundCents },
+        unpricedItems = waiting.mapTo(HashSet()) { it.key }.size,
       )
     }
+
+    /** One receipt: its first line (for date, store, member, channel), what it cost, and its priced lines' sum. */
+    private class Trip(
+      val first: PurchaseLine,
+      val spend: Long,
+      val pricedCents: Long,
+    )
+
+    /**
+     * A trip costs the sum of its lines, or the receipt total when some line is still waiting for a
+     * price (and the receipt has a total).
+     */
+    fun tripSpend(lines: List<PurchaseLine>): Long {
+      val priced = lines.filter { !it.awaitingPrice }.sumOf { it.totalCents }
+      val receiptTotal = lines.firstNotNullOfOrNull { it.receiptTotalCents }
+      return if (receiptTotal != null && lines.any { it.awaitingPrice }) receiptTotal else priced
+    }
+
+    private fun trips(lines: List<PurchaseLine>): List<Trip> =
+      lines.groupBy { it.receiptId }.map { (_, l) -> Trip(l.first(), tripSpend(l), l.filter { !it.awaitingPrice }.sumOf { it.totalCents }) }
+
+    private fun <K> tripSlices(
+      trips: List<Trip>,
+      key: (PurchaseLine) -> K,
+    ): List<Slice<K>> =
+      trips
+        .groupBy { key(it.first) }
+        .map { (k, t) -> Slice(k, t.sumOf { it.spend }, t.size) }
+        .sortedWith(compareByDescending<Slice<K>> { it.cents }.thenBy { it.key.toString() })
 
     private fun List<PurchaseLine>.distinctTrips(): Int = mapTo(HashSet()) { it.receiptId }.size
 

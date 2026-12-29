@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -209,6 +210,22 @@ class CategorizationUiTest {
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/categorization-report.png")
     compose.onNodeWithText("Copy").performClick()
     assertTrue(copied, copied.contains("COSTCO: 10") && copied.contains("Needs review: 12.5%") && copied.contains("0.12  Example Mystery Item"))
+  }
+
+  @Test
+  @Config(qualifiers = "w344dp-h882dp-xxhdpi")
+  fun unpriced_trip_counts_its_total_and_says_items_are_waiting() {
+    fun pending(
+      item: String,
+      desc: String,
+    ) = PurchaseLine(id++, 50, today.minusDays(1), "samsclub", "warehouse", "SAMPLE TOWN", "1", 1, item, desc, 1, 0, 0, 0, receiptTotalCents = 12_345)
+    val sams = listOf(pending("name:A", "KS WTR 40PK"), pending("name:B", "ORG BANANAS"), pending("name:C", "KS PPR TWL"))
+    val priced = listOf(line("5001", "KS ULF MLK", 2, 1_099, 51), line("5002", "KS SHRD CHS", 2, 1_299, 51))
+    val state = insightsState(sams + priced, emptyMap(), emptyList(), listOf(me), InsightsFilter(), today)
+    compose.setContent { Themed { InsightsContent(state, InsightsActions()) } }
+    compose.onAllNodesWithText("$147.43")[0].assertIsDisplayed()
+    compose.onNodeWithText(Categories.UNPRICED).performScrollTo().assertIsDisplayed()
+    compose.onAllNodesWithText("3 items waiting for prices")[0].performScrollTo().assertIsDisplayed()
   }
 
   @Test

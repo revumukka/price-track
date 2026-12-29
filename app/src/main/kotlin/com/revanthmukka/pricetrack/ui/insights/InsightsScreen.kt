@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.pricetrack.R
 import com.revanthmukka.pricetrack.data.db.AccountEntity
 import com.revanthmukka.pricetrack.domain.Money
+import com.revanthmukka.pricetrack.domain.insights.Categories
 import com.revanthmukka.pricetrack.domain.insights.ItemKey
 import com.revanthmukka.pricetrack.domain.insights.ItemTotal
 import com.revanthmukka.pricetrack.domain.insights.Period
@@ -495,7 +496,12 @@ private fun CategoriesCard(
         null
       },
   ) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Donut(slices.map { it.cents }, summary, onSlice = { onOpen(slices[it].key) }) }
+    // Unpriced (trip totals not yet split into items) is gray and opens nothing.
+    val gray = MaterialTheme.colorScheme.outline
+    val colors = slices.mapIndexed { i, s -> if (s.key == Categories.UNPRICED) gray else sliceColor(i) }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+      Donut(slices.map { it.cents }, summary, onSlice = { i -> slices[i].key.takeIf { it != Categories.UNPRICED }?.let(onOpen) }, colors = colors)
+    }
     // The accessible version of the chart: every category, biggest first.
     slices.take(shown).forEachIndexed { i, s ->
       ShareRow(
@@ -503,17 +509,30 @@ private fun CategoriesCard(
         caption = pluralStringResource(R.plurals.insights_units, s.count, s.count),
         cents = s.cents,
         fraction = s.cents.toFloat() / total,
-        color = sliceColor(i),
+        color = colors[i],
         dot = true,
-        onClick = { onOpen(s.key) },
+        onClick = if (s.key == Categories.UNPRICED) null else ({ onOpen(s.key) }),
       )
     }
     ShowMore(slices.size, shown) { shown += PAGE_STEP }
+    UnpricedNote(stats)
     state.report?.let { r ->
       TextButton(onClick = { reporting = true }) { Text(stringResource(R.string.categories_report)) }
       if (reporting) CategorizationReportDialog(r, onCopy = actions.onCopyReport, onDismiss = { reporting = false })
     }
   }
+}
+
+/** "3 items waiting for prices": their lines are $0 until the store posts prices, so item lists skip them. */
+@Composable
+private fun UnpricedNote(stats: SpendingStats) {
+  val n = stats.unpricedItems
+  if (n <= 0) return
+  Text(
+    pluralStringResource(R.plurals.insights_unpriced_note, n, n),
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
 }
 
 private fun percent(
@@ -687,6 +706,7 @@ private fun ItemListCard(
 ) {
   var shown by rememberSaveable(title) { mutableIntStateOf(PAGE) }
   SectionCard(title) {
+    state.stats?.let { UnpricedNote(it) }
     items.take(shown).forEach { item ->
       ItemRow(item.key, actions) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

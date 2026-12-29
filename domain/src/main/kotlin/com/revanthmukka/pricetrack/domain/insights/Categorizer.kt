@@ -32,6 +32,12 @@ object Categories {
    */
   const val NEEDS_REVIEW = "Needs review"
 
+  /**
+   * The part of trips' spend not yet split into items (lines waiting for a price), so the category
+   * total still equals Spent. A chart slice only: never a pick, a move target or in Review.
+   */
+  const val UNPRICED = "Unpriced"
+
   /** Every category a user can pick, in menu order. */
   val ALL =
     listOf(
